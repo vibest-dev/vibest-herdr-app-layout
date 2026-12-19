@@ -15,6 +15,7 @@ var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var shownStatus = (s) => s.status === "unknown" && s.session.state === "running" ? "working" : s.status;
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var runningAgents = (sessions, parent) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.session.parentSessionId === parent.sessionId).flatMap((s) => [...runningAgents(sessions, s.session), ...runningInHc(s) ? [s] : []]);
 var loginCommand = (environmentId) => `vibest environment login ${environmentId}`;
 var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
 var environmentPlace = (state, environmentId) => {
@@ -347,6 +348,7 @@ var SIGNAL = {
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
+  stopPending: "vibest.stop-pending",
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
@@ -514,7 +516,7 @@ var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, 
 })).child(label);
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, run as run3, setShared as setShared9, shared as shared10, spaces as spaces3, window as window2 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared9, shared as shared10, spaces as spaces3, window as window2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
 var CONTEXT_ROW_H = 30;
@@ -960,7 +962,80 @@ var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared5, shared as shared5 } from "herdr";
+import net from "net";
+import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/http-client.ts
+import { Buffer } from "buffer";
+var CRLF = [13, 10];
+var HEAD_END = [13, 10, 13, 10];
+var indexOf = (bytes, needle, from = 0) => {
+  for (let i = from;i + needle.length <= bytes.length; i++) {
+    if (needle.every((b, j) => bytes[i + j] === b))
+      return i;
+  }
+  return -1;
+};
+var joined = (parts) => {
+  const all = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+  return all;
+};
+var utf8 = (bytes) => Buffer.from(bytes.slice()).toString("utf8");
+var requestText = (path, { method = "GET", headers = {}, body }) => {
+  const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r
+`);
+  const length = body === undefined ? "" : `content-length: ${Buffer.from(body).length}\r
+`;
+  return `${method} ${path} HTTP/1.0\r
+connection: close\r
+${lines.join("")}${length}\r
+${body ?? ""}`;
+};
+var unchunked = (bytes) => {
+  const parts = [];
+  for (let at = 0;; ) {
+    const line = indexOf(bytes, CRLF, at);
+    const size = line < 0 ? 0 : parseInt(utf8(bytes.subarray(at, line)), 16);
+    if (!(size > 0))
+      return joined(parts);
+    parts.push(bytes.subarray(line + 2, line + 2 + size));
+    at = line + 2 + size + 2;
+  }
+};
+var responseOf = (bytes) => {
+  const end = indexOf(bytes, HEAD_END);
+  if (end < 0)
+    throw new Error("vibestd closed the connection before it answered");
+  const head = utf8(bytes.subarray(0, end));
+  const body = bytes.subarray(end + HEAD_END.length);
+  const chunked = /^transfer-encoding:\s*chunked\s*$/im.test(head);
+  return { status: Number(head.split(" ")[1]) || -1, text: utf8(chunked ? unchunked(body) : body) };
+};
+var httpClient = (connect) => {
+  const open = async (path, request = {}) => {
+    const socket = await connect();
+    try {
+      await socket.write(requestText(path, request));
+    } catch (error) {
+      socket.close();
+      throw error;
+    }
+    return socket;
+  };
+  const send = async (path, request = {}) => {
+    const socket = await open(path, request);
+    const read = [];
+    try {
+      for (let bytes = await socket.read();bytes !== null; bytes = await socket.read())
+        read.push(bytes);
+    } finally {
+      socket.close();
+    }
+    return responseOf(joined(read));
+  };
+  return { send, open };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
 class VibestdError extends Error {
@@ -1145,6 +1220,10 @@ var emptyState = (note) => ({
   replies: [],
   note
 });
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
 var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
@@ -1187,10 +1266,9 @@ var call = async (id, ...args) => {
   if (!d)
     throw new Error("vibestd is not running");
   const { path, init } = requestFor(auth(d), id, ...args);
-  const response = await fetch(`${d.url}${path}`, init);
-  const text = await response.text();
-  if (!response.ok)
-    throw refusalFrom(response.status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
+  const { status, text } = await httpClient(() => net.connect("127.0.0.1", d.port)).send(path, init);
+  if (status < 200 || status > 299)
+    throw refusalFrom(status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
   const reply = text === "" ? null : JSON.parse(text);
   return reply;
 };
@@ -1206,6 +1284,7 @@ var archiveProject = async (projectId, environmentId, force = false) => {
 };
 var addProject = async (directory) => (await call("project.add", { payload: { directory } }))?.projectId ?? null;
 var LEASE = SIGNAL.watchLease;
+var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
   value = viewOf("", CONNECTING);
@@ -1221,7 +1300,7 @@ class SharedVibestState {
       this.raw = raw;
       this.value = viewOf(raw, CONNECTING);
     }
-    return this.value;
+    return placed(this.value, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared5(HARNESSES) ?? "");
@@ -1414,7 +1493,7 @@ var moveCommand = (space, terminal) => !isProjectSpace(space.id) && space.tabs.l
 var opensByPeek = (pane, spaceId, s) => pane === undefined || s.parent !== null && local(spaceId ?? "") === projectSpace(s.projectId) && local(pane.tab) === `${TAB_PREFIX}${s.sessionId}`;
 var nativeTabTitle = (s, tops) => {
   const { title, harness } = s.session;
-  const shared = s.parent === null && tops.some((top) => top.session.title === title && top.session.harness !== harness);
+  const shared = s.parent === null && tops.some((top) => top.session.environmentId === s.session.environmentId && top.session.title === title && top.session.harness !== harness);
   return shared ? harnessTitle(title, harnessVisual(harness, [])) : title;
 };
 var spaceUpkeep = (spaces, panes, sessions) => {
@@ -1522,7 +1601,7 @@ var selectSpace = (id) => {
 };
 var paneOf = (terminal) => panes2().find((p) => p.terminal === terminal);
 var spaceOfTab = (tab) => spaces2().find((s) => s.tabs.some((t) => t.id === tab));
-var placed = (pane, s, space = spaceOfTab(pane.tab)) => local(space?.id ?? "") === projectSpace(s.session.projectId) && local(pane.tab) === sessionTab(s);
+var placed2 = (pane, s, space = spaceOfTab(pane.tab)) => local(space?.id ?? "") === projectSpace(s.session.projectId) && local(pane.tab) === sessionTab(s);
 var place = (terminal, s) => {
   hc(["label", terminal, `herdr.space=${projectSpace(s.session.projectId)}`, `herdr.tab=${sessionTab(s)}`]).catch(() => {
     return;
@@ -1533,7 +1612,7 @@ var moveIntoProject = (terminal, s, cx, tries = FOCUS_TRIES, sent) => {
   if (pane === undefined)
     return place(terminal, s);
   const space = spaceOfTab(pane.tab);
-  if (!space || placed(pane, s, space))
+  if (!space || placed2(pane, s, space))
     return;
   const [command, args] = moveCommand(space, terminal);
   if (command !== sent)
@@ -1543,7 +1622,7 @@ var moveIntoProject = (terminal, s, cx, tries = FOCUS_TRIES, sent) => {
 };
 var focusWhenShown = (terminal, s, cx, tries = FOCUS_TRIES) => {
   const pane = paneOf(terminal);
-  if (pane && placed(pane, s)) {
+  if (pane && placed2(pane, s)) {
     run2("pane.focus", { terminal });
     return;
   }
@@ -1825,6 +1904,7 @@ var followProjects = (groups, moving, cx) => {
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
 var FILES_ACTION_KEY = SIGNAL.filesAction;
+var STOP_PENDING_KEY = SIGNAL.stopPending;
 var MENU_WIDTH = 210;
 var openContextMenu = (items, subject) => {
   if (items.length === 0)
@@ -1843,6 +1923,21 @@ var openProjectContextMenu = (group) => {
   const closableCount = list.entries.filter(isClosableEntry).length;
   const isMac = window2()?.platform === "macos";
   openContextMenu(projectContextItems({ group, closableCount, isMac }), projectName(group));
+};
+var confirmStop = (cx) => {
+  const raw = shared10(STOP_PENDING_KEY);
+  setShared9(STOP_PENDING_KEY, null);
+  if (raw)
+    stopSessions(JSON.parse(String(raw)), cx);
+};
+var stopSessions = (refs, cx) => {
+  cx.spawn(async () => {
+    for (const ref of refs) {
+      await stopSession(ref).catch(() => {
+        notify2({ title: "Couldn't stop the session", level: "error" });
+      });
+    }
+  });
 };
 var copyToClipboard = async (text) => {
   if (window2()?.platform === "macos") {
@@ -1880,11 +1975,24 @@ var processContextAction = (groups, sessions, cx) => {
       requestNewAgent(cx, action.projectKey, action.place, action.harness);
       return;
     case "stop-session": {
-      const session = action.session;
-      cx.spawn(async () => {
-        await stopSession(session).catch(() => {
-          notify2({ title: "Couldn't stop the session", level: "error" });
-        });
+      const agents = runningAgents(sessions, action.session);
+      if (agents.length === 0)
+        return stopSessions([action.session], cx);
+      setShared9(STOP_PENDING_KEY, JSON.stringify([...agents.map((s) => s.session), action.session].map(({ environmentId, sessionId }) => ({
+        environmentId,
+        sessionId
+      }))));
+      const title = sessions.find((s) => sameSession(s.session, action.session))?.session.title || "this session";
+      openOverlay3({
+        mod: "confirm",
+        kind: "dialog",
+        width: 420,
+        height: 185,
+        props: {
+          title: `Stop ${title}?`,
+          detail: `${agents.length === 1 ? "1 agent it started is" : `${agents.length} agents it started are`} still running: ${agents.map((s) => s.session.title || s.session.sessionId).join(", ")}. They stop too; a message resumes any of them.`,
+          command: { name: "vibest-sidebar.confirm-stop" }
+        }
       });
       return;
     }
@@ -2167,7 +2275,7 @@ import {
   exec as exec2,
   focused as focused2,
   notify as notify3,
-  openOverlay as openOverlay3,
+  openOverlay as openOverlay4,
   pickFolder,
   readTextFile as readTextFile2,
   run as run4,
@@ -2391,7 +2499,7 @@ class Projects {
           continue;
         if (refused instanceof VibestdError && archiveOffer(force, refused) === "confirm") {
           this.pendingArchiveKey = group.key;
-          openOverlay3({
+          openOverlay4({
             mod: "confirm",
             kind: "dialog",
             width: 420,
@@ -2430,6 +2538,8 @@ class Projects {
         this.archiveGroup(target, true);
       return;
     }
+    if (name === "confirm-stop")
+      return confirmStop(this.cx);
     if (name === "recent")
       return switchRecentTab(groups, state.sessions, cx);
     if (name === "close_start_panel_or_space_tab" || name === "close-tab")
@@ -2581,7 +2691,7 @@ class SidebarView {
   }
   render(header, projectRows, links, spaceList, scroll, revealIndex, watchCtrl) {
     const t = this.t;
-    return v_flex3().id("sidebar-lists").size_full().min_h(0).bg(t.chrome).gap(4).pb(BOTTOM).overflow_y_scrollbar().track_scroll(scroll).on_size_change((_size, cx) => {
+    return v_flex3().id("sidebar-lists").size_full().min_h(0).bg(t.chrome).gap(4).pb(BOTTOM).overflow_y_scroll().track_scroll(scroll).on_size_change((_size, cx) => {
       if (revealIndex >= 0) {
         scroll.scroll_to_item(revealIndex);
         cx.notify();
@@ -2598,7 +2708,7 @@ import {
   machines,
   panes as panes3,
   run as run5,
-  openOverlay as openOverlay4,
+  openOverlay as openOverlay5,
   exec as exec3,
   hc as hc2,
   theme as theme2,
@@ -2997,7 +3107,7 @@ class Spaces {
         cx.notify();
       }).when(machine?.keeps_running_after_logout === false, (el) => el.child(button(`machine-logout-${m}`, "Fix logout for", m).flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.").on_click((_e, cx) => {
         cx.stop_propagation();
-        openOverlay4({ mod: "machine-add", kind: "dialog", width: 560 });
+        openOverlay5({ mod: "machine-add", kind: "dialog", width: 560 });
       }).child("⚠"))).when(!collapsed, (el) => el.child(icon)).when(collapsed, (el) => el.child(div4().relative().flex_none().child(icon).when(Boolean(m) && !connected, (el) => el.child(badge)))).when(!collapsed, (el) => el.child(div4().flex_1().truncate().child(m ?? "This computer")).when(!connected && !rebuilt && !login, (el) => el.child(div4().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " ")))).when(rebuilt, (el) => el.child(h_flex4().flex_none().gap(4).items_center().child(div4().max_w(128).truncate().child(repair?.error || "rebuilt ·")).child(button(`machine-connect-${m}`, "Connect to", m).text_color(repair?.error ? t.blocked : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.").cursor_pointer().on_click((_e, cx) => {
         cx.stop_propagation();
         this.reconnect(machine, cx);

@@ -1,10 +1,10 @@
 // apps/vibest-herdr-app-layout/src/mods/vibest-new-menu/index.ts
 import { Checkbox, h_flex, v_flex } from "gpui-base";
 import { div, svg as svg2, View } from "gpui-kit";
-import { checking as checking2, closeOverlay, knownAgents, openOverlay as openOverlay2, panes as panes3, props, run as run4, setShared as setShared9, shared as shared10, spaces as spaces4 } from "herdr";
+import { checking as checking2, closeOverlay, knownAgents, openOverlay as openOverlay3, panes as panes3, props, run as run4, setShared as setShared9, shared as shared10, spaces as spaces4 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window2 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/control-name.ts
 var controlName = (action, target, environment) => {
@@ -216,6 +216,7 @@ var SIGNAL = {
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
+  stopPending: "vibest.stop-pending",
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
@@ -556,7 +557,7 @@ var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared4, shared as shared4 } from "herdr";
+import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -719,6 +720,10 @@ var emptyState = (note) => ({
   replies: [],
   note
 });
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
 var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
@@ -743,6 +748,7 @@ var parseLease = (raw) => {
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 var LEASE = SIGNAL.watchLease;
+var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
   value = viewOf("", CONNECTING);
@@ -758,7 +764,7 @@ class SharedVibestState {
       this.raw = raw;
       this.value = viewOf(raw, CONNECTING);
     }
-    return this.value;
+    return placed(this.value, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared4(HARNESSES) ?? "");
@@ -949,6 +955,7 @@ var showTabs = () => {
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
 var FILES_ACTION_KEY = SIGNAL.filesAction;
+var STOP_PENDING_KEY = SIGNAL.stopPending;
 var queueContextAction = (action) => {
   setShared8(CONTEXT_ACTION_KEY, JSON.stringify(action));
 };
@@ -1288,7 +1295,7 @@ class VibestNewMenu extends View {
   openWorktreeDialog(action, spaceId) {
     const folder = panes3().find((p) => p.focused)?.cwd;
     this.close();
-    openOverlay2({
+    openOverlay3({
       mod: "worktree",
       kind: "dialog",
       width: action === "new" ? 460 : 560,

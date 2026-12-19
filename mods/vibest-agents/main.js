@@ -252,6 +252,7 @@ var SIGNAL = {
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
+  stopPending: "vibest.stop-pending",
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
@@ -606,6 +607,9 @@ var SYNC_KEY = SIGNAL.projectTabsSync;
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
+// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
+import net from "net";
+
 // packages/schema/src/project-folder.ts
 var ProjectFolder = {
   projects: "projects",
@@ -620,7 +624,79 @@ var ProjectFolder = {
 var projectNotesPath = (directory) => `${directory.endsWith("/") ? directory.slice(0, -1) : directory}/${ProjectFolder.notes}`;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared4, shared as shared4 } from "herdr";
+import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/http-client.ts
+import { Buffer } from "buffer";
+var CRLF = [13, 10];
+var HEAD_END = [13, 10, 13, 10];
+var indexOf = (bytes, needle, from = 0) => {
+  for (let i = from;i + needle.length <= bytes.length; i++) {
+    if (needle.every((b, j) => bytes[i + j] === b))
+      return i;
+  }
+  return -1;
+};
+var joined = (parts) => {
+  const all = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+  return all;
+};
+var utf8 = (bytes) => Buffer.from(bytes.slice()).toString("utf8");
+var requestText = (path, { method = "GET", headers = {}, body }) => {
+  const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r
+`);
+  const length = body === undefined ? "" : `content-length: ${Buffer.from(body).length}\r
+`;
+  return `${method} ${path} HTTP/1.0\r
+connection: close\r
+${lines.join("")}${length}\r
+${body ?? ""}`;
+};
+var unchunked = (bytes) => {
+  const parts = [];
+  for (let at = 0;; ) {
+    const line = indexOf(bytes, CRLF, at);
+    const size = line < 0 ? 0 : parseInt(utf8(bytes.subarray(at, line)), 16);
+    if (!(size > 0))
+      return joined(parts);
+    parts.push(bytes.subarray(line + 2, line + 2 + size));
+    at = line + 2 + size + 2;
+  }
+};
+var responseOf = (bytes) => {
+  const end = indexOf(bytes, HEAD_END);
+  if (end < 0)
+    throw new Error("vibestd closed the connection before it answered");
+  const head = utf8(bytes.subarray(0, end));
+  const body = bytes.subarray(end + HEAD_END.length);
+  const chunked = /^transfer-encoding:\s*chunked\s*$/im.test(head);
+  return { status: Number(head.split(" ")[1]) || -1, text: utf8(chunked ? unchunked(body) : body) };
+};
+var httpClient = (connect) => {
+  const open = async (path, request = {}) => {
+    const socket = await connect();
+    try {
+      await socket.write(requestText(path, request));
+    } catch (error) {
+      socket.close();
+      throw error;
+    }
+    return socket;
+  };
+  const send = async (path, request = {}) => {
+    const socket = await open(path, request);
+    const read = [];
+    try {
+      for (let bytes = await socket.read();bytes !== null; bytes = await socket.read())
+        read.push(bytes);
+    } finally {
+      socket.close();
+    }
+    return responseOf(joined(read));
+  };
+  return { send, open };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
 class VibestdError extends Error {
@@ -805,6 +881,10 @@ var emptyState = (note) => ({
   replies: [],
   note
 });
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
 var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
@@ -849,10 +929,9 @@ var call = async (id, ...args) => {
   if (!d)
     throw new Error("vibestd is not running");
   const { path, init } = requestFor(auth(d), id, ...args);
-  const response = await fetch(`${d.url}${path}`, init);
-  const text = await response.text();
-  if (!response.ok)
-    throw refusalFrom(response.status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
+  const { status, text } = await httpClient(() => net.connect("127.0.0.1", d.port)).send(path, init);
+  if (status < 200 || status > 299)
+    throw refusalFrom(status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
   const reply = text === "" ? null : JSON.parse(text);
   return reply;
 };
@@ -875,6 +954,7 @@ var projectSnapshot = async (projectId, environmentId, machine) => {
   return { issues, attention: attention.map((item) => ({ ...item, environmentId })), info, notes };
 };
 var LEASE = SIGNAL.watchLease;
+var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
   value = viewOf("", CONNECTING);
@@ -890,7 +970,7 @@ class SharedVibestState {
       this.raw = raw;
       this.value = viewOf(raw, CONNECTING);
     }
-    return this.value;
+    return placed(this.value, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared4(HARNESSES) ?? "");
@@ -1219,19 +1299,18 @@ var URGENCY = {
   error: 2,
   unknown: 0
 };
-var urgency = (card) => card.asks.length > 0 ? 2 : URGENCY[shownStatus(card.session)];
+var urgency = (card) => URGENCY[shownStatus(card.session)];
 var byUrgencyThenRecent = (a, b) => urgency(b) - urgency(a) || (b.session.session.activeAt ?? 0) - (a.session.session.activeAt ?? 0);
 var projectRows = (group) => (group?.sessions ?? []).map((session) => ({ session, depth: 0 }));
-var agentCards = (rows, issues, attention) => {
+var agentCards = (rows, issues) => {
   const names = new Map(rows.map((row) => [sessionKey(row.session.session), row.session.session.title]));
   const cards = rows.map(({ session }) => ({
     session,
     startedBy: session.parent === null ? null : names.get(sessionKey({ environmentId: session.session.environmentId, sessionId: session.parent })) ?? null,
     role: session.session.agent === "" || session.session.agent.toLowerCase() === session.session.title.toLowerCase() ? null : session.session.agent,
-    issues: issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session))),
-    asks: attention.filter((item) => item.resolvedAt === null && item.sessionId !== null && sameSession(item, session.session))
+    issues: issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session)))
   }));
-  const active = cards.filter((card) => card.asks.length > 0 || isBusy(shownStatus(card.session)));
+  const active = cards.filter((card) => isBusy(shownStatus(card.session)));
   const finished = cards.filter((card) => !active.includes(card));
   return { active: active.sort(byUrgencyThenRecent), finished: finished.sort(byUrgencyThenRecent) };
 };
@@ -1262,11 +1341,13 @@ var focusOfStatus = {
 };
 var focusOf = (cards, issues, attention) => {
   const all = [...cards.active, ...cards.finished];
-  const status = projectStatus(all.map((card) => card.session), attention.filter((ask) => ask.resolvedAt === null).length);
-  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && card.asks.length === 0;
-  const asked = attention.flatMap((ask) => {
-    const session = all.find((card) => card.asks.includes(ask))?.session ?? null;
-    return ask.resolvedAt === null ? [{ kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session }] : [];
+  const open = attention.filter((ask) => ask.resolvedAt === null);
+  const status = projectStatus(all.map((card) => card.session), open.length);
+  const asks = (card, ask) => ask.sessionId !== null && sameSession(ask, card.session.session);
+  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && !open.some((ask) => asks(card, ask));
+  const asked = open.map((ask) => {
+    const session = all.find((card) => asks(card, ask))?.session ?? null;
+    return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
   });
   const stuck = all.flatMap((card) => quiet(card, "stuck") ? [agentItem(card, `${card.session.session.title} is waiting for you`)] : []);
   const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
@@ -1994,12 +2075,12 @@ var agentCard = (t, item, quiet, now, group) => {
   const id = `agent-${sessionKey(s.session)}`;
   const place = group?.members.find((m) => m.environmentId === s.session.environmentId)?.label;
   const name = sessionName(s.session, place);
-  return card(t, id, `Open agent ${name}`, s.address ? () => peekSession(s) : null).gap(CARD_PART_GAP).child(h_flex4().gap(INLINE_GAP).items_center().child(agentIcon(t, s.session.harness)).child((s.address ? div3().child(s.session.title) : readable("agent-title", s.session.title, name)).flex_initial().min_w(0).truncate().text_size(BODY).font_medium().text_color(quiet ? t.muted : t.foreground)).when(item.role !== null, (el) => el.child(cardAttribute(t, item.role ?? ""))).child(div3().flex_1()).child(statusText(t, item.asks.length > 0 ? "blocked" : shownStatus(s))).child(div3().flex_none().text_size(META).text_color(t.dim).child(relativeTime(s.session.activeAt, now)))).children(item.asks.map((ask) => readable(ask.attentionId, ask.summary).text_size(BODY).text_color(t.foreground))).when(placed, (el) => el.child(h_flex4().gap(INLINE_GAP).items_center().children(item.issues.map((issue) => issueTag(t, issue, name))).when(s.branch !== "", (row) => row.child(cardAttribute(t, firstBranch(s.branch)))).when(item.startedBy !== null, (row) => row.child(cardAttribute(t, `from ${item.startedBy}`))).when(!s.local, (row) => row.child(div3().flex_none().px(TAG_INSET_X).rounded(RADIUS_SMALL).bg(t.hover).text_size(META).text_color(t.muted).child(place ?? s.session.environmentId)))));
+  return card(t, id, `Open agent ${name}`, s.address ? () => peekSession(s) : null).gap(CARD_PART_GAP).child(h_flex4().gap(INLINE_GAP).items_center().child(agentIcon(t, s.session.harness)).child((s.address ? div3().child(s.session.title) : readable("agent-title", s.session.title, name)).flex_initial().min_w(0).truncate().text_size(BODY).font_medium().text_color(quiet ? t.muted : t.foreground)).when(item.role !== null, (el) => el.child(cardAttribute(t, item.role ?? ""))).child(div3().flex_1()).child(statusText(t, shownStatus(s))).child(div3().flex_none().text_size(META).text_color(t.dim).child(relativeTime(s.session.activeAt, now)))).when(placed, (el) => el.child(h_flex4().gap(INLINE_GAP).items_center().children(item.issues.map((issue) => issueTag(t, issue, name))).when(s.branch !== "", (row) => row.child(cardAttribute(t, firstBranch(s.branch)))).when(item.startedBy !== null, (row) => row.child(cardAttribute(t, `from ${item.startedBy}`))).when(!s.local, (row) => row.child(div3().flex_none().px(TAG_INSET_X).rounded(RADIUS_SMALL).bg(t.hover).text_size(META).text_color(t.muted).child(place ?? s.session.environmentId)))));
 };
 var agentsBody = (t, shown, bundle, state, now, ui) => {
   const group = shown?.group;
   const rows = shown ? groupAgents(shown.group, shown.top) : [];
-  const cards = agentCards(rows, bundle?.issues ?? [], bundle?.attention ?? []);
+  const cards = agentCards(rows, bundle?.issues ?? []);
   const offline = projectOfflineEnvironments(group, state.environments);
   const folding = cards.active.length > 0 && cards.finished.length > 1;
   const finishedShown = !folding || ui.flipped.has(FINISHED);
@@ -2209,10 +2290,8 @@ var focusCard = (t, item) => {
   return card(t, `focus-${item.id}`, name, open).gap(CARD_PART_GAP).child((target === null || item.kind === "session" ? readable("title", item.title) : div6().child(item.title)).text_size(BODY).text_color(t.foreground)).when(item.detail !== "", (el) => el.child(div6().truncate().text_size(META).text_color(t.dim).child(item.detail)));
 };
 var focusSection = (t, title, color, items) => v_flex8().flex_none().gap(CARD_STACK_GAP).child(sectionLabel(title, color)).children(items.map((item) => focusCard(t, item)));
-var workingRow = (t, item) => div6().px(CARD_INSET_X).child(((item.session?.address) ? button(`focus-working-${item.id}`, "Open session", sessionName(item.session.session)).on_click((_e, cx) => {
-  cx.stop_propagation();
-  peekSession(item.session);
-}) : h_flex6().id(`focus-working-${item.id}`).role("group")).h(ROW_HEIGHT).gap(INLINE_GAP).items_center().text_size(BODY).text_color(t.muted).hover((el) => el.text_color(t.foreground)).cursor_pointer().child(((item.session?.address) ? div6().child(item.title) : readable("title", item.title)).flex_1().min_w(0).truncate()).when(item.detail !== "", (el) => el.child(div6().flex_none().text_size(META).text_color(t.dim).child(item.detail))));
+var jump = (t, tab, label) => button(`overview-${tab}`, "Show", label).h(ROW_HEIGHT).items_center().text_size(META).text_color(t.dim).hover((el) => el.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab(tab)).child(label);
+var elsewhere = (t, working, openIssues) => h_flex6().flex_none().px(CARD_INSET_X).gap(INLINE_GAP).items_center().when(working > 0, (el) => el.child(jump(t, "agents", `${working} working`))).when(working > 0 && openIssues > 0, (el) => el.child(div6().text_size(META).text_color(t.dim).child("·"))).when(openIssues > 0, (el) => el.child(jump(t, "issues", openIssues === 1 ? "1 open issue" : `${openIssues} open issues`)));
 var overviewBody = (t, shown, member, bundle) => {
   const unknown = overviewUnknown(member, bundle);
   if (unknown !== "")
@@ -2220,9 +2299,9 @@ var overviewBody = (t, shown, member, bundle) => {
   const group = shown?.group;
   const issues = bundle?.issues ?? [];
   const attention = bundle?.attention ?? [];
-  const cards = agentCards(projectRows(group), issues, attention);
+  const cards = agentCards(projectRows(group), issues);
   const focus = focusOf(cards, issues, attention);
-  return v_flex8().id("overview").flex_1().min_h(0).p(PANEL_INSET).gap(SECTION_GAP).overflow_y_scrollbar().child(waitsForYou(focus.status) ? readable("attention", focus.headline).text_size(BODY).font_medium().text_color(t.foreground) : v_flex8().flex_none().items_center().gap(INLINE_GAP).py(SECTION_GAP).text_size(BODY).text_color(t.muted).child(svg9(icon("circle-check")).size(EMPTY_STATE_ICON)).child(readable("attention", focus.headline))).when(focus.needsYou.length > 0, (el) => el.child(focusSection(t, "Waiting for you", t.blocked, focus.needsYou))).when(focus.toReview.length > 0, (el) => el.child(focusSection(t, "Ready to review", t.done, focus.toReview))).when(focus.working.length > 0, (el) => el.child(v_flex8().flex_none().child(sectionLabel("Working", t.dim)).children(focus.working.map((item) => workingRow(t, item)))));
+  return v_flex8().id("overview").flex_1().min_h(0).p(PANEL_INSET).gap(SECTION_GAP).overflow_y_scrollbar().child(waitsForYou(focus.status) ? readable("attention", focus.headline).text_size(BODY).font_medium().text_color(t.foreground) : v_flex8().flex_none().items_center().gap(INLINE_GAP).py(SECTION_GAP).text_size(BODY).text_color(t.muted).child(svg9(icon("circle-check")).size(EMPTY_STATE_ICON)).child(readable("attention", focus.headline))).when(focus.needsYou.length > 0, (el) => el.child(focusSection(t, "Waiting for you", t.blocked, focus.needsYou))).when(focus.toReview.length > 0, (el) => el.child(focusSection(t, "Ready to review", t.done, focus.toReview))).child(elsewhere(t, focus.working.length, openIssueCount(issues)));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/view.ts

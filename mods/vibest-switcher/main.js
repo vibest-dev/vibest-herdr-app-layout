@@ -314,6 +314,7 @@ var SIGNAL = {
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
+  stopPending: "vibest.stop-pending",
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
@@ -442,7 +443,7 @@ var SYNC_KEY = SIGNAL.projectTabsSync;
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared5, shared as shared5 } from "herdr";
+import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -587,6 +588,10 @@ var emptyState = (note) => ({
   replies: [],
   note
 });
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
 var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
@@ -611,6 +616,7 @@ var parseLease = (raw) => {
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 var LEASE = SIGNAL.watchLease;
+var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
   value = viewOf("", CONNECTING);
@@ -626,7 +632,7 @@ class SharedVibestState {
       this.raw = raw;
       this.value = viewOf(raw, CONNECTING);
     }
-    return this.value;
+    return placed(this.value, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared5(HARNESSES) ?? "");

@@ -383,6 +383,7 @@ var SIGNAL = {
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
+  stopPending: "vibest.stop-pending",
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
@@ -433,7 +434,80 @@ var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared3, shared as shared3 } from "herdr";
+import net from "net";
+import { appHome, home, readTextFile, setShared as setShared3, shared as shared3, terminals } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/http-client.ts
+import { Buffer } from "buffer";
+var CRLF = [13, 10];
+var HEAD_END = [13, 10, 13, 10];
+var indexOf = (bytes, needle, from = 0) => {
+  for (let i = from;i + needle.length <= bytes.length; i++) {
+    if (needle.every((b, j) => bytes[i + j] === b))
+      return i;
+  }
+  return -1;
+};
+var joined = (parts) => {
+  const all = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+  return all;
+};
+var utf8 = (bytes) => Buffer.from(bytes.slice()).toString("utf8");
+var requestText = (path, { method = "GET", headers = {}, body }) => {
+  const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r
+`);
+  const length = body === undefined ? "" : `content-length: ${Buffer.from(body).length}\r
+`;
+  return `${method} ${path} HTTP/1.0\r
+connection: close\r
+${lines.join("")}${length}\r
+${body ?? ""}`;
+};
+var unchunked = (bytes) => {
+  const parts = [];
+  for (let at = 0;; ) {
+    const line = indexOf(bytes, CRLF, at);
+    const size = line < 0 ? 0 : parseInt(utf8(bytes.subarray(at, line)), 16);
+    if (!(size > 0))
+      return joined(parts);
+    parts.push(bytes.subarray(line + 2, line + 2 + size));
+    at = line + 2 + size + 2;
+  }
+};
+var responseOf = (bytes) => {
+  const end = indexOf(bytes, HEAD_END);
+  if (end < 0)
+    throw new Error("vibestd closed the connection before it answered");
+  const head = utf8(bytes.subarray(0, end));
+  const body = bytes.subarray(end + HEAD_END.length);
+  const chunked = /^transfer-encoding:\s*chunked\s*$/im.test(head);
+  return { status: Number(head.split(" ")[1]) || -1, text: utf8(chunked ? unchunked(body) : body) };
+};
+var httpClient = (connect) => {
+  const open = async (path, request = {}) => {
+    const socket = await connect();
+    try {
+      await socket.write(requestText(path, request));
+    } catch (error) {
+      socket.close();
+      throw error;
+    }
+    return socket;
+  };
+  const send = async (path, request = {}) => {
+    const socket = await open(path, request);
+    const read = [];
+    try {
+      for (let bytes = await socket.read();bytes !== null; bytes = await socket.read())
+        read.push(bytes);
+    } finally {
+      socket.close();
+    }
+    return responseOf(joined(read));
+  };
+  return { send, open };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
 class VibestdError extends Error {
@@ -618,6 +692,10 @@ var emptyState = (note) => ({
   replies: [],
   note
 });
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
 var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
@@ -660,10 +738,9 @@ var call = async (id, ...args) => {
   if (!d)
     throw new Error("vibestd is not running");
   const { path, init } = requestFor(auth(d), id, ...args);
-  const response = await fetch(`${d.url}${path}`, init);
-  const text = await response.text();
-  if (!response.ok)
-    throw refusalFrom(response.status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
+  const { status, text } = await httpClient(() => net.connect("127.0.0.1", d.port)).send(path, init);
+  if (status < 200 || status > 299)
+    throw refusalFrom(status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
   const reply = text === "" ? null : JSON.parse(text);
   return reply;
 };
@@ -672,6 +749,7 @@ var worktreeOwners = async (projectId, environmentId) => {
   return page?.data.flatMap((project) => project.worktrees.flatMap((tree) => tree.sessions.map((s) => ({ directory: tree.path, title: s.title })))) ?? [];
 };
 var LEASE = SIGNAL.watchLease;
+var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
   value = viewOf("", CONNECTING);
@@ -687,7 +765,7 @@ class SharedVibestState {
       this.raw = raw;
       this.value = viewOf(raw, CONNECTING);
     }
-    return this.value;
+    return placed(this.value, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared3(HARNESSES) ?? "");
