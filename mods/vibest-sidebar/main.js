@@ -1,12 +1,4 @@
-// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/index.ts
-import { ScrollHandle } from "gpui-base";
-import { div as div5, View } from "gpui-kit";
-import { checking as checking3, nextCommand } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/switcher-signal.ts
-import { openOverlay, setShared, shared } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-model.ts
+// packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
@@ -49,6 +41,25 @@ var STATUS_TONE = {
   error: "blocked",
   unknown: "unknown"
 };
+var relativeTime = (at, now) => {
+  if (at === null)
+    return "";
+  const minutes = Math.floor(Math.max(0, now - at) / 60000);
+  if (minutes < 1)
+    return "now";
+  if (minutes < 60)
+    return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/index.ts
+import { ScrollHandle } from "gpui-base";
+import { div as div5, View } from "gpui-kit";
+import { checking as checking3, nextCommand } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/switcher-signal.ts
+import { openOverlay, setShared, shared } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -444,6 +455,142 @@ var themeColors = () => {
   return colors;
 };
 
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+var otherEnvironments = (g) => g.members.filter((m) => m.label !== null);
+
+// packages/state/src/project-mark.ts
+var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
+var WORD = /[\p{L}\p{N}]+/gu;
+var ONE_GLYPH = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+var monogram = (name) => {
+  const words = name.normalize("NFKC").match(WORD) ?? [];
+  const glyphs = [...words[0] ?? ""];
+  const [first] = glyphs;
+  if (first === undefined)
+    return "PR";
+  if (ONE_GLYPH.test(first))
+    return first;
+  const second = words.length > 1 ? [...words.at(-1) ?? ""][0] : glyphs.at(-1);
+  return `${first}${second ?? first}`.toUpperCase();
+};
+var projectMark = (name) => {
+  const seed = name.normalize("NFKC").trim().toLowerCase();
+  const index = [...seed].reduce((n, glyph) => (n * 31 + (glyph.codePointAt(0) ?? 0)) % COLORS.length, 0);
+  const color = COLORS[index] ?? "#5b8def";
+  return { text: monogram(name), color, fill: `${color}24` };
+};
+var chosenMark = (name, choice) => {
+  const made = projectMark(name);
+  const color = choice?.color ?? made.color;
+  return { text: choice?.text || made.text, color, fill: `${color}24` };
+};
+var FAVICONS = [
+  "favicon.svg",
+  "favicon.ico",
+  "favicon.png",
+  "public/favicon.svg",
+  "public/favicon.ico",
+  "public/favicon.png",
+  "app/favicon.ico",
+  "app/favicon.png",
+  "app/icon.svg",
+  "app/icon.png",
+  "app/icon.ico",
+  "src/favicon.ico",
+  "src/favicon.svg",
+  "src/app/favicon.ico",
+  "src/app/icon.svg",
+  "src/app/icon.png",
+  "assets/icon.svg",
+  "assets/icon.png",
+  "assets/logo.svg",
+  "assets/logo.png",
+  ".idea/icon.svg",
+  "web/favicon.png"
+];
+
+// packages/state/src/project-status.ts
+var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects-view.ts
 import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
 import { div as div3, image as image2, svg as svg3 } from "gpui-kit";
@@ -785,88 +932,6 @@ var resolveSelection = (groups, drawn) => {
   return null;
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
-};
-var otherEnvironments = (g) => g.members.filter((m) => m.label !== null);
-
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
 
@@ -963,6 +1028,37 @@ var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestS
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/http-client.ts
@@ -1198,36 +1294,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 68;
-
-// apps/vibest-herdr-app-layout/src/shared/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var PROTOCOL = 69;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1537,17 +1604,6 @@ var tabSessionRef = (tab, groups) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-var relativeTime = (at, now) => {
-  if (at === null)
-    return "";
-  const minutes = Math.floor(Math.max(0, now - at) / 60000);
-  if (minutes < 1)
-    return "now";
-  if (minutes < 60)
-    return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-};
 var statusText = (t, status) => {
   const label = STATUS_LABEL[status];
   return label === null ? null : readable("project-status", label).flex_none().text_size(META).text_color(t[STATUS_TONE[status]]);
@@ -2080,60 +2136,6 @@ var MARK_WIDE = 26;
 var DOT = 9;
 var markTile = (mark) => h_flex2().h(MARK).w(MARK_WIDE).flex_none().rounded(RADIUS_SMALL).bg(mark.fill).items_center().justify_center().text_size(META).font_bold().text_color(mark.color).child(mark.text);
 var markDot = (mark) => h_flex2().w(INLINE_ICON).flex_none().justify_center().child(div2().size(DOT).rounded(3).bg(mark.color));
-
-// apps/vibest-herdr-app-layout/src/shared/project-mark.ts
-var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
-var WORD = /[\p{L}\p{N}]+/gu;
-var ONE_GLYPH = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
-var monogram = (name) => {
-  const words = name.normalize("NFKC").match(WORD) ?? [];
-  const glyphs = [...words[0] ?? ""];
-  const [first] = glyphs;
-  if (first === undefined)
-    return "PR";
-  if (ONE_GLYPH.test(first))
-    return first;
-  const second = words.length > 1 ? [...words.at(-1) ?? ""][0] : glyphs.at(-1);
-  return `${first}${second ?? first}`.toUpperCase();
-};
-var projectMark = (name) => {
-  const seed = name.normalize("NFKC").trim().toLowerCase();
-  const index = [...seed].reduce((n, glyph) => (n * 31 + (glyph.codePointAt(0) ?? 0)) % COLORS.length, 0);
-  const color = COLORS[index] ?? "#5b8def";
-  return { text: monogram(name), color, fill: `${color}24` };
-};
-var chosenMark = (name, choice) => {
-  const made = projectMark(name);
-  const color = choice?.color ?? made.color;
-  return { text: choice?.text || made.text, color, fill: `${color}24` };
-};
-var FAVICONS = [
-  "favicon.svg",
-  "favicon.ico",
-  "favicon.png",
-  "public/favicon.svg",
-  "public/favicon.ico",
-  "public/favicon.png",
-  "app/favicon.ico",
-  "app/favicon.png",
-  "app/icon.svg",
-  "app/icon.png",
-  "app/icon.ico",
-  "src/favicon.ico",
-  "src/favicon.svg",
-  "src/app/favicon.ico",
-  "src/app/icon.svg",
-  "src/app/icon.png",
-  "assets/icon.svg",
-  "assets/icon.png",
-  "assets/logo.svg",
-  "assets/logo.png",
-  ".idea/icon.svg",
-  "web/favicon.png"
-];
-
-// apps/vibest-herdr-app-layout/src/shared/project-status.ts
-var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
 
 // apps/vibest-herdr-app-layout/src/shared/pane-name.ts
 var shortFolder = (cwd, home) => {

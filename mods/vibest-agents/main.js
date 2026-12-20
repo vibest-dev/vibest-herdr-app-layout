@@ -39,7 +39,7 @@ var updatePanelFocus = (current, mod, focused) => {
 };
 var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 
-// apps/vibest-herdr-app-layout/src/shared/vibest-model.ts
+// packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
@@ -91,6 +91,17 @@ var BUSY = {
   unknown: false
 };
 var isBusy = (status) => BUSY[status];
+var relativeTime = (at, now) => {
+  if (at === null)
+    return "";
+  const minutes = Math.floor(Math.max(0, now - at) / 60000);
+  if (minutes < 1)
+    return "now";
+  if (minutes < 60)
+    return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+};
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -400,84 +411,7 @@ var liveLayout = () => {
   return JSON.parse(JSON.stringify(raw));
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared5 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
-var resolveActiveFocus = (focus, allSpaces) => {
-  if (!focus)
-    return null;
-  const activeSpace = allSpaces.find((s) => s.active);
-  if (activeSpace && focus.space && focus.space !== activeSpace.id)
-    return null;
-  return focus;
-};
-var groupLookup = (groups) => {
-  const map = new Map;
-  for (const group of groups) {
-    for (const session of group.sessions)
-      map.set(sessionKey(session.session), group);
-  }
-  return map;
-};
-var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
-  if (!focus)
-    return null;
-  const byTerminal = new Map;
-  for (const session of sessions) {
-    if (session.address !== null)
-      byTerminal.set(session.address, session);
-  }
-  const bySession = groupLookup(groups);
-  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
-  for (const terminal of direct) {
-    const match = byTerminal.get(terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  for (const pane of allPanes) {
-    if (pane.tab !== focus.tab || pane.terminal === null)
-      continue;
-    const match = byTerminal.get(pane.terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  return null;
-};
-var rootTop = (group, session) => {
-  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
-  let current = session;
-  const seen = new Set;
-  while (current && current.parent !== null) {
-    const key = sessionKey(current.session);
-    if (seen.has(key))
-      break;
-    seen.add(key);
-    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
-  }
-  return current && group.tops.includes(current) ? current : null;
-};
-var resolveSelection = (groups, drawn) => {
-  for (const group of groups) {
-    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
-    if (top)
-      return { group, top };
-  }
-  for (const group of groups) {
-    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
-    if (child)
-      return { group, top: rootTop(group, child) };
-  }
-  return null;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-groups.ts
+// packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
 var groupKey = (p) => {
   const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
@@ -561,6 +495,83 @@ var MAX_DEPTH = 3;
 var agentTree = (sessions, parent, depth = 0) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.parent === parent.sessionId).flatMap((s) => [{ session: s, depth: Math.min(depth, MAX_DEPTH) }, ...agentTree(sessions, s.session, depth + 1)]);
 var groupAgents = (group, top) => top ? agentTree(group.sessions, top.session) : [];
 
+// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
+import { checking, panes, shared as shared5 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
+var resolveActiveFocus = (focus, allSpaces) => {
+  if (!focus)
+    return null;
+  const activeSpace = allSpaces.find((s) => s.active);
+  if (activeSpace && focus.space && focus.space !== activeSpace.id)
+    return null;
+  return focus;
+};
+var groupLookup = (groups) => {
+  const map = new Map;
+  for (const group of groups) {
+    for (const session of group.sessions)
+      map.set(sessionKey(session.session), group);
+  }
+  return map;
+};
+var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
+  if (!focus)
+    return null;
+  const byTerminal = new Map;
+  for (const session of sessions) {
+    if (session.address !== null)
+      byTerminal.set(session.address, session);
+  }
+  const bySession = groupLookup(groups);
+  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
+  for (const terminal of direct) {
+    const match = byTerminal.get(terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  for (const pane of allPanes) {
+    if (pane.tab !== focus.tab || pane.terminal === null)
+      continue;
+    const match = byTerminal.get(pane.terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  return null;
+};
+var rootTop = (group, session) => {
+  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
+  let current = session;
+  const seen = new Set;
+  while (current && current.parent !== null) {
+    const key = sessionKey(current.session);
+    if (seen.has(key))
+      break;
+    seen.add(key);
+    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
+  }
+  return current && group.tops.includes(current) ? current : null;
+};
+var resolveSelection = (groups, drawn) => {
+  for (const group of groups) {
+    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
+    if (top)
+      return { group, top };
+  }
+  for (const group of groups) {
+    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
+    if (child)
+      return { group, top: rootTop(group, child) };
+  }
+  return null;
+};
+
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared3, shared as shared3, spaces } from "herdr";
 
@@ -622,6 +633,35 @@ var ProjectFolder = {
   codemode: "codemode"
 };
 var projectNotesPath = (directory) => `${directory.endsWith("/") ? directory.slice(0, -1) : directory}/${ProjectFolder.notes}`;
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
@@ -859,36 +899,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 68;
-
-// apps/vibest-herdr-app-layout/src/shared/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var PROTOCOL = 69;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1143,6 +1154,118 @@ var themeColors = () => {
   return colors;
 };
 
+// packages/state/src/project-status.ts
+var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
+
+// packages/state/src/project-focus.ts
+var mergeIssues = (own, updates) => {
+  const newer = updates.filter((update) => own.every((each) => each.issueId !== update.issueId || each.updatedAt < update.updatedAt));
+  return newer.length === 0 ? own : [...own.filter((each) => !newer.some((update) => update.issueId === each.issueId)), ...newer];
+};
+var URGENCY = {
+  idle: 0,
+  working: 1,
+  blocked: 2,
+  done: 0,
+  error: 2,
+  unknown: 0
+};
+var urgency = (card) => URGENCY[shownStatus(card.session)];
+var byUrgencyThenRecent = (a, b) => urgency(b) - urgency(a) || (b.session.session.activeAt ?? 0) - (a.session.session.activeAt ?? 0);
+var projectRows = (group) => (group?.sessions ?? []).map((session) => ({ session, depth: 0 }));
+var agentCards = (rows, issues) => {
+  const names = new Map(rows.map((row) => [sessionKey(row.session.session), row.session.session.title]));
+  const cards = rows.map(({ session }) => ({
+    session,
+    startedBy: session.parent === null ? null : names.get(sessionKey({ environmentId: session.session.environmentId, sessionId: session.parent })) ?? null,
+    role: session.session.agent === "" || session.session.agent.toLowerCase() === session.session.title.toLowerCase() ? null : session.session.agent,
+    issues: issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session)))
+  }));
+  const active = cards.filter((card) => isBusy(shownStatus(card.session)));
+  const finished = cards.filter((card) => !active.includes(card));
+  return { active: active.sort(byUrgencyThenRecent), finished: finished.sort(byUrgencyThenRecent) };
+};
+var issueRef = (card) => card.issues.map((issue) => `I-${issue.number}`).join(" ");
+var waitsForYou = (status) => status === "blocked" || status === "error";
+var headlineOf = (status, needsYou, toReview, working) => {
+  if (waitsForYou(status))
+    return `${needsYou} waiting for you`;
+  if (toReview > 0)
+    return `Nothing is waiting for you. ${toReview} to review`;
+  return working > 0 ? `Nothing needs you. ${working} working` : "Nothing needs you";
+};
+var agentItem = (card, title) => ({
+  id: sessionKey(card.session.session),
+  kind: "session",
+  title,
+  detail: issueRef(card),
+  session: card.session
+});
+var focusOfStatus = {
+  idle: null,
+  working: "working",
+  blocked: "stuck",
+  done: null,
+  error: "stuck",
+  unknown: null
+};
+var focusOf = (cards, issues, attention) => {
+  const all = [...cards.active, ...cards.finished];
+  const open = attention.filter((ask) => ask.resolvedAt === null);
+  const status = projectStatus(all.map((card) => card.session), open.length);
+  const asks = (card, ask) => ask.sessionId !== null && sameSession({ environmentId: ask.environmentId, sessionId: ask.sessionId }, card.session.session);
+  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && !open.some((ask) => asks(card, ask));
+  const asked = open.map((ask) => {
+    const session = all.find((card) => asks(card, ask))?.session ?? null;
+    return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
+  });
+  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [agentItem(card, `${card.session.session.title} is waiting for you`)] : []);
+  const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
+    {
+      id: issue.issueId,
+      title: `I-${issue.number} ${issue.title}`,
+      detail: "In review",
+      kind: "issue",
+      session: all.find((card) => card.issues.includes(issue))?.session ?? null
+    }
+  ] : []);
+  const working = all.flatMap((card) => quiet(card, "working") ? [agentItem(card, card.session.session.title)] : []);
+  const needsYou = [...asked, ...stuck];
+  const toReview = inReview;
+  return {
+    status,
+    needsYou,
+    toReview,
+    working,
+    headline: headlineOf(status, needsYou.length, toReview.length, working.length)
+  };
+};
+var ISSUE_ORDER = [
+  "in_review",
+  "blocked",
+  "in_progress",
+  "todo",
+  "backlog",
+  "done",
+  "canceled"
+];
+var ISSUE_LABELS = {
+  backlog: "Backlog",
+  todo: "Todo",
+  in_progress: "In progress",
+  in_review: "In review",
+  blocked: "Blocked",
+  done: "Done",
+  canceled: "Canceled"
+};
+var issueLabel = (status) => ISSUE_LABELS[status];
+var isClosedIssue = (status) => status === "done" || status === "canceled";
+var openIssueCount = (issues) => issues.filter((issue) => !isClosedIssue(issue.status)).length;
+var firstBranch = (branch) => {
+  const [first = "", ...rest] = branch.split(",").map((b) => b.trim());
+  return rest.length > 0 ? `${first} +${rest.length}` : first;
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-state.ts
 import { InputState, ScrollHandle } from "gpui-base";
 import { notify, readTextFile as readTextFile2 } from "herdr";
@@ -1213,9 +1336,6 @@ var sessionName = (session, label) => {
   return controlName(title, undefined, placeLabel(session.environmentId, label));
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-status.ts
-var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
-
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/panel-data.ts
 var loadedBundle = (bundle, snap, now) => ({
   ...bundle,
@@ -1228,11 +1348,8 @@ var loadedBundle = (bundle, snap, now) => ({
   loadedAt: now
 });
 var withIssueUpdates = (bundle, updates) => {
-  const newer = updates.filter((update) => bundle.issues.every((own) => own.issueId !== update.issueId || own.updatedAt < update.updatedAt));
-  return newer.length === 0 ? bundle : {
-    ...bundle,
-    issues: [...bundle.issues.filter((own) => !newer.some((update) => update.issueId === own.issueId)), ...newer]
-  };
+  const issues = mergeIssues(bundle.issues, updates);
+  return issues === bundle.issues ? bundle : { ...bundle, issues };
 };
 var withFeedIssues = (bundle, projectId, updates) => bundle === null || projectId === undefined ? bundle : withIssueUpdates(bundle, updates.filter((issue) => issue.projectId === projectId && issue.environmentId === bundle.environmentId));
 var artifactFile = (folder, rel, machine, label) => ({
@@ -1257,28 +1374,7 @@ var overviewUnknown = (member, bundle) => {
     return ISSUES_NOT_LOADED;
   return bundle === null || bundle.loadedAt === 0 ? LOADING : "";
 };
-var ISSUE_ORDER = [
-  "in_review",
-  "blocked",
-  "in_progress",
-  "todo",
-  "backlog",
-  "done",
-  "canceled"
-];
-var ISSUE_LABELS = {
-  backlog: "Backlog",
-  todo: "Todo",
-  in_progress: "In progress",
-  in_review: "In review",
-  blocked: "Blocked",
-  done: "Done",
-  canceled: "Canceled"
-};
 var issueTone = (status) => `issue_${status}`;
-var issueLabel = (status) => ISSUE_LABELS[status];
-var isClosedIssue = (status) => status === "done" || status === "canceled";
-var openIssueCount = (issues) => issues.filter((issue) => !isClosedIssue(issue.status)).length;
 var isHttpUrl = (ref) => /^https?:\/\//i.test(ref.trim());
 var artifactRelPath = (ref) => {
   const trimmed = ref.trim();
@@ -1291,85 +1387,7 @@ var artifactRelPath = (ref) => {
   const rel = normalized.slice(artifacts.length);
   return rel === "" ? null : rel;
 };
-var URGENCY = {
-  idle: 0,
-  working: 1,
-  blocked: 2,
-  done: 0,
-  error: 2,
-  unknown: 0
-};
-var urgency = (card) => URGENCY[shownStatus(card.session)];
-var byUrgencyThenRecent = (a, b) => urgency(b) - urgency(a) || (b.session.session.activeAt ?? 0) - (a.session.session.activeAt ?? 0);
-var projectRows = (group) => (group?.sessions ?? []).map((session) => ({ session, depth: 0 }));
-var agentCards = (rows, issues) => {
-  const names = new Map(rows.map((row) => [sessionKey(row.session.session), row.session.session.title]));
-  const cards = rows.map(({ session }) => ({
-    session,
-    startedBy: session.parent === null ? null : names.get(sessionKey({ environmentId: session.session.environmentId, sessionId: session.parent })) ?? null,
-    role: session.session.agent === "" || session.session.agent.toLowerCase() === session.session.title.toLowerCase() ? null : session.session.agent,
-    issues: issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session)))
-  }));
-  const active = cards.filter((card) => isBusy(shownStatus(card.session)));
-  const finished = cards.filter((card) => !active.includes(card));
-  return { active: active.sort(byUrgencyThenRecent), finished: finished.sort(byUrgencyThenRecent) };
-};
 var focusCardTarget = (item) => item.session?.address ? item.session : item.kind === "issue" ? "issues" : null;
-var issueRef = (card) => card.issues.map((issue) => `I-${issue.number}`).join(" ");
-var waitsForYou = (status) => status === "blocked" || status === "error";
-var headlineOf = (status, needsYou, toReview, working) => {
-  if (waitsForYou(status))
-    return `${needsYou} waiting for you`;
-  if (toReview > 0)
-    return `Nothing is waiting for you. ${toReview} to review`;
-  return working > 0 ? `Nothing needs you. ${working} working` : "Nothing needs you";
-};
-var agentItem = (card, title) => ({
-  id: sessionKey(card.session.session),
-  kind: "session",
-  title,
-  detail: issueRef(card),
-  session: card.session
-});
-var focusOfStatus = {
-  idle: null,
-  working: "working",
-  blocked: "stuck",
-  done: null,
-  error: "stuck",
-  unknown: null
-};
-var focusOf = (cards, issues, attention) => {
-  const all = [...cards.active, ...cards.finished];
-  const open = attention.filter((ask) => ask.resolvedAt === null);
-  const status = projectStatus(all.map((card) => card.session), open.length);
-  const asks = (card, ask) => ask.sessionId !== null && sameSession(ask, card.session.session);
-  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && !open.some((ask) => asks(card, ask));
-  const asked = open.map((ask) => {
-    const session = all.find((card) => asks(card, ask))?.session ?? null;
-    return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
-  });
-  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [agentItem(card, `${card.session.session.title} is waiting for you`)] : []);
-  const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
-    {
-      id: issue.issueId,
-      title: `I-${issue.number} ${issue.title}`,
-      detail: "In review",
-      kind: "issue",
-      session: all.find((card) => card.issues.includes(issue))?.session ?? null
-    }
-  ] : []);
-  const working = all.flatMap((card) => quiet(card, "working") ? [agentItem(card, card.session.session.title)] : []);
-  const needsYou = [...asked, ...stuck];
-  const toReview = inReview;
-  return {
-    status,
-    needsYou,
-    toReview,
-    working,
-    headline: headlineOf(status, needsYou.length, toReview.length, working.length)
-  };
-};
 var environmentNote = (m) => m.status === "needs_login" ? `${m.name} needs a login: run ${loginCommand(m.environmentId)}` : [m.name, m.status.replaceAll("_", " "), m.why ?? ""].filter((part) => part !== "").join(" · ");
 var projectOfflineEnvironments = (group, environments) => {
   if (!group)
@@ -2032,17 +2050,6 @@ import { openOverlay, setShared as setShared6, shared as shared7 } from "herdr";
 var OPEN_MENU_KEY = SIGNAL.openMenu;
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-var relativeTime = (at, now) => {
-  if (at === null)
-    return "";
-  const minutes = Math.floor(Math.max(0, now - at) / 60000);
-  if (minutes < 1)
-    return "now";
-  if (minutes < 60)
-    return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-};
 var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
 var peekSession = (s) => {
   if (s.address === null)
@@ -2055,10 +2062,6 @@ var START = SIGNAL.starting;
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/agents-panel.ts
 var FINISHED = "agents-finished";
-var firstBranch = (branch) => {
-  const [first = "", ...rest] = branch.split(",").map((b) => b.trim());
-  return rest.length > 0 ? `${first} +${rest.length}` : first;
-};
 var statusText = (t, status) => readable("status", statusLabel(status)).flex_none().text_size(META).text_color(t[STATUS_TONE[status]]);
 var agentIcon = (t, harness) => {
   const visual = harnessVisual(harness, []);

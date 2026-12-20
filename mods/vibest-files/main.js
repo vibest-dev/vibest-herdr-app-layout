@@ -15,7 +15,29 @@ import {
   svg as svg4,
   View
 } from "gpui-kit";
-import { appHome as appHome2, checking as checking2, exec as exec3, nextCommand, readTextFile as readTextFile2 } from "herdr";
+import { appHome as appHome2, checking as checking2, exec as exec4, nextCommand, readTextFile as readTextFile2 } from "herdr";
+
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var NOT_CONNECTED = "Not connected to vibest";
+var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var environmentPlace = (state, environmentId) => {
+  if (environmentId === state.localEnvironmentId)
+    return { environmentId, label: null, machine: null };
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  if (!environment)
+    return { environmentId, label: environmentId, machine: undefined };
+  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
+  return {
+    environmentId,
+    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
+    machine: hcMachine(environment)
+  };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window2 } from "herdr";
@@ -32,7 +54,8 @@ var contextMenuHeight = (items) => {
   return Math.max(MENU_PAD_Y + CONTEXT_ROW_H, height);
 };
 var fileTreeContextItems = (input) => {
-  const { fullPath, relPath, on, isDir, isMac } = input;
+  const { file, relPath, isDir, isMac } = input;
+  const { path: fullPath, on } = file;
   const items = [];
   if (!isDir) {
     items.push({
@@ -40,7 +63,7 @@ var fileTreeContextItems = (input) => {
       id: "file-tree-open",
       label: "Open",
       icon: "file-text",
-      action: { kind: "open-file", file: { path: fullPath, on } }
+      action: { kind: "open-file", file }
     }, { kind: "separator" });
   }
   items.push({
@@ -132,28 +155,6 @@ var controlName = (action, target, environment) => {
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared, shared } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var runningInHc = (s) => s.session.terminal?.runtime === "hc";
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
-var environmentPlace = (state, environmentId) => {
-  if (environmentId === state.localEnvironmentId)
-    return { environmentId, label: null, machine: null };
-  const environment = state.environments.find((each) => each.environmentId === environmentId);
-  if (!environment)
-    return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
-  return {
-    environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
-  };
-};
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -450,84 +451,7 @@ var closeItem = (state, item) => {
   return openItem(rest, next ?? (item.project ? "library" : "files"));
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared5 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
-var resolveActiveFocus = (focus, allSpaces) => {
-  if (!focus)
-    return null;
-  const activeSpace = allSpaces.find((s) => s.active);
-  if (activeSpace && focus.space && focus.space !== activeSpace.id)
-    return null;
-  return focus;
-};
-var groupLookup = (groups) => {
-  const map = new Map;
-  for (const group of groups) {
-    for (const session of group.sessions)
-      map.set(sessionKey(session.session), group);
-  }
-  return map;
-};
-var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
-  if (!focus)
-    return null;
-  const byTerminal = new Map;
-  for (const session of sessions) {
-    if (session.address !== null)
-      byTerminal.set(session.address, session);
-  }
-  const bySession = groupLookup(groups);
-  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
-  for (const terminal of direct) {
-    const match = byTerminal.get(terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  for (const pane of allPanes) {
-    if (pane.tab !== focus.tab || pane.terminal === null)
-      continue;
-    const match = byTerminal.get(pane.terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  return null;
-};
-var rootTop = (group, session) => {
-  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
-  let current = session;
-  const seen = new Set;
-  while (current && current.parent !== null) {
-    const key = sessionKey(current.session);
-    if (seen.has(key))
-      break;
-    seen.add(key);
-    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
-  }
-  return current && group.tops.includes(current) ? current : null;
-};
-var resolveSelection = (groups, drawn) => {
-  for (const group of groups) {
-    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
-    if (top)
-      return { group, top };
-  }
-  for (const group of groups) {
-    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
-    if (child)
-      return { group, top: rootTop(group, child) };
-  }
-  return null;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-groups.ts
+// packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
 var groupKey = (p) => {
   const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
@@ -608,6 +532,83 @@ var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
   return group.members[0] ?? null;
 };
 
+// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
+import { checking, panes, shared as shared5 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
+var resolveActiveFocus = (focus, allSpaces) => {
+  if (!focus)
+    return null;
+  const activeSpace = allSpaces.find((s) => s.active);
+  if (activeSpace && focus.space && focus.space !== activeSpace.id)
+    return null;
+  return focus;
+};
+var groupLookup = (groups) => {
+  const map = new Map;
+  for (const group of groups) {
+    for (const session of group.sessions)
+      map.set(sessionKey(session.session), group);
+  }
+  return map;
+};
+var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
+  if (!focus)
+    return null;
+  const byTerminal = new Map;
+  for (const session of sessions) {
+    if (session.address !== null)
+      byTerminal.set(session.address, session);
+  }
+  const bySession = groupLookup(groups);
+  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
+  for (const terminal of direct) {
+    const match = byTerminal.get(terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  for (const pane of allPanes) {
+    if (pane.tab !== focus.tab || pane.terminal === null)
+      continue;
+    const match = byTerminal.get(pane.terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  return null;
+};
+var rootTop = (group, session) => {
+  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
+  let current = session;
+  const seen = new Set;
+  while (current && current.parent !== null) {
+    const key = sessionKey(current.session);
+    if (seen.has(key))
+      break;
+    seen.add(key);
+    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
+  }
+  return current && group.tops.includes(current) ? current : null;
+};
+var resolveSelection = (groups, drawn) => {
+  for (const group of groups) {
+    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
+    if (top)
+      return { group, top };
+  }
+  for (const group of groups) {
+    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
+    if (child)
+      return { group, top: rootTop(group, child) };
+  }
+  return null;
+};
+
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared3, shared as shared3, spaces } from "herdr";
 
@@ -665,6 +666,35 @@ var ProjectFolder = {
   sessions: "sessions",
   codemode: "codemode"
 };
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
@@ -791,35 +821,6 @@ var ROUTES = routes({
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]
 });
-
-// apps/vibest-herdr-app-layout/src/shared/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1103,6 +1104,12 @@ var libraryRoots = [
   ProjectFolder.artifacts,
   ProjectFolder.memory
 ];
+var treeRoot = (file, repo) => file?.project ? {
+  key: JSON.stringify(["project", file.project.directory, file.on]),
+  cwd: file.project.directory,
+  on: file.on,
+  project: file.project
+} : repo();
 var IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
 var SHELL_NAMES = new Set([".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"]);
 var CONFIG_NAMES = new Set(["dockerfile", "makefile", ".env"]);
@@ -1459,9 +1466,7 @@ import { div, svg as svg3 } from "gpui-kit";
 import { exec as exec2 } from "herdr";
 var PER_FOLDER = 500;
 var TOTAL = 5000;
-var REPO_FILES_LIMIT = 4000;
 var LIST = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
-var FIND_FILES = 'find . \\( -name .git -o -name node_modules -o -name dist -o -name build -o -name target -o -name .turbo -o -name .next -o -name .cache \\) -prune -o -type f -print | sed "s|^\\./||" | head -n 4001';
 var directory = async (path, on) => {
   const r = await exec2("sh", ["-c", LIST, "files", path], { on });
   if (r.code !== 0)
@@ -1495,30 +1500,6 @@ var gitMarks = async (cwd, on) => {
     marks[`${top.stdout.trim()}/${entry.slice(3)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
   }
   return { marks, more };
-};
-var listed = (files) => {
-  const { shown, more } = cap(files, REPO_FILES_LIMIT);
-  return { files: shown, more };
-};
-var repoFiles = async (cwd, on) => {
-  const git = await exec2("git", [
-    "--no-optional-locks",
-    "-c",
-    "core.fsmonitor=false",
-    "ls-files",
-    "--cached",
-    "--others",
-    "--exclude-standard",
-    "-z"
-  ], { cwd, on }).catch(() => null);
-  if (git?.code === 0) {
-    return listed(git.stdout.split("\x00").filter(Boolean));
-  }
-  const found = await exec2("sh", ["-c", FIND_FILES, "files"], { cwd, on }).catch(() => null);
-  if (found?.code !== 0)
-    return { files: [], more: 0 };
-  return listed(found.stdout.split(`
-`).map((line) => line.trim()).filter(Boolean));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/breadcrumbs.ts
@@ -1570,13 +1551,46 @@ class Breadcrumbs {
   }
 }
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-files/file-index.ts
+var REPO_FILES_LIMIT = 4000;
+var FILES_UNDER = "\\( -name .git -o -name node_modules -o -name dist -o -name build -o -name target -o -name .turbo -o -name .next -o -name .cache \\) -prune -o -type f -print";
+var FIND_FILES = `find . ${FILES_UNDER} | sed "s|^\\./||" | head -n 4001`;
+var FIND_IN_ROOTS = `for root do [ -e "$root" ] || continue; find "$root" ${FILES_UNDER}; done | head -n 4001`;
+var listed = (files) => {
+  const { shown, more } = cap(files, REPO_FILES_LIMIT);
+  return { files: shown, more };
+};
+var lines = (stdout) => stdout.split(`
+`).map((line) => line.trim()).filter(Boolean);
+var fileIndex = async (run, cwd, on, roots) => {
+  if (roots) {
+    const found = await run("sh", ["-c", FIND_IN_ROOTS, "files", ...roots], { cwd, on }).catch(() => null);
+    return found?.code === 0 ? listed(lines(found.stdout)) : { files: [], more: 0 };
+  }
+  const git = await run("git", [
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "ls-files",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+    "-z"
+  ], { cwd, on }).catch(() => null);
+  if (git?.code === 0)
+    return listed(git.stdout.split("\x00").filter(Boolean));
+  const found = await run("sh", ["-c", FIND_FILES, "files"], { cwd, on }).catch(() => null);
+  return found?.code === 0 ? listed(lines(found.stdout)) : { files: [], more: 0 };
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/folder.ts
-import { focused as focused2, panes as panes3, spaces as spaces4, watchFolder } from "herdr";
+import { exec as exec3, focused as focused2, panes as panes3, spaces as spaces4, watchFolder } from "herdr";
 var WATCH_MS = 2000;
 
 class Folder {
   feed = new SharedVibestState;
   where = { key: "", cwd: null, on: null };
+  repo = this.where;
   saved = new Map;
   entries = new Map;
   open = new Set;
@@ -1593,6 +1607,13 @@ class Folder {
   error = null;
   at = 0;
   locate() {
+    return treeRoot(visibleFile(readPanel()), () => this.locateRepo());
+  }
+  file(path) {
+    const { on, project } = this.where;
+    return project ? { path, on, project } : { path, on };
+  }
+  locateRepo() {
     const place = pagePlace(() => projectGroups(this.feed.state));
     if (place) {
       const on = place.machine;
@@ -1605,11 +1626,14 @@ class Folder {
     const f = focused2();
     const pane = f?.pane ? panes3().find((p) => p.pane === f.pane) : null;
     if (pane?.mod)
-      return this.where;
+      return this.repo;
     const space = spaces4().find((s) => s.active);
     const on = space?.machine ?? null;
     const cwd = pane?.cwd || f?.cwd || space?.folder || null;
     return { key: JSON.stringify([cwd, on, space?.id]), cwd, on };
+  }
+  index(where) {
+    return fileIndex(exec3, where.cwd, where.on, where.project ? libraryRoots : undefined);
   }
   stale(ms) {
     return Date.now() - this.at > ms;
@@ -1621,7 +1645,8 @@ class Folder {
     return this.where === where && this.locate().key === where.key;
   }
   async loadFolder(path, where) {
-    const entries = await directory(path ? `${where.cwd}/${path}` : where.cwd, where.on);
+    const listed = await directory(path ? `${where.cwd}/${path}` : where.cwd, where.on);
+    const entries = where.project && !path ? listed.filter((e) => libraryRoots.includes(e.name)) : listed;
     if (!this.current(where) || path && !this.open.has(path))
       return;
     const used = [...this.entries].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
@@ -1652,6 +1677,8 @@ class Folder {
       if (this.where.key)
         this.saved.set(this.where.key, this.open);
       this.where = next;
+      if (!next.project)
+        this.repo = next;
       this.entries = new Map;
       this.open = new Set(this.saved.get(next.key));
       this.pending = new Set;
@@ -1686,7 +1713,7 @@ class Folder {
         this.marks = marks;
         this.marksMore = more;
         if (reloadIndex) {
-          const { files, more: filesMore } = await repoFiles(where.cwd, where.on);
+          const { files, more: filesMore } = await this.index(where);
           if (!this.current(where))
             return;
           this.allFiles = files;
@@ -1712,7 +1739,7 @@ class Folder {
     this.allFilesLoading = true;
     cx.spawn(async (spawned) => {
       try {
-        const { files, more } = await repoFiles(where.cwd, where.on);
+        const { files, more } = await this.index(where);
         if (!this.current(where))
           return;
         this.allFiles = files;
@@ -1888,7 +1915,7 @@ class Files extends View {
       if (!first)
         return;
       const root = cwd.length > 1 ? cwd.replace(/\/+$/, "") : cwd;
-      showPanelFile({ path: `${root}/${first}`, on: this.folder.where.on });
+      showPanelFile(this.folder.file(`${root}/${first}`));
     });
     if (checking2())
       return;
@@ -1970,7 +1997,7 @@ class Files extends View {
       const dest = `${appHome2()}/${relCache}`;
       cx.spawn(async (spawned) => {
         try {
-          const result = await exec3("sh", ["-c", COPY_PREVIEW, "preview", file.path, dest]);
+          const result = await exec4("sh", ["-c", COPY_PREVIEW, "preview", file.path, dest]);
           if (this.loaded !== loaded)
             return;
           if (result.code === 0) {
@@ -2065,8 +2092,8 @@ class Files extends View {
       const muted = !on && isMutedTreeEntry(entry.name);
       out.push(button(`file-${path}`, path).selected(on).h(TREE_ROW_H).flex_none().pl(10 + depth * TREE_INDENT).pr(ROW_X).gap(8).items_center().rounded(RADIUS).cursor_pointer().when(on, (el) => el.bg(t.border).text_color(t.foreground)).when(!on, (el) => el.text_color(muted ? t.dim : t.foreground).hover((s) => s.bg(t.hover))).on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
-        openFileTreeContextMenu({ fullPath: full, relPath: path, on: folder.where.on, isDir: entry.dir });
-      }).on_click((event, cx) => entry.dir ? folder.toggle(path, cx) : showPanelFile({ path: full, on: folder.where.on }, event.click_count === 2)).child(entry.dir ? svg4(icon(open ? "chevron-down" : "folder")).size(INLINE_ICON).flex_none().text_color(muted ? t.dim : t.muted) : fileGlyph(t, entry.name)).child(div2().flex_1().min_w(0).truncate().child(entry.name)).when(Boolean(mark), (el) => el.child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? ""))).when(!mark && Boolean(dirMark), (el) => el.child(div2().size(6).flex_none().rounded_full().bg(markColor(t, dirMark ?? "")))));
+        openFileTreeContextMenu({ file: folder.file(full), relPath: path, isDir: entry.dir });
+      }).on_click((event, cx) => entry.dir ? folder.toggle(path, cx) : showPanelFile(folder.file(full), event.click_count === 2)).child(entry.dir ? svg4(icon(open ? "chevron-down" : "folder")).size(INLINE_ICON).flex_none().text_color(muted ? t.dim : t.muted) : fileGlyph(t, entry.name)).child(div2().flex_1().min_w(0).truncate().child(entry.name)).when(Boolean(mark), (el) => el.child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? ""))).when(!mark && Boolean(dirMark), (el) => el.child(div2().size(6).flex_none().rounded_full().bg(markColor(t, dirMark ?? "")))));
       if (entry.dir && open)
         this.rows(path, depth + 1, out, t, shown, folderMarks);
     }
@@ -2097,8 +2124,8 @@ class Files extends View {
       const on = shown?.path === full && shown.on === folder.where.on;
       return button(`filter-${relPath}`, relPath).selected(on).h(TREE_ROW_H).flex_none().px(ROW_X).gap(6).items_center().rounded(RADIUS).cursor_pointer().tooltip(relPath).when(on, (el) => el.bg(t.border).text_color(t.foreground)).when(!on, (el) => el.text_color(t.foreground).hover((s) => s.bg(t.hover))).on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
-        openFileTreeContextMenu({ fullPath: full, relPath, on: folder.where.on, isDir: false });
-      }).on_click((event) => showPanelFile({ path: full, on: folder.where.on }, event.click_count === 2)).child(fileGlyph(t, relPath)).child(div2().flex_none().child(fileName(relPath))).when(parent !== "", (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div2().flex_1().min_w(0))).when(Boolean(mark), (el) => el.child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? "")));
+        openFileTreeContextMenu({ file: folder.file(full), relPath, isDir: false });
+      }).on_click((event) => showPanelFile(folder.file(full), event.click_count === 2)).child(fileGlyph(t, relPath)).child(div2().flex_none().child(fileName(relPath))).when(parent !== "", (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div2().flex_1().min_w(0))).when(Boolean(mark), (el) => el.child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? "")));
     });
     return [...rows, ...notes];
   }
@@ -2126,7 +2153,7 @@ class Files extends View {
     if (changed.length > 0) {
       return v_flex3().id("files-empty-changed").size_full().min_h(0).overflow_y_scrollbar().p(20).gap(10).child(h_flex3().items_center().justify_between().gap(8).child(h_flex3().gap(6).items_center().child(svg4(icon("git-compare")).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div2().font_semibold().text_size(BODY).text_color(t.foreground).child(`Uncommitted changes (${counted})`))).child(button("files-empty-open-changes", "Open diff").text_size(META).text_color(t.accent ?? t.ansi4).hover((s) => s.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab("changes")).child("Open diff →"))).child(v_flex3().gap(2).children(changed.map((item) => {
         const parent = dirOf(item.rel);
-        return button(`changed-${item.rel}`, "Open changed file", item.rel).h(TREE_ROW_H).px(8).gap(6).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => showPanelFile({ path: item.full, on: folder.where.on })).child(fileGlyph(t, item.rel)).child(div2().min_w(0).truncate().text_color(t.foreground).child(fileName(item.rel))).when(parent !== "", (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div2().flex_1().min_w(0))).child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, item.mark)).child(item.mark));
+        return button(`changed-${item.rel}`, "Open changed file", item.rel).h(TREE_ROW_H).px(8).gap(6).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => showPanelFile(folder.file(item.full))).child(fileGlyph(t, item.rel)).child(div2().min_w(0).truncate().text_color(t.foreground).child(fileName(item.rel))).when(parent !== "", (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div2().flex_1().min_w(0))).child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, item.mark)).child(item.mark));
       }))).when(more > 0 || folder.marksMore > 0, (el) => el.child(div2().px(8).text_size(META).text_color(t.dim).child(`Showing ${changed.length} of ${counted}; Open diff shows them all`)));
     }
     return v_flex3().size_full().gap(8).items_center().justify_center().px(20).text_color(t.dim).child(svg4("mods/files/folder.svg").size(EMPTY_STATE_ICON).text_color(t.muted)).child(div2().font_semibold().text_size(BODY).text_color(t.foreground).child(rootLabelOf(cwd))).child(readable("file-hint", "Pick or filter a file on the right").text_size(META));

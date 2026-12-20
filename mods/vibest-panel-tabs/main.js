@@ -9,6 +9,31 @@ import {
 } from "gpui-kit";
 import { checking as checking2, run as run4, settings as settings2, spaces as spaces4 } from "herdr";
 
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
+var NOT_CONNECTED = "Not connected to vibest";
+var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var refusalNote = (tag) => tag === "ProtocolRejected" ? MODS_OUTDATED : REFUSED;
+var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var runningAgents = (sessions, parent) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.session.parentSessionId === parent.sessionId).flatMap((s) => [...runningAgents(sessions, s.session), ...runningInHc(s) ? [s] : []]);
+var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var environmentPlace = (state, environmentId) => {
+  if (environmentId === state.localEnvironmentId)
+    return { environmentId, label: null, machine: null };
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  if (!environment)
+    return { environmentId, label: environmentId, machine: undefined };
+  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
+  return {
+    environmentId,
+    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
+    machine: hcMachine(environment)
+  };
+};
+
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window3 } from "herdr";
 
@@ -81,31 +106,6 @@ var controlName = (action, target, environment) => {
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared, shared } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
-var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var refusalNote = (tag) => tag === "ProtocolRejected" ? MODS_OUTDATED : REFUSED;
-var runningInHc = (s) => s.session.terminal?.runtime === "hc";
-var runningAgents = (sessions, parent) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.session.parentSessionId === parent.sessionId).flatMap((s) => [...runningAgents(sessions, s.session), ...runningInHc(s) ? [s] : []]);
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
-var environmentPlace = (state, environmentId) => {
-  if (environmentId === state.localEnvironmentId)
-    return { environmentId, label: null, machine: null };
-  const environment = state.environments.find((each) => each.environmentId === environmentId);
-  if (!environment)
-    return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
-  return {
-    environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
-  };
-};
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -577,84 +577,7 @@ var closeItem = (state, item) => {
   return openItem(rest, next ?? (item.project ? "library" : "files"));
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared5 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
-var resolveActiveFocus = (focus, allSpaces) => {
-  if (!focus)
-    return null;
-  const activeSpace = allSpaces.find((s) => s.active);
-  if (activeSpace && focus.space && focus.space !== activeSpace.id)
-    return null;
-  return focus;
-};
-var groupLookup = (groups) => {
-  const map = new Map;
-  for (const group of groups) {
-    for (const session of group.sessions)
-      map.set(sessionKey(session.session), group);
-  }
-  return map;
-};
-var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
-  if (!focus)
-    return null;
-  const byTerminal = new Map;
-  for (const session of sessions) {
-    if (session.address !== null)
-      byTerminal.set(session.address, session);
-  }
-  const bySession = groupLookup(groups);
-  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
-  for (const terminal of direct) {
-    const match = byTerminal.get(terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  for (const pane of allPanes) {
-    if (pane.tab !== focus.tab || pane.terminal === null)
-      continue;
-    const match = byTerminal.get(pane.terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  return null;
-};
-var rootTop = (group, session) => {
-  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
-  let current = session;
-  const seen = new Set;
-  while (current && current.parent !== null) {
-    const key = sessionKey(current.session);
-    if (seen.has(key))
-      break;
-    seen.add(key);
-    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
-  }
-  return current && group.tops.includes(current) ? current : null;
-};
-var resolveSelection = (groups, drawn) => {
-  for (const group of groups) {
-    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
-    if (top)
-      return { group, top };
-  }
-  for (const group of groups) {
-    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
-    if (child)
-      return { group, top: rootTop(group, child) };
-  }
-  return null;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-groups.ts
+// packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
 var groupKey = (p) => {
   const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
@@ -733,6 +656,83 @@ var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
       return matched;
   }
   return group.members[0] ?? null;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
+import { checking, panes, shared as shared5 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
+var resolveActiveFocus = (focus, allSpaces) => {
+  if (!focus)
+    return null;
+  const activeSpace = allSpaces.find((s) => s.active);
+  if (activeSpace && focus.space && focus.space !== activeSpace.id)
+    return null;
+  return focus;
+};
+var groupLookup = (groups) => {
+  const map = new Map;
+  for (const group of groups) {
+    for (const session of group.sessions)
+      map.set(sessionKey(session.session), group);
+  }
+  return map;
+};
+var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
+  if (!focus)
+    return null;
+  const byTerminal = new Map;
+  for (const session of sessions) {
+    if (session.address !== null)
+      byTerminal.set(session.address, session);
+  }
+  const bySession = groupLookup(groups);
+  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
+  for (const terminal of direct) {
+    const match = byTerminal.get(terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  for (const pane of allPanes) {
+    if (pane.tab !== focus.tab || pane.terminal === null)
+      continue;
+    const match = byTerminal.get(pane.terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  return null;
+};
+var rootTop = (group, session) => {
+  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
+  let current = session;
+  const seen = new Set;
+  while (current && current.parent !== null) {
+    const key = sessionKey(current.session);
+    if (seen.has(key))
+      break;
+    seen.add(key);
+    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
+  }
+  return current && group.tops.includes(current) ? current : null;
+};
+var resolveSelection = (groups, drawn) => {
+  for (const group of groups) {
+    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
+    if (top)
+      return { group, top };
+  }
+  for (const group of groups) {
+    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
+    if (child)
+      return { group, top: rootTop(group, child) };
+  }
+  return null;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
@@ -843,6 +843,284 @@ var ProjectFolder = {
   sessions: "sessions",
   codemode: "codemode"
 };
+
+// packages/state/src/harness-list.ts
+var harnessOf = (info) => ({ id: info.harnessId, availability: info.status.type });
+var upsert = (harnesses, next) => harnesses.some((h) => h.id === next.id) ? harnesses.map((h) => h.id === next.id ? next : h) : [...harnesses, next];
+var withoutHarnessList = (state, environmentId) => ({
+  ...state,
+  harnesses: state.harnesses.filter((list) => list.environmentId !== environmentId)
+});
+var harnessesConnected = (state, environmentId, infos) => ({
+  ...state,
+  harnesses: [
+    ...state.harnesses.filter((list) => list.environmentId !== environmentId),
+    { environmentId, harnesses: infos.map(harnessOf) }
+  ]
+});
+var harnessChanged = (state, environmentId, info) => ({
+  ...state,
+  harnesses: state.harnesses.map((list) => list.environmentId === environmentId ? { ...list, harnesses: upsert(list.harnesses, harnessOf(info)) } : list)
+});
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+var isTurnEnded = (event) => TURN_ENDED.has(event.type);
+var turnReplyOf = (event) => {
+  const reply = isTurnEnded(event) ? event.data.reply ?? "" : "";
+  return reply.trim() === "" ? null : { id: event.eventId, created: event.createdAt, reply };
+};
+
+// packages/state/src/watch-state.ts
+var RECONNECTING = "Reconnecting to vibest…";
+var RECENT_ISSUES = 100;
+var RECENT_REPLIES = 200;
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var project = (p, environmentId, now) => ({
+  project: p,
+  environmentId,
+  changedAt: now
+});
+var branchOf = (git) => (git?.type === "known" ? git.branch : "").split(`
+`).map((line) => line.split("=").at(-1) ?? "").filter((branch) => branch !== "").join(", ");
+var UNOBSERVED = {
+  status: "unknown",
+  branch: ""
+};
+var session = (s, localEnvironmentId, before) => ({
+  session: s,
+  local: s.environmentId === localEnvironmentId,
+  parent: s.parentSessionId,
+  address: null,
+  status: before?.status ?? UNOBSERVED.status,
+  branch: before?.branch ?? UNOBSERVED.branch
+});
+var observed = (s, status) => ({
+  ...s,
+  status: status.status,
+  branch: branchOf(status.git)
+});
+var matching = (ref) => (s) => sameSession(s.session, ref);
+var sameProject = (projectId, where) => (p) => p.project.projectId === projectId && p.environmentId === where;
+var withStatus = (sessions, status) => sessions.map((s) => sameSession(s.session, status) ? observed(s, status) : s);
+var upsert2 = (list, next, same) => list.some(same) ? list.map((item) => same(item) ? next : item) : [...list, next];
+var upsertSession = (list, next) => upsert2(list, next, matching(next.session));
+var upsertProject = (list, next) => upsert2(list, next, sameProject(next.project.projectId, next.environmentId));
+var touched = (projects, projectId, where, now) => projects.map((p) => sameProject(projectId, where)(p) ? { ...p, changedAt: now } : p);
+var withoutEnvironment = (state, where) => ({
+  ...withoutHarnessList(state, where),
+  projects: state.projects.filter((p) => p.environmentId !== where),
+  sessions: state.sessions.filter((s) => s.session.environmentId !== where)
+});
+var upsertIssue = (issues, next) => [
+  ...issues.filter((issue) => issue.environmentId !== next.environmentId || issue.issueId !== next.issueId),
+  next
+].slice(-RECENT_ISSUES);
+var RECENT_PAST_SESSIONS = 100;
+var pastSessionEvents = (state, ref, eventId) => {
+  const key = sessionKey(ref);
+  const recent = Object.entries(state.pastSessionEvents ?? {}).filter(([id]) => id !== key);
+  recent.push([key, eventId]);
+  return Object.fromEntries(recent.slice(-RECENT_PAST_SESSIONS));
+};
+var turnEnded = (state, event) => {
+  if (!("durable" in event))
+    return state;
+  const reply = turnReplyOf(event);
+  if (reply === null)
+    return state;
+  const next = { environmentId: event.environmentId, sessionId: event.durable.aggregateId, reply };
+  return { ...state, replies: [...state.replies, next].slice(-RECENT_REPLIES) };
+};
+var pendingEnvironments = (state, lists) => {
+  if (state.note !== "" || state.localEnvironmentId === null)
+    return null;
+  const pending = new Set([state.localEnvironmentId, ...state.environments.map((e) => e.environmentId)]);
+  for (const list of lists)
+    pending.delete(list.environmentId);
+  return pending;
+};
+var withInventory = (state, inventory) => {
+  const { environmentId: localEnvironmentId, data: environments } = inventory;
+  if (state.localEnvironmentId !== null && state.localEnvironmentId !== localEnvironmentId) {
+    return { ...emptyState(state.note), localEnvironmentId, environments };
+  }
+  const known = new Set([localEnvironmentId, ...environments.map((e) => e.environmentId)]);
+  return {
+    ...state,
+    localEnvironmentId,
+    environments,
+    harnesses: [],
+    sessions: state.sessions.filter((s) => known.has(s.session.environmentId)),
+    projects: state.projects.filter((p) => known.has(p.environmentId)),
+    replies: state.replies.filter((s) => known.has(s.environmentId)),
+    issues: state.issues.filter((i) => known.has(i.environmentId))
+  };
+};
+var gone = (s) => s.state === "stopped" || s.state === "archived";
+var applyLists = (state, where, lists, now) => {
+  const kept = withoutEnvironment(state, where);
+  const peer = lists.peer;
+  const before = (s) => state.sessions.find(matching(s));
+  const sessions = lists.sessions.filter((s) => !gone(s)).reduce((all, s) => upsertSession(all, session(s, state.localEnvironmentId, before(s))), kept.sessions);
+  return {
+    ...harnessesConnected(kept, where, lists.harnesses),
+    projects: lists.projects.reduce((all, p) => upsertProject(all, project(p, where, now)), kept.projects),
+    sessions: lists.statuses.reduce(withStatus, sessions),
+    ...peer && {
+      environments: state.environments.map((e) => e.environmentId === where ? { ...e, here: peer.here } : e)
+    },
+    ...where === state.localEnvironmentId && { localKind: lists.localKind ?? null, note: "" }
+  };
+};
+var apply = {
+  "project.updated": (state, event, now) => ({
+    ...state,
+    projects: upsertProject(state.projects, project(event.data.project, event.environmentId, now))
+  }),
+  "session.updated": (state, event, now) => {
+    const s = event.data.session;
+    const where = s.environmentId;
+    return {
+      ...state,
+      projects: touched(state.projects, s.projectId, where, now),
+      ...gone(s) && { pastSessionEvents: pastSessionEvents(state, s, event.eventId) },
+      sessions: gone(s) ? state.sessions.filter((each) => !matching(s)(each)) : upsertSession(state.sessions, session(s, state.localEnvironmentId, state.sessions.find(matching(s))))
+    };
+  },
+  "session.status": (state, event) => ({ ...state, sessions: withStatus(state.sessions, event.data.status) }),
+  "session.removed": (state, event, now) => {
+    const ref = { sessionId: event.data.sessionId, environmentId: event.environmentId };
+    return {
+      ...state,
+      projects: touched(state.projects, event.data.projectId, event.environmentId, now),
+      pastSessionEvents: pastSessionEvents(state, ref, event.eventId),
+      sessions: state.sessions.filter((s) => !sameSession(s.session, ref))
+    };
+  },
+  "project.removed": (state, event) => {
+    const where = event.environmentId;
+    return {
+      ...state,
+      projects: state.projects.filter((p) => !sameProject(event.data.projectId, where)(p)),
+      sessions: state.sessions.filter((s) => !(s.session.projectId === event.data.projectId && s.session.environmentId === where))
+    };
+  },
+  "environment.updated": (state, event) => {
+    const next = event.data.environment;
+    const same = (e) => e.environmentId === next.environmentId;
+    const before = state.environments.find(same);
+    return {
+      ...next.status === "connected" ? state : withoutHarnessList(state, next.environmentId),
+      environments: upsert2(state.environments, { ...next, here: next.here ?? (before?.status === next.status ? before.here : undefined) }, same)
+    };
+  },
+  "environment.removed": (state, event) => {
+    const id = event.data.environmentId;
+    return {
+      ...withoutEnvironment(state, id),
+      environments: state.environments.filter((e) => e.environmentId !== id),
+      issues: state.issues.filter((issue) => issue.environmentId !== id),
+      replies: state.replies.filter((reply) => reply.environmentId !== id)
+    };
+  },
+  "harness.updated": (state, event) => harnessChanged(state, event.environmentId, event.data.harness),
+  "issue.updated": (state, event) => ({
+    ...state,
+    issues: upsertIssue(state.issues, { ...event.data.issue, environmentId: event.environmentId })
+  }),
+  "session.execution.completed": turnEnded,
+  "session.execution.failed": turnEnded,
+  "session.execution.interrupted": turnEnded,
+  "session.execution.unresolved": turnEnded
+};
+var dispatch = (state, type, event, now) => apply[type]?.(state, event, now) ?? state;
+var applyEvent = (state, event, now) => dispatch(state, event.type, event, now);
+
+class ListOrder {
+  held = new Map;
+  count = 0;
+  arrive(event) {
+    const where = event.environmentId;
+    if (!where)
+      throw new Error("Missing event source environment ID");
+    if (event.type === "server.connected") {
+      this.count += 1;
+      this.held.set(where, { id: this.count, events: [] });
+      return { apply: [], read: { environmentId: where, id: this.count } };
+    }
+    if (event.type === "environment.removed" || event.type === "environment.updated") {
+      if (event.type === "environment.removed")
+        this.held.delete(event.data.environmentId);
+      else if (event.data.environment.status !== "connected")
+        this.held.delete(event.data.environment.environmentId);
+      return { apply: [event], read: null };
+    }
+    const held = this.held.get(where);
+    if (held === undefined)
+      return { apply: [event], read: null };
+    held.events.push(event);
+    return { apply: [], read: null };
+  }
+  current(read) {
+    return this.held.get(read.environmentId)?.id === read.id;
+  }
+  settle(read) {
+    const held = this.held.get(read.environmentId);
+    if (held?.id !== read.id)
+      return null;
+    this.held.delete(read.environmentId);
+    return held.events;
+  }
+}
+var listsRead = (state, read, lists, held, now) => held.reduce((next, event) => applyEvent(next, event, now), applyLists(state, read.environmentId, lists, now));
+var firstDelivery = (before, after) => before.note !== "" && after.note === "";
+var NOTHING_PUBLISHED = { view: "", harnesses: "", kinds: "", issues: "", replies: "" };
+var kindsOf = (state) => Object.fromEntries([
+  ...state.localKind === null ? [] : [["local", state.localKind]],
+  ...state.environments.flatMap((e) => {
+    const machine = hcMachine(e);
+    return e.kind === undefined ? [] : [[e.environmentId, e.kind], ...machine === undefined ? [] : [[machine, e.kind]]];
+  })
+]);
+var leading = (sessions) => {
+  const holding = new Set(sessions.flatMap((s) => runningInHc(s) ? [sessionKey(s.session)] : []));
+  return sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null });
+};
+var watchState = (state) => ({ ...state, sessions: leading(state.sessions) });
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var published = (state) => {
+  const { harnesses, issues, replies, ...view } = state;
+  return {
+    view: JSON.stringify(watchState(view)),
+    harnesses: JSON.stringify(harnesses),
+    kinds: JSON.stringify(kindsOf(state)),
+    issues: JSON.stringify(issues),
+    replies: JSON.stringify(replies)
+  };
+};
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
@@ -1080,7 +1358,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 68;
+var PROTOCOL = 69;
 
 // apps/vibest-herdr-app-layout/src/shared/sse.ts
 import { Buffer as Buffer2 } from "buffer";
@@ -1161,283 +1439,6 @@ class SseResponse {
     }
   }
 }
-
-// apps/vibest-herdr-app-layout/src/shared/harness-list.ts
-var harnessOf = (info) => ({ id: info.harnessId, availability: info.status.type });
-var upsert = (harnesses, next) => harnesses.some((h) => h.id === next.id) ? harnesses.map((h) => h.id === next.id ? next : h) : [...harnesses, next];
-var withoutHarnessList = (state, environmentId) => ({
-  ...state,
-  harnesses: state.harnesses.filter((list) => list.environmentId !== environmentId)
-});
-var harnessesConnected = (state, environmentId, infos) => ({
-  ...state,
-  harnesses: [
-    ...state.harnesses.filter((list) => list.environmentId !== environmentId),
-    { environmentId, harnesses: infos.map(harnessOf) }
-  ]
-});
-var harnessChanged = (state, environmentId, info) => ({
-  ...state,
-  harnesses: state.harnesses.map((list) => list.environmentId === environmentId ? { ...list, harnesses: upsert(list.harnesses, harnessOf(info)) } : list)
-});
-
-// apps/vibest-herdr-app-layout/src/shared/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-var isTurnEnded = (event) => TURN_ENDED.has(event.type);
-var turnReplyOf = (event) => {
-  const reply = isTurnEnded(event) ? event.data.reply ?? "" : "";
-  return reply.trim() === "" ? null : { id: event.eventId, created: event.createdAt, reply };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/watch-state.ts
-var RECONNECTING = "Reconnecting to vibest…";
-var RECENT_ISSUES = 100;
-var RECENT_REPLIES = 200;
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var project = (p, environmentId, now) => ({
-  project: p,
-  environmentId,
-  changedAt: now
-});
-var branchOf = (git) => (git?.type === "known" ? git.branch : "").split(`
-`).map((line) => line.split("=").at(-1) ?? "").filter((branch) => branch !== "").join(", ");
-var UNOBSERVED = {
-  status: "unknown",
-  branch: ""
-};
-var session = (s, localEnvironmentId, before) => ({
-  session: s,
-  local: s.environmentId === localEnvironmentId,
-  parent: s.parentSessionId,
-  address: null,
-  status: before?.status ?? UNOBSERVED.status,
-  branch: before?.branch ?? UNOBSERVED.branch
-});
-var observed = (s, status) => ({
-  ...s,
-  status: status.status,
-  branch: branchOf(status.git)
-});
-var matching = (ref) => (s) => sameSession(s.session, ref);
-var sameProject = (projectId, where) => (p) => p.project.projectId === projectId && p.environmentId === where;
-var withStatus = (sessions, status) => sessions.map((s) => sameSession(s.session, status) ? observed(s, status) : s);
-var upsert2 = (list, next, same) => list.some(same) ? list.map((item) => same(item) ? next : item) : [...list, next];
-var upsertSession = (list, next) => upsert2(list, next, matching(next.session));
-var upsertProject = (list, next) => upsert2(list, next, sameProject(next.project.projectId, next.environmentId));
-var touched = (projects, projectId, where, now) => projects.map((p) => sameProject(projectId, where)(p) ? { ...p, changedAt: now } : p);
-var withoutEnvironment = (state, where) => ({
-  ...withoutHarnessList(state, where),
-  projects: state.projects.filter((p) => p.environmentId !== where),
-  sessions: state.sessions.filter((s) => s.session.environmentId !== where)
-});
-var upsertIssue = (issues, next) => [
-  ...issues.filter((issue) => issue.environmentId !== next.environmentId || issue.issueId !== next.issueId),
-  next
-].slice(-RECENT_ISSUES);
-var RECENT_PAST_SESSIONS = 100;
-var pastSessionEvents = (state, ref, eventId) => {
-  const key = sessionKey(ref);
-  const recent = Object.entries(state.pastSessionEvents ?? {}).filter(([id]) => id !== key);
-  recent.push([key, eventId]);
-  return Object.fromEntries(recent.slice(-RECENT_PAST_SESSIONS));
-};
-var turnEnded = (state, event) => {
-  if (!("durable" in event))
-    return state;
-  const reply = turnReplyOf(event);
-  if (reply === null)
-    return state;
-  const next = { environmentId: event.environmentId, sessionId: event.durable.aggregateId, reply };
-  return { ...state, replies: [...state.replies, next].slice(-RECENT_REPLIES) };
-};
-var pendingEnvironments = (state, lists) => {
-  if (state.note !== "" || state.localEnvironmentId === null)
-    return null;
-  const pending = new Set([state.localEnvironmentId, ...state.environments.map((e) => e.environmentId)]);
-  for (const list of lists)
-    pending.delete(list.environmentId);
-  return pending;
-};
-var withInventory = (state, inventory) => {
-  const { environmentId: localEnvironmentId, data: environments } = inventory;
-  if (state.localEnvironmentId !== null && state.localEnvironmentId !== localEnvironmentId) {
-    return { ...emptyState(state.note), localEnvironmentId, environments };
-  }
-  const known = new Set([localEnvironmentId, ...environments.map((e) => e.environmentId)]);
-  return {
-    ...state,
-    localEnvironmentId,
-    environments,
-    harnesses: [],
-    sessions: state.sessions.filter((s) => known.has(s.session.environmentId)),
-    projects: state.projects.filter((p) => known.has(p.environmentId)),
-    replies: state.replies.filter((s) => known.has(s.environmentId)),
-    issues: state.issues.filter((i) => known.has(i.environmentId))
-  };
-};
-var gone = (s) => s.state === "stopped" || s.state === "archived";
-var applyLists = (state, where, lists, now) => {
-  const kept = withoutEnvironment(state, where);
-  const before = (s) => state.sessions.find(matching(s));
-  const sessions = lists.sessions.filter((s) => !gone(s)).reduce((all, s) => upsertSession(all, session(s, state.localEnvironmentId, before(s))), kept.sessions);
-  return {
-    ...harnessesConnected(kept, where, lists.harnesses),
-    projects: lists.projects.reduce((all, p) => upsertProject(all, project(p, where, now)), kept.projects),
-    sessions: lists.statuses.reduce(withStatus, sessions),
-    ...lists.peer && {
-      environments: state.environments.map((e) => e.environmentId === where ? { ...e, here: lists.peer.here } : e)
-    },
-    ...where === state.localEnvironmentId && { localKind: lists.localKind ?? null, note: "" }
-  };
-};
-var apply = {
-  "project.updated": (state, event, now) => ({
-    ...state,
-    projects: upsertProject(state.projects, project(event.data.project, event.environmentId, now))
-  }),
-  "session.updated": (state, event, now) => {
-    const s = event.data.session;
-    const where = s.environmentId;
-    return {
-      ...state,
-      projects: touched(state.projects, s.projectId, where, now),
-      ...gone(s) && { pastSessionEvents: pastSessionEvents(state, s, event.eventId) },
-      sessions: gone(s) ? state.sessions.filter((each) => !matching(s)(each)) : upsertSession(state.sessions, session(s, state.localEnvironmentId, state.sessions.find(matching(s))))
-    };
-  },
-  "session.status": (state, event) => ({ ...state, sessions: withStatus(state.sessions, event.data.status) }),
-  "session.removed": (state, event, now) => {
-    const ref = { sessionId: event.data.sessionId, environmentId: event.environmentId };
-    return {
-      ...state,
-      projects: touched(state.projects, event.data.projectId, event.environmentId, now),
-      pastSessionEvents: pastSessionEvents(state, ref, event.eventId),
-      sessions: state.sessions.filter((s) => !sameSession(s.session, ref))
-    };
-  },
-  "project.removed": (state, event) => {
-    const where = event.environmentId;
-    return {
-      ...state,
-      projects: state.projects.filter((p) => !sameProject(event.data.projectId, where)(p)),
-      sessions: state.sessions.filter((s) => !(s.session.projectId === event.data.projectId && s.session.environmentId === where))
-    };
-  },
-  "environment.updated": (state, event) => {
-    const next = event.data.environment;
-    const same = (e) => e.environmentId === next.environmentId;
-    const before = state.environments.find(same);
-    return {
-      ...next.status === "connected" ? state : withoutHarnessList(state, next.environmentId),
-      environments: upsert2(state.environments, { ...next, here: next.here ?? (before?.status === next.status ? before.here : undefined) }, same)
-    };
-  },
-  "environment.removed": (state, event) => {
-    const id = event.data.environmentId;
-    return {
-      ...withoutEnvironment(state, id),
-      environments: state.environments.filter((e) => e.environmentId !== id),
-      issues: state.issues.filter((issue) => issue.environmentId !== id),
-      replies: state.replies.filter((reply) => reply.environmentId !== id)
-    };
-  },
-  "harness.updated": (state, event) => harnessChanged(state, event.environmentId, event.data.harness),
-  "issue.updated": (state, event) => ({
-    ...state,
-    issues: upsertIssue(state.issues, { ...event.data.issue, environmentId: event.environmentId })
-  }),
-  "session.execution.completed": turnEnded,
-  "session.execution.failed": turnEnded,
-  "session.execution.interrupted": turnEnded,
-  "session.execution.unresolved": turnEnded
-};
-var dispatch = (state, type, event, now) => apply[type]?.(state, event, now) ?? state;
-var applyEvent = (state, event, now) => dispatch(state, event.type, event, now);
-
-class ListOrder {
-  held = new Map;
-  count = 0;
-  arrive(event) {
-    const where = event.environmentId;
-    if (!where)
-      throw new Error("Missing event source environment ID");
-    if (event.type === "server.connected") {
-      this.count += 1;
-      this.held.set(where, { id: this.count, events: [] });
-      return { apply: [], read: { environmentId: where, id: this.count } };
-    }
-    if (event.type === "environment.removed" || event.type === "environment.updated") {
-      if (event.type === "environment.removed")
-        this.held.delete(event.data.environmentId);
-      else if (event.data.environment.status !== "connected")
-        this.held.delete(event.data.environment.environmentId);
-      return { apply: [event], read: null };
-    }
-    const held = this.held.get(where);
-    if (held === undefined)
-      return { apply: [event], read: null };
-    held.events.push(event);
-    return { apply: [], read: null };
-  }
-  current(read) {
-    return this.held.get(read.environmentId)?.id === read.id;
-  }
-  settle(read) {
-    const held = this.held.get(read.environmentId);
-    if (held?.id !== read.id)
-      return null;
-    this.held.delete(read.environmentId);
-    return held.events;
-  }
-}
-var listsRead = (state, read, lists, held, now) => held.reduce((next, event) => applyEvent(next, event, now), applyLists(state, read.environmentId, lists, now));
-var firstDelivery = (before, after) => before.note !== "" && after.note === "";
-var NOTHING_PUBLISHED = { view: "", harnesses: "", kinds: "", issues: "", replies: "" };
-var kindsOf = (state) => Object.fromEntries([
-  ...state.localKind === null ? [] : [["local", state.localKind]],
-  ...state.environments.flatMap((e) => {
-    const machine = hcMachine(e);
-    return e.kind === undefined ? [] : [[e.environmentId, e.kind], ...machine === undefined ? [] : [[machine, e.kind]]];
-  })
-]);
-var leading = (sessions) => {
-  const holding = new Set(sessions.flatMap((s) => runningInHc(s) ? [sessionKey(s.session)] : []));
-  return sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null });
-};
-var watchState = (state) => ({ ...state, sessions: leading(state.sessions) });
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var published = (state) => {
-  const { harnesses, issues, replies, ...view } = state;
-  return {
-    view: JSON.stringify(watchState(view)),
-    harnesses: JSON.stringify(harnesses),
-    kinds: JSON.stringify(kindsOf(state)),
-    issues: JSON.stringify(issues),
-    replies: JSON.stringify(replies)
-  };
-};
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var RETRY_MS = 3000;
