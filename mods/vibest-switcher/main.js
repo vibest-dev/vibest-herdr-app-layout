@@ -334,7 +334,16 @@ import { run, setShared as setShared6, shared as shared7 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,

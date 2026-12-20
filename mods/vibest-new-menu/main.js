@@ -40,8 +40,8 @@ var PROBLEMS = {
 var harnessProblem = (availability) => PROBLEMS[availability];
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-new-menu/index.ts
-import { Checkbox, h_flex, v_flex } from "gpui-base";
-import { div, svg as svg2, View } from "gpui-kit";
+import { Checkbox, h_flex as h_flex2, v_flex } from "gpui-base";
+import { div as div2, svg as svg3, View } from "gpui-kit";
 import { checking as checking2, closeOverlay, knownAgents, openOverlay as openOverlay3, panes as panes3, props, run as run4, setShared as setShared9, shared as shared10, spaces as spaces4 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
@@ -250,7 +250,16 @@ var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on =
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
@@ -329,7 +338,7 @@ var patchPanel = (panels, key, patch) => ({
   ...panels,
   [key]: { ...projectPanel(panels, key), ...patch }
 });
-var visibleFile = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
@@ -357,10 +366,10 @@ var closeItem = (state, item) => {
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
   const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleFile(state)))
+  if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.project ? "library" : "files"));
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 var keepOnly = (state, item) => ({
   ...state,
@@ -1024,7 +1033,7 @@ var executeContextAction = (action) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -1041,10 +1050,50 @@ var LIGHTS_INSET = 76 - EDGE;
 var RADIUS = 8;
 var CLEAR = "#00000000";
 
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var RADIUS_RATIO = 0.28;
+var GLYPH_RATIO = 0.6;
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+var AGENT = "#64748b";
+var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/, "");
+var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
+var tile = (size, fill, content) => {
+  const radius = tileRadius(size);
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+};
+var toolTile = (path, size) => {
+  const glyph = Math.round(size * GLYPH_RATIO);
+  if (!path.endsWith(".svg"))
+    return tile(size, "#ffffff", image(path).size(glyph));
+  const name = toolName(path);
+  return tile(size, FILLS.get(name) ?? AGENT, svg(path).size(glyph).text_color(GLYPHS.get(name) ?? "#ffffff"));
+};
+
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var INLINE_ICON = 14;
 var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
-var harnessRowIcon = (path, tone) => path.endsWith(".svg") ? svg(path).size(INLINE_ICON).flex_none().text_color(tone) : image(path).size(INLINE_ICON).flex_none();
+var HARNESS_TILE = 20;
+var harnessRowIcon = (path, enabled) => toolTile(path, HARNESS_TILE).when(!enabled, (el) => el.opacity(0.45));
 
 // apps/vibest-herdr-app-layout/src/shared/machine-icons.ts
 var LOCAL = "local";
@@ -1355,15 +1404,15 @@ class VibestNewMenu extends View {
   row(t, id, lead, name, action, hint = "", enabled = true, controlName = name) {
     const hoverBg = t.border;
     const active = enabled && this.hovered === id;
-    return button(id, controlName).role("menu_item").disabled(!enabled).h(ROW_H).px(9).gap(10).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(hoverBg)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(hoverBg)).on_hover(this.hover(id))).on_click((_e, cx) => action(cx)).child(lead).child(div().flex_1().min_w(0).truncate().child(name)).when(hint !== "", (el) => el.child(div().flex_none().max_w(128).truncate().text_size(META).text_color(t.dim).child(hint)));
+    return button(id, controlName).role("menu_item").disabled(!enabled).h(ROW_H).px(9).gap(10).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(hoverBg)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(hoverBg)).on_hover(this.hover(id))).on_click((_e, cx) => action(cx)).child(lead).child(div2().flex_1().min_w(0).truncate().child(name)).when(hint !== "", (el) => el.child(div2().flex_none().max_w(128).truncate().text_size(META).text_color(t.dim).child(hint)));
   }
   machineBar(t, places) {
     const hoverBg = t.border;
-    return h_flex().id("new-menu-machines").h(30).p(2).mb(4).gap(2).rounded(RADIUS).bg(t.chrome).border(1).border_color(t.border).flex_none().items_center().children(places.map((place) => {
+    return h_flex2().id("new-menu-machines").h(30).p(2).mb(4).gap(2).rounded(RADIUS).bg(t.chrome).border(1).border_color(t.border).flex_none().items_center().children(places.map((place) => {
       const id = `new-menu-environment-${place.environmentId}`;
       const active = place.environmentId === this.environmentId;
       const hovered = !active && this.hovered === id;
-      return Checkbox.new(id).accessibility_label(environmentName(place, "Local")).role("menu_item_radio").checked(active).h_flex().flex_1().min_w(0).h_full().px(6).gap(6).rounded(RADIUS).items_center().justify_center().border(1).border_color(active ? t.border : CLEAR).when(active, (el) => el.bg(t.selected).text_color(t.foreground)).when(!active && hovered, (el) => el.bg(hoverBg).text_color(t.foreground)).when(!active && !hovered, (el) => el.text_color(t.muted)).when(!active, (el) => el.hover((s) => s.bg(hoverBg).text_color(t.foreground)).on_hover(this.hover(id))).cursor_pointer().on_change((_checked, cx) => this.pickPlace(place, cx)).child(svg2(machineIcon(place.machine === undefined ? place.environmentId : place.machine)).size(INLINE_ICON).flex_none().text_color(active || hovered ? t.foreground : t.dim)).child(div().min_w(0).truncate().text_size(META).child(place.label ?? "Local"));
+      return Checkbox.new(id).accessibility_label(environmentName(place, "Local")).role("menu_item_radio").checked(active).h_flex().flex_1().min_w(0).h_full().px(6).gap(6).rounded(RADIUS).items_center().justify_center().border(1).border_color(active ? t.border : CLEAR).when(active, (el) => el.bg(t.selected).text_color(t.foreground)).when(!active && hovered, (el) => el.bg(hoverBg).text_color(t.foreground)).when(!active && !hovered, (el) => el.text_color(t.muted)).when(!active, (el) => el.hover((s) => s.bg(hoverBg).text_color(t.foreground)).on_hover(this.hover(id))).cursor_pointer().on_change((_checked, cx) => this.pickPlace(place, cx)).child(svg3(machineIcon(place.machine === undefined ? place.environmentId : place.machine)).size(INLINE_ICON).flex_none().text_color(active || hovered ? t.foreground : t.dim)).child(div2().min_w(0).truncate().text_size(META).child(place.label ?? "Local"));
     }));
   }
   renderSpace(t) {
@@ -1387,7 +1436,7 @@ class VibestNewMenu extends View {
       ] : []
     ];
     const shortcuts = installed.map((row) => () => this.startSpaceAgent(spaceId, row.label, row.argv));
-    return v_flex().id("vibest-new-menu").role("menu").min_h(0).w_full().h(height).bg(t.popover).p(5).text_size(BODY).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, () => this.startSpaceTerminal(spaceId), shortcuts)).child(this.row(t, "new-menu-terminal", svg2("icons/shell.svg").size(16).flex_none().text_color(t.foreground), "Terminal", () => this.startSpaceTerminal(spaceId), "T")).child(div().px(9).pt(8).pb(4).text_size(META).text_color(t.dim).child("Start an agent")).child(v_flex().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-agent-${row.key}`, harnessRowIcon(row.icon, row.enabled ? t.muted : t.dim), row.label, () => this.startSpaceAgent(spaceId, row.label, row.argv), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div().px(9).py(6).text_size(META).text_color(this.error ? t.blocked : t.dim).child(statusLine)))).child(div().h(1).mx(4).my(5).bg(t.border)).child(this.row(t, "new-menu-space", div().w(16).flex_none().text_center().text_color(t.foreground).child("+"), "New space", () => this.startNewSpace())).child(this.row(t, "new-menu-worktree-new", svg2("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "New worktree…", () => this.openWorktreeDialog("new", spaceId), "", hasSpace)).child(this.row(t, "new-menu-worktree-open", svg2("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "Open worktree…", () => this.openWorktreeDialog("open", spaceId), "", hasSpace));
+    return v_flex().id("vibest-new-menu").role("menu").min_h(0).w_full().h(height).bg(t.popover).p(5).text_size(BODY).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, () => this.startSpaceTerminal(spaceId), shortcuts)).child(this.row(t, "new-menu-terminal", harnessRowIcon("icons/shell.svg", true), "Terminal", () => this.startSpaceTerminal(spaceId), "T")).child(div2().px(9).pt(8).pb(4).text_size(META).text_color(t.dim).child("Start an agent")).child(v_flex().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-agent-${row.key}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startSpaceAgent(spaceId, row.label, row.argv), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div2().px(9).py(6).text_size(META).text_color(this.error ? t.blocked : t.dim).child(statusLine)))).child(div2().h(1).mx(4).my(5).bg(t.border)).child(this.row(t, "new-menu-space", div2().w(16).flex_none().text_center().text_color(t.foreground).child("+"), "New space", () => this.startNewSpace())).child(this.row(t, "new-menu-worktree-new", svg3("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "New worktree…", () => this.openWorktreeDialog("new", spaceId), "", hasSpace)).child(this.row(t, "new-menu-worktree-open", svg3("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "Open worktree…", () => this.openWorktreeDialog("open", spaceId), "", hasSpace));
   }
   render() {
     const t = themeColors();
@@ -1413,7 +1462,7 @@ class VibestNewMenu extends View {
       trigger: () => this.startAgent(row.harness)
     }));
     const shortcuts = usable.map((row) => () => this.startAgent(row.harness));
-    return v_flex().id("vibest-new-menu").role("menu").min_h(0).w_full().h(height).bg(t.popover).p(5).text_size(BODY).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, null, shortcuts)).when(hasMachinePicker, (el) => el.child(this.machineBar(t, places)).child(div().h(1).mx(4).my(5).bg(t.border))).child(div().px(9).pt(4).pb(4).text_size(META).text_color(t.dim).child("Start an agent")).child(v_flex().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-harness-${row.harness}`, harnessRowIcon(row.icon, row.enabled ? t.muted : t.dim), row.label, () => this.startAgent(row.harness), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div().px(9).py(6).text_size(META).text_color(listed.failed ? t.blocked : t.dim).child(statusLine))));
+    return v_flex().id("vibest-new-menu").role("menu").min_h(0).w_full().h(height).bg(t.popover).p(5).text_size(BODY).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, null, shortcuts)).when(hasMachinePicker, (el) => el.child(this.machineBar(t, places)).child(div2().h(1).mx(4).my(5).bg(t.border))).child(div2().px(9).pt(4).pb(4).text_size(META).text_color(t.dim).child("Start an agent")).child(v_flex().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-harness-${row.harness}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startAgent(row.harness), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div2().px(9).py(6).text_size(META).text_color(listed.failed ? t.blocked : t.dim).child(statusLine))));
   }
 }
 export {

@@ -55,7 +55,7 @@ var relativeTime = (at, now) => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/index.ts
 import { ScrollHandle } from "gpui-base";
-import { div as div5, View } from "gpui-kit";
+import { div as div6, View } from "gpui-kit";
 import { checking as checking3, nextCommand } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/switcher-signal.ts
@@ -455,88 +455,6 @@ var themeColors = () => {
   return colors;
 };
 
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
-};
-var otherEnvironments = (g) => g.members.filter((m) => m.label !== null);
-
 // packages/state/src/project-mark.ts
 var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
 var WORD = /[\p{L}\p{N}]+/gu;
@@ -592,13 +510,13 @@ var FAVICONS = [
 var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects-view.ts
-import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
-import { div as div3, image as image2, svg as svg3 } from "gpui-kit";
+import { h_flex as h_flex4, HoverCard, v_flex as v_flex2 } from "gpui-base";
+import { div as div4, svg as svg4 } from "gpui-kit";
 import { home as home2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-import { h_flex, v_flex } from "gpui-base";
-import { div, svg as svg2 } from "gpui-kit";
+import { h_flex as h_flex2, v_flex } from "gpui-base";
+import { div as div2, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -620,7 +538,7 @@ var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...
 var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -640,6 +558,35 @@ var CLEAR = "#00000000";
 var CONTROL_INSET_X = 8;
 var ROW_HEIGHT = 24;
 
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var RADIUS_RATIO = 0.28;
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
+var tile = (size, fill, content) => {
+  const radius = tileRadius(size);
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+};
+
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
@@ -648,7 +595,7 @@ var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${nam
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
@@ -750,7 +697,16 @@ var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on =
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
@@ -821,7 +777,7 @@ var patchPanel = (panels, key, patch) => ({
   ...panels,
   [key]: { ...projectPanel(panels, key), ...patch }
 });
-var visibleFile = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
@@ -849,10 +805,91 @@ var closeItem = (state, item) => {
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
   const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleFile(state)))
+  if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.project ? "library" : "files"));
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
+};
+
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
@@ -1294,7 +1331,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 69;
+var PROTOCOL = 70;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1604,10 +1641,6 @@ var tabSessionRef = (tab, groups) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-var statusText = (t, status) => {
-  const label = STATUS_LABEL[status];
-  return label === null ? null : readable("project-status", label).flex_none().text_size(META).text_color(t[STATUS_TONE[status]]);
-};
 var RECENT_KEEP = 8;
 var FOCUS_TRIES = 30;
 var FOCUS_MS = 100;
@@ -2129,13 +2162,16 @@ var olderHerdrApp = herdr;
 var lettersOn = () => olderHerdrApp.layoutOptions?.().space_marks === "letter";
 
 // apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
-import { h_flex as h_flex2 } from "gpui-base";
-import { div as div2 } from "gpui-kit";
-var MARK = 20;
-var MARK_WIDE = 26;
+import { h_flex as h_flex3 } from "gpui-base";
+import { div as div3, image as image2 } from "gpui-kit";
+var TILE = 22;
+var BADGE = 10;
 var DOT = 9;
-var markTile = (mark) => h_flex2().h(MARK).w(MARK_WIDE).flex_none().rounded(RADIUS_SMALL).bg(mark.fill).items_center().justify_center().text_size(META).font_bold().text_color(mark.color).child(mark.text);
-var markDot = (mark) => h_flex2().w(INLINE_ICON).flex_none().justify_center().child(div2().size(DOT).rounded(3).bg(mark.color));
+var DOT_BOX = 14;
+var badged = (size, body, badge, ring, name) => div3().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div3().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
+var appTile = (mark, picture, badge, ring, name) => badged(TILE, picture === null ? tile(TILE, mark.color, div3().text_size(META).font_bold().text_color("#ffffff").child(mark.text)) : tile(TILE, "#ffffff", image2(picture).size(TILE - 2).rounded(tileRadius(TILE) - 1)), badge, ring, name);
+var spaceTile = (color, text) => h_flex3().size(TILE).flex_none().items_center().justify_center().rounded(tileRadius(TILE)).bg(`${color}29`).text_size(META).font_bold().text_color(color).child(text);
+var markDot = (color, badge, ring, name) => badged(DOT_BOX, h_flex3().size_full().items_center().justify_center().child(div3().size(DOT).rounded(3).bg(color)), badge, ring, name);
 
 // apps/vibest-herdr-app-layout/src/shared/pane-name.ts
 var shortFolder = (cwd, home) => {
@@ -2147,6 +2183,11 @@ var shortFolder = (cwd, home) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/project-card.ts
+var FOLDER_MAX = 32;
+var tailFolder = (folder) => {
+  const parts = folder.split("/").filter((part) => part !== "");
+  return folder.length <= FOLDER_MAX || parts.length <= 2 ? folder : `…/${parts.slice(-2).join("/")}`;
+};
 var plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 var note = {
   idle: null,
@@ -2169,9 +2210,11 @@ var projectCard = (g, home) => {
   return {
     places: g.members.map((m) => ({
       machine: m.label ?? "This computer",
-      folder: m.label === null ? shortFolder(m.project.project.directory, home) : m.project.project.directory
+      iconMachine: m.machine === undefined ? m.environmentId : m.machine,
+      folder: tailFolder(m.label === null ? shortFolder(m.project.project.directory, home) : m.project.project.directory)
     })),
     agents,
+    status: STATUS_LABEL[projectStatus(g.sessions, 0)],
     lastActive: active.length === 0 ? null : Math.max(...active)
   };
 };
@@ -2184,6 +2227,8 @@ var MODS_BUTTON = {
   failed: "Update mods"
 };
 var ROW = 32;
+var CARD_WIDTH = 280;
+var CARD_DELAY = 500;
 var LINK_ROW = 44;
 var HEADER = 32;
 
@@ -2196,38 +2241,25 @@ class ProjectsView {
   }
   row(id, name, height, on, onClick) {
     const t = this.t;
-    return button(id, name).h(height).mx(4).px(8).gap(8).items_center().rounded(RADIUS).flex_none().border(1).border_color(on ? t.border : CLEAR).when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click((_, cx) => onClick(cx)).on_hover(this.ui.hover(id));
+    return button(id, name).h(height).mx(4).px(8).gap(8).items_center().rounded(RADIUS).flex_none().border(1).border_color(on ? t.border : CLEAR).when(on, (el) => el.bg(t.selected).shadow_xs()).when(!on, (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click((_, cx) => onClick(cx)).on_hover(this.ui.hover(id));
   }
   title(text, strong) {
-    return div3().flex_1().min_w(0).truncate().text_size(BODY).text_color(strong ? this.t.foreground : this.t.muted).child(text);
+    return div4().flex_1().min_w(0).truncate().text_size(BODY).text_color(strong ? this.t.foreground : this.t.muted).child(text);
   }
-  mark(g) {
+  mark(g, badge, ring, status) {
     const choice = this.ui.marks[g.key];
     const mark = chosenMark(g.label, choice);
     if (!lettersOn())
-      return markDot(mark);
-    const picture = choice ? null : this.ui.favicon(g);
-    if (picture !== null)
-      return image2(picture).size(MARK).flex_none().rounded(RADIUS_SMALL);
-    return markTile(mark);
+      return markDot(mark.color, badge, ring, status);
+    return appTile(mark, choice ? null : this.ui.favicon(g), badge, ring, status);
   }
-  card(g) {
+  card(g, tile) {
+    const t = this.t;
     const card = projectCard(g, home2());
     const active = relativeTime(card.lastActive, Date.now());
-    return [
-      g.label,
-      ...card.places.map((place) => `${place.machine}: ${place.folder}`),
-      card.agents,
-      ...active === "" ? [] : [active === "now" ? "Active now" : `Active ${active} ago`]
-    ].join(`
-`);
-  }
-  elsewhere(g, members) {
-    const places = [...new Map(members.map((m) => [m.environmentId, m])).values()];
-    const [only] = places;
-    const on = g.members.some((m) => m.label === null) ? "Also on" : "On";
-    const picture = places.length === 1 && only ? machineIcon(only.machine ?? only.environmentId) : icon("server");
-    return div3().id(`on-${g.key}`).flex_none().tooltip(`${on} ${places.map((m) => m.label).join(", ")}`).child(svg3(picture).size(INLINE_ICON).text_color(this.t.dim));
+    const when = active === "now" ? "Active now" : `Active ${active} ago`;
+    const tone = t[STATUS_TONE[projectStatus(g.sessions, 0)]];
+    return v_flex2().w(CARD_WIDTH).p(10).gap(8).rounded(RADIUS).border(1).border_color(t.border).bg(t.popover).shadow_md().child(h_flex4().gap(8).items_center().child(tile).child(div4().flex_1().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(g.label)).when(card.status !== null, (el) => el.child(div4().flex_none().text_size(META).text_color(tone).child(card.status)))).children(card.places.map((place) => h_flex4().gap(8).items_center().text_size(META).child(svg4(machineIcon(place.iconMachine)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(div4().flex_none().text_color(t.foreground).child(place.machine)).child(div4().flex_1().min_w(0).truncate().text_color(t.dim).child(place.folder)))).child(div4().pt(8).border_t(1).border_color(t.border).text_size(META).text_color(t.dim).child([card.agents, ...active === "" ? [] : [when]].join(" · ")));
   }
   group(g, index) {
     const t = this.t;
@@ -2235,35 +2267,35 @@ class ProjectsView {
     const id = `group-${g.key}`;
     const on = ui.selected?.group.key === g.key;
     const hovered = ui.hovered === id;
-    const elsewhere = otherEnvironments(g);
-    const status = statusText(t, projectStatus(g.sessions, 0));
+    const status = projectStatus(g.sessions, 0);
+    const label = STATUS_LABEL[status];
+    const tone = label === null ? null : t[STATUS_TONE[status]];
     const project = projectName(g);
-    const row = this.row(id, controlName("Project", project), ROW, on, (cx) => openProject(g, cx)).tooltip(this.card(g)).on_mouse_down("right", (_e, cx) => {
+    const row = this.row(id, controlName("Project", project), ROW, on, (cx) => openProject(g, cx)).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       openProjectContextMenu(g);
-    }).child(this.mark(g)).child(this.title(g.label, true).font_medium());
+    }).child(this.mark(g, tone, on ? t.selected : t.chrome, label ?? undefined)).child(this.title(g.label, true).font_medium());
+    const tile = this.mark(g, null, t.popover);
+    const withCard = (trigger) => HoverCard.new(`project-card-${g.key}`).anchor("left_center").open_delay(CARD_DELAY).close_delay(0).trigger(trigger).content(this.card(g, tile));
     if (ui.hints && index < 9) {
-      return row.child(div3().flex_none().text_size(META).text_color(t.dim).child(`⌃${index + 1}`));
+      return withCard(row.child(div4().flex_none().text_size(META).text_color(t.dim).child(`⌃${index + 1}`)));
     }
-    const plus = iconButton(t, `new-${g.key}`, "plus", controlName("New session in", project), () => openProjectNewMenu(g));
-    if (elsewhere.length === 0 && status === null)
-      return row.when(hovered, (el) => el.child(plus));
-    return row.child(h_flex3().relative().flex_none().gap(8).items_center().when(elsewhere.length > 0, (el) => el.child(this.elsewhere(g, elsewhere))).when(status === null && hovered, (el) => el.child(plus)).when(status !== null, (el) => el.child(status)).when(status !== null && hovered, (el) => el.child(h_flex3().absolute().top(0).bottom(0).left(0).right(0).justify_end().items_center().bg(on ? t.selected : t.hover).child(plus))));
+    return withCard(row.when(hovered, (el) => el.child(iconButton(t, `new-${g.key}`, "plus", controlName("New session in", project), () => openProjectNewMenu(g)))));
   }
   link(row) {
     const t = this.t;
-    return h_flex3().id(`machine-link-${row.environmentId}`).h(LINK_ROW).mx(4).px(8).gap(8).items_center().flex_none().text_size(META).tooltip(row.login !== null ? `${row.name} needs a login: run ${row.login}` : `${row.name} · ${row.why === "" ? row.note : row.why}`).child(svg3(machineIcon(row.environmentId)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(v_flex2().flex_1().min_w(0).child(div3().truncate().text_color(t.muted).child(row.name)).child(div3().truncate().text_color(t.dim).child(row.note))).when(row.login !== null, (el) => el.child(actionPill(t, `machine-login-copy-${row.environmentId}`, controlName("Copy login for", row.name), this.ui.copiedLogin === row.login ? "Copied" : "Copy login", false, false, (cx) => this.ui.copyLogin(row.login, cx))));
+    return h_flex4().id(`machine-link-${row.environmentId}`).h(LINK_ROW).mx(4).px(8).gap(8).items_center().flex_none().text_size(META).tooltip(row.login !== null ? `${row.name} needs a login: run ${row.login}` : `${row.name} · ${row.why === "" ? row.note : row.why}`).child(svg4(machineIcon(row.environmentId)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(v_flex2().flex_1().min_w(0).child(div4().truncate().text_color(t.muted).child(row.name)).child(div4().truncate().text_color(t.dim).child(row.note))).when(row.login !== null, (el) => el.child(actionPill(t, `machine-login-copy-${row.environmentId}`, controlName("Copy login for", row.name), this.ui.copiedLogin === row.login ? "Copied" : "Copy login", false, false, (cx) => this.ui.copyLogin(row.login, cx))));
   }
   updateMods() {
     const { step, error } = this.ui.modsUpdate;
     const pill = actionPill(this.t, "update-mods", MODS_BUTTON.idle, MODS_BUTTON[step], true, step === "running" || step === "done", (cx) => this.ui.updateMods(cx));
-    return v_flex2().items_end().gap(4).child(pill).when(step === "failed", (el) => el.child(div3().text_size(META).text_color(this.t.blocked).child(error)));
+    return v_flex2().items_end().gap(4).child(pill).when(step === "failed", (el) => el.child(div4().text_size(META).text_color(this.t.blocked).child(error)));
   }
   section(groups, links, note) {
     const t = this.t;
     const projectRows = groups.length === 0 ? [readable("projects-empty", "No vibest projects yet.").mx(4).px(8).pt(8).text_size(BODY).text_color(t.muted)] : groups.map((g, i) => this.group(g, i));
     return {
-      header: h_flex3().h(HEADER).pl(12).pr(8).flex_none().items_center().text_size(META).text_color(t.dim).gap(8).child(div3().flex_none().text_size(SECTION).font_semibold().text_color(t.muted).child("Projects")).child(readable("project-note", note).flex_1().min_w(0).truncate().text_right().justify_end()).child(iconButton(t, "project-new", "plus", "Add project", () => this.ui.addProject())),
+      header: h_flex4().h(HEADER).pl(12).pr(8).flex_none().items_center().text_size(META).text_color(t.dim).gap(8).child(div4().flex_none().text_size(SECTION).font_semibold().text_color(t.muted).child("Projects")).child(readable("project-note", note).flex_1().min_w(0).truncate().text_right().justify_end()).child(iconButton(t, "project-new", "plus", "Add project", () => this.ui.addProject())),
       projectRows,
       links: links.map((row) => this.link(row))
     };
@@ -2305,8 +2337,8 @@ var machineLinkRows = (environments) => environments.flatMap(({ environmentId, n
 ]);
 
 // packages/schema/src/text.ts
-var MARK2 = "…";
-var firstLine = (text, mark = MARK2) => {
+var MARK = "…";
+var firstLine = (text, mark = MARK) => {
   const end = text.indexOf(`
 `);
   return end === -1 ? text : `${text.slice(0, end).trimEnd()}${mark}`;
@@ -2703,8 +2735,8 @@ class SidebarView {
 }
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/spaces.js
-import { v_flex as v_flex4, h_flex as h_flex4 } from "gpui-base";
-import { div as div4, svg as svg4 } from "gpui-kit";
+import { v_flex as v_flex4, h_flex as h_flex5 } from "gpui-base";
+import { div as div5, svg as svg5 } from "gpui-kit";
 import {
   spaces as allSpaces,
   machines,
@@ -2740,7 +2772,7 @@ function place2(s, ps) {
 var rowHeight = () => 32;
 var RAIL_CELL = 32;
 var SIDE_MIN = 48;
-var railCell = (el) => h_flex4().flex_none().justify_center().child(el);
+var railCell = (el) => h_flex5().flex_none().justify_center().child(el);
 var where = (s, ps) => JSON.stringify([s.machine ?? null, place2(s, ps)]);
 var base = (path) => path.replace(/\/+$/, "").split("/").pop();
 var repoName = (common) => {
@@ -2758,7 +2790,7 @@ async function both(a, b) {
     throw failed.reason;
   return done.map((d) => d.value);
 }
-var MARK3 = {
+var MARK2 = {
   ansi6: "#22a99a",
   ansi3: "#e3814f",
   ansi4: "#5b8def",
@@ -3022,7 +3054,7 @@ class Spaces {
   }
   ordered() {
     const sp = spaces5(), ps = panes3();
-    const ready = (w) => this.shown.has(w.id) || (where(w, ps) in this.git) || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
+    const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp)
       if (!this.shown.has(w.id) && ready(w))
         this.shown.add(w.id);
@@ -3071,12 +3103,12 @@ class Spaces {
         ...this.machines.map((m) => m.name),
         ...Object.keys(this.reconnecting)
       ])
-    ].filter((m) => (m in this.reconnecting) || this.machines.find((k) => k.name === m)?.state !== "unreachable").sort();
+    ].filter((m) => m in this.reconnecting || this.machines.find((k) => k.name === m)?.state !== "unreachable").sort();
     const loading = (m) => {
       const layout = machines().find((k) => k.name === m)?.layout;
       return layout === "loading" || !layout && this.machines.some((k) => k.name === m && k.state === "connected") || spaces5().some((s) => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = (m) => h_flex4().id(`machine-loading-${m ?? "local"}`).h(32).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, (el) => el.justify_center()).text_size(META).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = (m) => h_flex5().id(`machine-loading-${m ?? "local"}`).h(32).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, (el) => el.justify_center()).text_size(META).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       const local = rows.filter((r) => !r.w.machine);
       if (loading(null) && !local.length)
@@ -3094,8 +3126,8 @@ class Spaces {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const icon = svg4(machineIcon(m)).size(INLINE_ICON).flex_none();
-      const badge = div4().absolute().right(-3).bottom(-2).size(6).rounded_full().border_1().border_color(t.chrome).bg(t.dim);
+      const icon = svg5(machineIcon(m)).size(INLINE_ICON).flex_none();
+      const badge = div5().absolute().right(-3).bottom(-2).size(6).rounded_full().border_1().border_color(t.chrome).bg(t.dim);
       const bar = button(`machine-${m ?? "local"}`, "Machine", m ?? "This computer").on_mouse_down("right", (_e, cx) => {
         this.pickingIcon = this.pickingIcon === m ? undefined : m;
         cx.notify();
@@ -3110,31 +3142,31 @@ class Spaces {
       }).when(machine?.keeps_running_after_logout === false, (el) => el.child(button(`machine-logout-${m}`, "Fix logout for", m).flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.").on_click((_e, cx) => {
         cx.stop_propagation();
         openOverlay5({ mod: "machine-add", kind: "dialog", width: 560 });
-      }).child("⚠"))).when(!collapsed, (el) => el.child(icon)).when(collapsed, (el) => el.child(div4().relative().flex_none().child(icon).when(Boolean(m) && !connected, (el) => el.child(badge)))).when(!collapsed, (el) => el.child(div4().flex_1().truncate().child(m ?? "This computer")).when(!connected && !rebuilt && !login, (el) => el.child(div4().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " ")))).when(rebuilt, (el) => el.child(h_flex4().flex_none().gap(4).items_center().child(div4().max_w(128).truncate().child(repair?.error || "rebuilt ·")).child(button(`machine-connect-${m}`, "Connect to", m).text_color(repair?.error ? t.blocked : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.").cursor_pointer().on_click((_e, cx) => {
+      }).child("⚠"))).when(!collapsed, (el) => el.child(icon)).when(collapsed, (el) => el.child(div5().relative().flex_none().child(icon).when(Boolean(m) && !connected, (el) => el.child(badge)))).when(!collapsed, (el) => el.child(div5().flex_1().truncate().child(m ?? "This computer")).when(!connected && !rebuilt && !login, (el) => el.child(div5().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " ")))).when(rebuilt, (el) => el.child(h_flex5().flex_none().gap(4).items_center().child(div5().max_w(128).truncate().child(repair?.error || "rebuilt ·")).child(button(`machine-connect-${m}`, "Connect to", m).text_color(repair?.error ? t.blocked : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.").cursor_pointer().on_click((_e, cx) => {
         cx.stop_propagation();
         this.reconnect(machine, cx);
       }).child(repair?.busy ? "Connecting…" : "Connect")))).when(connected, (el) => el.child(button(`machine-add-${m ?? "local"}`, "New space on", m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click((_e, cx) => {
         cx.stop_propagation();
         showTabs();
         run5("space.new", { machine: m ?? "" });
-      }).child(svg4("mods/workspace-chrome/plus.svg").size(CHROME_ICON)))).child(svg4(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(INLINE_ICON).flex_none()));
+      }).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)))).child(svg5(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(INLINE_ICON).flex_none()));
       const chosen = chosenKinds()[m ?? "local"];
-      const picker = () => h_flex4().h(32).flex_none().px(8).gap(4).items_center().text_size(META).text_color(t.dim).children(Object.keys(KIND_LABELS).map((kind) => button(`machine-icon-${m ?? "local"}-${kind}`, `${KIND_LABELS[kind]} icon for`, m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).when(kind === (chosen ?? detectedKind(m)), (el) => el.bg(t.raised).text_color(t.foreground)).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(KIND_LABELS[kind]).cursor_pointer().on_click((_e, cx) => {
+      const picker = () => h_flex5().h(32).flex_none().px(8).gap(4).items_center().text_size(META).text_color(t.dim).children(Object.keys(KIND_LABELS).map((kind) => button(`machine-icon-${m ?? "local"}-${kind}`, `${KIND_LABELS[kind]} icon for`, m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).when(kind === (chosen ?? detectedKind(m)), (el) => el.bg(t.raised).text_color(t.foreground)).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(KIND_LABELS[kind]).cursor_pointer().on_click((_e, cx) => {
         chooseKind(m, kind);
         cx.notify();
-      }).child(svg4(kindIcon(kind)).size(CHROME_ICON)))).when(Boolean(chosen), (el) => el.child(button(`machine-icon-${m ?? "local"}-auto`, "Automatic icon for", m ?? "This computer").flex_none().px(4).rounded(RADIUS_SMALL).hover((s) => s.text_color(t.foreground)).tooltip(`Detected: ${KIND_LABELS[detectedKind(m)]}`).cursor_pointer().on_click((_e, cx) => {
+      }).child(svg5(kindIcon(kind)).size(CHROME_ICON)))).when(Boolean(chosen), (el) => el.child(button(`machine-icon-${m ?? "local"}-auto`, "Automatic icon for", m ?? "This computer").flex_none().px(4).rounded(RADIUS_SMALL).hover((s) => s.text_color(t.foreground)).tooltip(`Detected: ${KIND_LABELS[detectedKind(m)]}`).cursor_pointer().on_click((_e, cx) => {
         chooseKind(m, null);
         cx.notify();
       }).child("Auto")));
       const head = !collapsed && this.pickingIcon === m ? v_flex4().flex_none().child(bar).child(picker()) : bar;
-      const empty = button(`machine-new-${m ?? "local"}`, "Create first space on", m ?? "This computer").h(32).flex_none().px(collapsed ? 0 : 8).gap(8).items_center().rounded(RADIUS).text_size(META).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new", { machine: m ?? "" }))).when(collapsed, (el) => el.w(RAIL_CELL).rounded(RADIUS).justify_center().tooltip(`New space on ${m ?? "this computer"}`).child(svg4("mods/workspace-chrome/plus.svg").size(CHROME_ICON))).when(!collapsed, (el) => el.child(svg4("mods/workspace-chrome/plus.svg").size(INLINE_ICON)).child("New space there"));
+      const empty = button(`machine-new-${m ?? "local"}`, "Create first space on", m ?? "This computer").h(32).flex_none().px(collapsed ? 0 : 8).gap(8).items_center().rounded(RADIUS).text_size(META).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new", { machine: m ?? "" }))).when(collapsed, (el) => el.w(RAIL_CELL).rounded(RADIUS).justify_center().tooltip(`New space on ${m ?? "this computer"}`).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON))).when(!collapsed, (el) => el.child(svg5("mods/workspace-chrome/plus.svg").size(INLINE_ICON)).child("New space there"));
       if (!collapsed && rebuilt) {
         before += 1;
         return [head];
       }
       const cell = collapsed ? railCell : (el) => el;
       const guidance = !collapsed && login ? [
-        v_flex4().px(8).pb(8).gap(4).flex_none().child(div4().text_size(META).text_color(t.blocked).child("needs a login: run")).child(h_flex4().gap(4).items_center().child(div4().flex_1().min_w(0).truncate().tooltip(login).text_size(META).text_color(t.muted).child(login)).child(button(`machine-login-copy-${m}`, "Copy machine login for", m).flex_none().px(4).py(4).rounded(RADIUS_SMALL).text_size(META).text_color(t.foreground).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
+        v_flex4().px(8).pb(8).gap(4).flex_none().child(div5().text_size(META).text_color(t.blocked).child("needs a login: run")).child(h_flex5().gap(4).items_center().child(div5().flex_1().min_w(0).truncate().tooltip(login).text_size(META).text_color(t.muted).child(login)).child(button(`machine-login-copy-${m}`, "Copy machine login for", m).flex_none().px(4).py(4).rounded(RADIUS_SMALL).text_size(META).text_color(t.foreground).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
           cx.stop_propagation();
           cx.write_to_clipboard(login);
           this.copiedLogin = login;
@@ -3159,15 +3191,15 @@ class Spaces {
     const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
     const repo = tree || same(g.name) ? "" : g.name;
     const where = [repo, branch].filter(Boolean).join(" · ");
-    return h_flex4().flex_auto().min_w(where ? SIDE_MIN : 0).gap(4).justify_end().items_center().text_size(META).text_color(t.dim).when(Boolean(where), (el) => el.child(div4().min_w(0).truncate().child(where))).when(g.ahead > 0, (el) => el.child(div4().flex_none().text_color(t.ansi2).child(`↑${g.ahead}`))).when(g.behind > 0, (el) => el.child(div4().flex_none().text_color(t.ansi1).child(`↓${g.behind}`)));
+    return h_flex5().flex_auto().min_w(where ? SIDE_MIN : 0).gap(4).justify_end().items_center().text_size(META).text_color(t.dim).when(Boolean(where), (el) => el.child(div5().min_w(0).truncate().child(where))).when(g.ahead > 0, (el) => el.child(div5().flex_none().text_color(t.ansi2).child(`↑${g.ahead}`))).when(g.behind > 0, (el) => el.child(div5().flex_none().text_color(t.ansi1).child(`↓${g.behind}`)));
   }
   row({ w, i, g, tree }, t) {
     const on = w.active && inSpaces();
     const fromIndex = this.pressed === null ? -1 : spaces5().findIndex((s) => s.id === this.pressed);
     const colors = shared11("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
-    const fill = color.startsWith("#") ? color : MARK3[color] ?? t[color];
-    return button(`space-${w.id}`, "Space", w.name, w.machine).flex_col().items_stretch().relative().px(8).h(rowHeight({ tree })).flex_none().justify_center().rounded(RADIUS).border(1).border_color(on ? t.border : CLEAR).when(on, (el) => el.bg(t.selected)).when(!on, (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5)).when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(div4().absolute().left(0).right(0).h(2).bg(t.accent).when(fromIndex < i, (line) => line.bottom(0)).when(fromIndex > i, (line) => line.top(0)))).on_mouse_down("left", () => {
+    const fill = color.startsWith("#") ? color : MARK2[color] ?? t[color];
+    return button(`space-${w.id}`, "Space", w.name, w.machine).flex_col().items_stretch().relative().px(8).h(rowHeight({ tree })).flex_none().justify_center().rounded(RADIUS).border(1).border_color(on ? t.border : CLEAR).when(on, (el) => el.bg(t.selected).shadow_xs()).when(!on, (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5)).when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(div5().absolute().left(0).right(0).h(2).bg(t.accent).when(fromIndex < i, (line) => line.bottom(0)).when(fromIndex > i, (line) => line.top(0)))).on_mouse_down("left", () => {
       this.pressed = w.id;
       this.over = w.id;
     }).on_mouse_up("left", (_e, cx) => {
@@ -3181,10 +3213,7 @@ class Spaces {
           run5("space.move", { id: from, index: index + 1 });
       }
       cx.notify();
-    }).on_mouse_down("right", () => this.menu(w)).on_click(() => selectSpace(w.id)).child(h_flex4().gap(8).items_center().when(Boolean(tree), (el) => el.pl(16).child(svg4("mods/workspace-chrome/branch.svg").size(INLINE_ICON).flex_none().text_color(t.dim))).when(!tree, (el) => {
-      const mark = { text: projectMark(w.name).text, color: fill, fill: `${fill}24` };
-      return el.child(lettersOn() ? markTile(mark) : markDot(mark));
-    }).child(div4().flex_initial().min_w(SIDE_MIN).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(w.name)).child(g ? this.gitTail(g, tree, w.name, t) : div4().flex_1())).map((row) => v_flex4().id(`space-drag-${w.id}`).flex_none().on_mouse_move((_e, cx) => {
+    }).on_mouse_down("right", () => this.menu(w)).on_click(() => selectSpace(w.id)).child(h_flex5().gap(8).items_center().when(Boolean(tree), (el) => el.pl(16).child(svg5("mods/workspace-chrome/branch.svg").size(INLINE_ICON).flex_none().text_color(t.dim))).when(!tree, (el) => el.child(lettersOn() ? spaceTile(fill, projectMark(w.name).text) : markDot(fill, null, t.chrome))).child(div5().flex_initial().min_w(SIDE_MIN).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(w.name)).child(g ? this.gitTail(g, tree, w.name, t) : div5().flex_1())).map((row) => v_flex4().id(`space-drag-${w.id}`).flex_none().on_mouse_move((_e, cx) => {
       const source = spaces5().find((s) => s.id === this.pressed);
       const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
       if (this.pressed !== null && this.over !== over) {
@@ -3194,7 +3223,7 @@ class Spaces {
     }).child(row));
   }
   compact({ w, i }, t) {
-    return railCell(button(`space-${w.id}`, "Space", w.name, w.machine).relative().w(RAIL_CELL).h(32).rounded(RADIUS).justify_center().items_center().border(1).border_color(w.active && inSpaces() ? t.border : CLEAR).when(w.active && inSpaces(), (el) => el.bg(t.selected)).when(!w.active || !inSpaces(), (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click(() => selectSpace(w.id)).child(div4().text_color(w.active && inSpaces() ? t.foreground : t.muted).child(String(i + 1))).child(div4().absolute().right(4).text_color(tone(t, w.status)).child(glyph(w.status))));
+    return railCell(button(`space-${w.id}`, "Space", w.name, w.machine).relative().w(RAIL_CELL).h(32).rounded(RADIUS).justify_center().items_center().border(1).border_color(w.active && inSpaces() ? t.border : CLEAR).when(w.active && inSpaces(), (el) => el.bg(t.selected).shadow_xs()).when(!w.active || !inSpaces(), (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click(() => selectSpace(w.id)).child(div5().text_color(w.active && inSpaces() ? t.foreground : t.muted).child(String(i + 1))).child(div5().absolute().right(4).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
   render() {
     const t = theme2();
@@ -3214,7 +3243,7 @@ class Spaces {
     if (changed)
       setShared10("space.colors", kept);
     const list = this.grouped(t, collapsed);
-    const header = h_flex4().h(32).mt(12).pl(12).pr(8).items_center().justify_between().text_size(META).text_color(t.dim).when(collapsed, (el) => el.pl(0).pr(0).justify_center()).when(!collapsed, (el) => el.child(div4().text_size(SECTION).font_semibold().text_color(t.muted).child("Spaces"))).child(button("space-new", "New space").size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new"))).child(svg4("mods/workspace-chrome/plus.svg").size(CHROME_ICON)));
+    const header = h_flex5().h(32).mt(12).pl(12).pr(8).items_center().justify_between().text_size(META).text_color(t.dim).when(collapsed, (el) => el.pl(0).pr(0).justify_center()).when(!collapsed, (el) => el.child(div5().text_size(SECTION).font_semibold().text_color(t.muted).child("Spaces"))).child(button("space-new", "New space").size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new"))).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)));
     return {
       header,
       items: list.map((el) => collapsed ? el : el.mx(4)),
@@ -3266,7 +3295,7 @@ class Sidebar extends View {
     const list = new SidebarView(theme).render(parts.header, parts.projectRows, parts.links, spaceList, this.scroll, revealIndex, (held, cx) => this.projects.watchCtrl(held, cx));
     if (frame.note !== MODS_OUTDATED)
       return list;
-    return div5().relative().size_full().child(list).child(div5().absolute().bottom(8).right(8).child(projectsView.updateMods()));
+    return div6().relative().size_full().child(list).child(div6().absolute().bottom(8).right(8).child(projectsView.updateMods()));
   }
 }
 export {

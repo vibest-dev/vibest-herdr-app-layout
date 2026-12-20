@@ -8,11 +8,11 @@ var cap = (items, max) => ({
 });
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/index.ts
-import { Editor, h_flex as h_flex3, h_resizable, Input, InputState, resizable_panel, v_flex as v_flex3 } from "gpui-base";
+import { Editor, h_flex as h_flex4, h_resizable, Input, InputState, resizable_panel, v_flex as v_flex3 } from "gpui-base";
 import {
-  div as div2,
+  div as div3,
   image as image2,
-  svg as svg4,
+  svg as svg5,
   View
 } from "gpui-kit";
 import { appHome as appHome2, checking as checking2, exec as exec4, nextCommand, readTextFile as readTextFile2 } from "herdr";
@@ -337,7 +337,16 @@ var fileName = (path) => path.split("/").pop() || path;
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
@@ -417,7 +426,11 @@ var patchPanel = (panels, key, patch) => ({
   ...panels,
   [key]: { ...projectPanel(panels, key), ...patch }
 });
-var visibleFile = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleFile = (state) => {
+  const doc = visibleDoc(state);
+  return doc?.pull ? null : doc;
+};
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
@@ -445,10 +458,10 @@ var closeItem = (state, item) => {
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
   const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleFile(state)))
+  if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.project ? "library" : "files"));
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 
 // packages/state/src/project-groups.ts
@@ -1094,8 +1107,8 @@ var consumeFilesAction = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/file-badge.ts
-import { h_flex } from "gpui-base";
-import { svg as svg2 } from "gpui-kit";
+import { h_flex as h_flex2 } from "gpui-base";
+import { svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/file-meta.ts
 var libraryRoots = [
@@ -1292,7 +1305,7 @@ var filterRepoFiles = (paths, query, limit = 80) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -1310,6 +1323,29 @@ var RADIUS = 8;
 var RADIUS_SMALL = 4;
 var panelDivider = (t, el, edge = "bottom") => (edge === "left" ? el.border_l(1) : el.border_b(1)).border_color(t.border);
 
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
@@ -1319,15 +1355,15 @@ var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${nam
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/file-badge.ts
 var fileGlyph = (t, path) => {
   const visual = fileVisual(path);
   if (visual.kind === "file")
-    return svg2("mods/files/file.svg").size(INLINE_ICON).flex_none().text_color(t.muted);
+    return svg3("mods/files/file.svg").size(INLINE_ICON).flex_none().text_color(t.muted);
   const mark = visual.badge === "CFG" ? "≡" : visual.badge ?? "▧";
-  return h_flex().w(INLINE_ICON).flex_none().justify_center().text_size(META).font_medium().text_color(t[visual.color]).child(mark);
+  return h_flex2().w(INLINE_ICON).flex_none().justify_center().text_size(META).font_medium().text_color(t[visual.color]).child(mark);
 };
 
 // apps/vibest-herdr-app-layout/src/shared/file-editor.ts
@@ -1459,8 +1495,8 @@ var themeColors = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/breadcrumbs.ts
-import { h_flex as h_flex2, Popover, v_flex as v_flex2 } from "gpui-base";
-import { div, svg as svg3 } from "gpui-kit";
+import { h_flex as h_flex3, Popover, v_flex as v_flex2 } from "gpui-base";
+import { div as div2, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/tree.ts
 import { exec as exec2 } from "herdr";
@@ -1522,7 +1558,7 @@ class Breadcrumbs {
   }
   list(t, file, menu, root) {
     const { path, trigger } = menu;
-    return v_flex2().id("siblings-" + path).w(300).max_h(320).overflow_y_scroll().p(4).rounded(RADIUS).bg(t.popover).shadow_lg().text_size(BODY).when(path !== root, (el) => el.child(button("crumb-up", "Up one folder").gap(6).items_center().h(28).px(8).rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(file, trigger, path.slice(0, path.lastIndexOf("/")) || "/", cx)).child(svg3(icon("chevron-left")).size(INLINE_ICON)).child(fileName(path)))).when(menu.message !== "", (el) => el.child(div().p(8).text_color(t.muted).child(menu.message))).children(menu.entries.map((entry) => {
+    return v_flex2().id("siblings-" + path).w(300).max_h(320).overflow_y_scroll().p(4).rounded(RADIUS).bg(t.popover).shadow_lg().text_size(BODY).when(path !== root, (el) => el.child(button("crumb-up", "Up one folder").gap(6).items_center().h(28).px(8).rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(file, trigger, path.slice(0, path.lastIndexOf("/")) || "/", cx)).child(svg4(icon("chevron-left")).size(INLINE_ICON)).child(fileName(path)))).when(menu.message !== "", (el) => el.child(div2().p(8).text_color(t.muted).child(menu.message))).children(menu.entries.map((entry) => {
       const full = (path === "/" ? "" : path) + "/" + entry.name;
       return button("sibling-" + full, entry.name).role("menu_item").h(28).flex_none().gap(8).px(8).items_center().rounded(RADIUS).cursor_pointer().when(full === trigger, (el) => el.bg(t.border)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
         if (entry.dir)
@@ -1530,13 +1566,13 @@ class Breadcrumbs {
         this.menu = null;
         showPanelFile({ ...file, path: full });
         cx.notify();
-      }).child(entry.dir ? svg3(icon("folder")).size(INLINE_ICON).text_color(t.muted) : fileGlyph(t, entry.name)).child(div().flex_1().min_w(0).truncate().child(entry.name));
+      }).child(entry.dir ? svg4(icon("folder")).size(INLINE_ICON).text_color(t.muted) : fileGlyph(t, entry.name)).child(div2().flex_1().min_w(0).truncate().child(entry.name));
     }));
   }
   view(t, file, cwd) {
     const crumbs = breadcrumbMenus(file, cwd);
     const root = crumbs[0]?.directory ?? "/";
-    return h_flex2().id("file-breadcrumbs").flex_1().min_w(0).items_center().overflow_x_scroll().children(crumbs.map(({ path, label, directory: parent, isFile }, index) => {
+    return h_flex3().id("file-breadcrumbs").flex_1().min_w(0).items_center().overflow_x_scroll().children(crumbs.map(({ path, label, directory: parent, isFile }, index) => {
       const menu = this.menu?.trigger === path ? this.menu : null;
       const change = (open, cx) => {
         if (open)
@@ -1545,8 +1581,8 @@ class Breadcrumbs {
           this.menu = null;
         cx.notify();
       };
-      const trigger = button("crumb-" + index, label).px(3).py(4).min_w(0).rounded(RADIUS).cursor_pointer().tooltip(path).text_size(isFile ? BODY : META).text_color(isFile ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => change(!menu, cx)).child(div().flex_initial().min_w(0).max_w(isFile ? 176 : 106).truncate().child(label));
-      return h_flex2().flex_none().items_center().when(index > 0, (el) => el.child(svg3(icon("chevron-right")).size(INLINE_ICON).text_color(t.dim))).child(Popover.new("crumb-popup-" + index).anchor("top_left").open(menu !== null).on_open_change(change).trigger(trigger).content(menu ? this.list(t, file, menu, root) : div()));
+      const trigger = button("crumb-" + index, label).px(3).py(4).min_w(0).rounded(RADIUS).cursor_pointer().tooltip(path).text_size(isFile ? BODY : META).text_color(isFile ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => change(!menu, cx)).child(div2().flex_initial().min_w(0).max_w(isFile ? 176 : 106).truncate().child(label));
+      return h_flex3().flex_none().items_center().when(index > 0, (el) => el.child(svg4(icon("chevron-right")).size(INLINE_ICON).text_color(t.dim))).child(Popover.new("crumb-popup-" + index).anchor("top_left").open(menu !== null).on_open_change(change).trigger(trigger).content(menu ? this.list(t, file, menu, root) : div2()));
     }));
   }
 }
@@ -2054,7 +2090,7 @@ class Files extends View {
     const isMd = file !== null && isMarkdown(file.path) && this.loaded.rawText !== null;
     const hasEditor = this.loaded.state !== null && (!isMd || this.mdSource);
     const machine = file ? file.on : folder.where.on;
-    return h_flex3().id("files-toolbar").h(TOOLBAR_H).w_full().flex_none().px(10).gap(4).items_center().bg(t.background).map((el) => panelDivider(t, el)).child(file ? this.crumbs.view(t, file, folder.where.cwd) : h_flex3().flex_1().min_w(0).gap(6).items_center().child(svg4(icon("folder")).size(CHROME_ICON).text_color(t.muted)).child(div2().truncate().font_medium().child(rootLabelOf(folder.where.cwd)))).when(machine !== null, (el) => el.child(div2().max_w(80).truncate().text_size(META).text_color(t.muted).child(machine ?? ""))).when(isMd, (el) => el.child(h_flex3().flex_none().items_center().children(["Preview", "Source"].map((label) => {
+    return h_flex4().id("files-toolbar").h(TOOLBAR_H).w_full().flex_none().px(10).gap(4).items_center().bg(t.background).map((el) => panelDivider(t, el)).child(file ? this.crumbs.view(t, file, folder.where.cwd) : h_flex4().flex_1().min_w(0).gap(6).items_center().child(svg5(icon("folder")).size(CHROME_ICON).text_color(t.muted)).child(div3().truncate().font_medium().child(rootLabelOf(folder.where.cwd)))).when(machine !== null, (el) => el.child(div3().max_w(80).truncate().text_size(META).text_color(t.muted).child(machine ?? ""))).when(isMd, (el) => el.child(h_flex4().flex_none().items_center().children(["Preview", "Source"].map((label) => {
       const active = this.mdSource === (label === "Source");
       return button("files-md-" + label, label).selected(active).h(26).px(8).rounded_full().items_center().text_size(BODY).cursor_pointer().when(active, (row) => row.bg(t.border)).when(!active, (row) => row.text_color(t.muted).hover((s) => s.bg(t.hover))).on_click((_e, cx) => {
         if (file && !active)
@@ -2093,7 +2129,7 @@ class Files extends View {
       out.push(button(`file-${path}`, path).selected(on).h(TREE_ROW_H).flex_none().pl(10 + depth * TREE_INDENT).pr(ROW_X).gap(8).items_center().rounded(RADIUS).cursor_pointer().when(on, (el) => el.bg(t.border).text_color(t.foreground)).when(!on, (el) => el.text_color(muted ? t.dim : t.foreground).hover((s) => s.bg(t.hover))).on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         openFileTreeContextMenu({ file: folder.file(full), relPath: path, isDir: entry.dir });
-      }).on_click((event, cx) => entry.dir ? folder.toggle(path, cx) : showPanelFile(folder.file(full), event.click_count === 2)).child(entry.dir ? svg4(icon(open ? "chevron-down" : "folder")).size(INLINE_ICON).flex_none().text_color(muted ? t.dim : t.muted) : fileGlyph(t, entry.name)).child(div2().flex_1().min_w(0).truncate().child(entry.name)).when(Boolean(mark), (el) => el.child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? ""))).when(!mark && Boolean(dirMark), (el) => el.child(div2().size(6).flex_none().rounded_full().bg(markColor(t, dirMark ?? "")))));
+      }).on_click((event, cx) => entry.dir ? folder.toggle(path, cx) : showPanelFile(folder.file(full), event.click_count === 2)).child(entry.dir ? svg5(icon(open ? "chevron-down" : "folder")).size(INLINE_ICON).flex_none().text_color(muted ? t.dim : t.muted) : fileGlyph(t, entry.name)).child(div3().flex_1().min_w(0).truncate().child(entry.name)).when(Boolean(mark), (el) => el.child(div3().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? ""))).when(!mark && Boolean(dirMark), (el) => el.child(div3().size(6).flex_none().rounded_full().bg(markColor(t, dirMark ?? "")))));
       if (entry.dir && open)
         this.rows(path, depth + 1, out, t, shown, folderMarks);
     }
@@ -2107,9 +2143,9 @@ class Files extends View {
     const notes = [
       ...more > 0 ? [`Showing the first ${FILTER_LIMIT} matches; type more to narrow them`] : [],
       ...folder.allFilesMore > 0 ? [`Search covers the first ${REPO_FILES_LIMIT.toLocaleString("en-US")} files of this folder`] : []
-    ].map((note) => div2().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(note));
+    ].map((note) => div3().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(note));
     if (folder.allFilesLoading && folder.allFiles.length === 0) {
-      return [div2().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child("Indexing files…")];
+      return [div3().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child("Indexing files…")];
     }
     if (matches.length === 0) {
       return [
@@ -2125,7 +2161,7 @@ class Files extends View {
       return button(`filter-${relPath}`, relPath).selected(on).h(TREE_ROW_H).flex_none().px(ROW_X).gap(6).items_center().rounded(RADIUS).cursor_pointer().tooltip(relPath).when(on, (el) => el.bg(t.border).text_color(t.foreground)).when(!on, (el) => el.text_color(t.foreground).hover((s) => s.bg(t.hover))).on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         openFileTreeContextMenu({ file: folder.file(full), relPath, isDir: false });
-      }).on_click((event) => showPanelFile(folder.file(full), event.click_count === 2)).child(fileGlyph(t, relPath)).child(div2().flex_none().child(fileName(relPath))).when(parent !== "", (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div2().flex_1().min_w(0))).when(Boolean(mark), (el) => el.child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? "")));
+      }).on_click((event) => showPanelFile(folder.file(full), event.click_count === 2)).child(fileGlyph(t, relPath)).child(div3().flex_none().child(fileName(relPath))).when(parent !== "", (el) => el.child(div3().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div3().flex_1().min_w(0))).when(Boolean(mark), (el) => el.child(div3().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? "")));
     });
     return [...rows, ...notes];
   }
@@ -2135,12 +2171,12 @@ class Files extends View {
     const folderMarks = filtering ? {} : dirtyFolderMarks(folder.marks, folder.where.cwd);
     const empty = folder.error || (folder.loading ? "Loading files…" : folder.where.cwd ? "No files" : "No folder");
     const listChildren = filtering ? this.filteredRows(t, file) : this.rows("", 0, [], t, file, folderMarks);
-    return v_flex3().size_full().min_h(0).map((el) => panelDivider(t, el, "left")).child(h_flex3().px(8).h(36).gap(4).flex_none().items_center().when(!this.searching, (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child("workspace"))).when(this.searching, (el) => el.child(h_flex3().flex_1().min_w(0).h(28).pl(6).items_center().rounded(RADIUS).bg(t.hover).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).accessibility_label("Search files").flex_1().min_w(0).h_full().text_size(META).text_color(t.foreground)).child(tool(t, "files-filter-clear", "x", "Close search", (cx) => {
+    return v_flex3().size_full().min_h(0).map((el) => panelDivider(t, el, "left")).child(h_flex4().px(8).h(36).gap(4).flex_none().items_center().when(!this.searching, (el) => el.child(div3().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child("workspace"))).when(this.searching, (el) => el.child(h_flex4().flex_1().min_w(0).h(28).pl(6).items_center().rounded(RADIUS).bg(t.hover).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).accessibility_label("Search files").flex_1().min_w(0).h_full().text_size(META).text_color(t.foreground)).child(tool(t, "files-filter-clear", "x", "Close search", (cx) => {
       this.filterInput.set_value("");
       this.filter = "";
       this.searching = false;
       cx.notify();
-    })))).when(!filtering && folder.open.size > 0, (el) => el.child(tool(t, "files-collapse-all", "minus", "Collapse all folders", (cx) => folder.collapseAll(cx)))).child(tool(t, "files-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh files", (cx) => folder.refresh(cx)))).child(v_flex3().id("files-tree").role("list").flex_1().min_h(0).overflow_y_scrollbar().p(PANE_INSET).children(listChildren).when(!filtering && (Boolean(folder.error) || !folder.entries.get("")?.length), (el) => el.child(readable("files-empty", empty).px(ROW_X).py(ROW_Y).text_size(BODY).text_color(t.dim))).when(!filtering && folder.limited, (el) => el.child(div2().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(`File list limited to ${PER_FOLDER} entries per folder and ${TOTAL.toLocaleString("en-US")} total`))));
+    })))).when(!filtering && folder.open.size > 0, (el) => el.child(tool(t, "files-collapse-all", "minus", "Collapse all folders", (cx) => folder.collapseAll(cx)))).child(tool(t, "files-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh files", (cx) => folder.refresh(cx)))).child(v_flex3().id("files-tree").role("list").flex_1().min_h(0).overflow_y_scrollbar().p(PANE_INSET).children(listChildren).when(!filtering && (Boolean(folder.error) || !folder.entries.get("")?.length), (el) => el.child(readable("files-empty", empty).px(ROW_X).py(ROW_Y).text_size(BODY).text_color(t.dim))).when(!filtering && folder.limited, (el) => el.child(div3().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(`File list limited to ${PER_FOLDER} entries per folder and ${TOTAL.toLocaleString("en-US")} total`))));
   }
   emptyViewer(t) {
     const folder = this.folder;
@@ -2151,26 +2187,26 @@ class Files extends View {
     const total = changed.length + more;
     const counted = folder.marksMore > 0 ? `${total}+` : `${total}`;
     if (changed.length > 0) {
-      return v_flex3().id("files-empty-changed").size_full().min_h(0).overflow_y_scrollbar().p(20).gap(10).child(h_flex3().items_center().justify_between().gap(8).child(h_flex3().gap(6).items_center().child(svg4(icon("git-compare")).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div2().font_semibold().text_size(BODY).text_color(t.foreground).child(`Uncommitted changes (${counted})`))).child(button("files-empty-open-changes", "Open diff").text_size(META).text_color(t.accent ?? t.ansi4).hover((s) => s.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab("changes")).child("Open diff →"))).child(v_flex3().gap(2).children(changed.map((item) => {
+      return v_flex3().id("files-empty-changed").size_full().min_h(0).overflow_y_scrollbar().p(20).gap(10).child(h_flex4().items_center().justify_between().gap(8).child(h_flex4().gap(6).items_center().child(svg5(icon("git-compare")).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div3().font_semibold().text_size(BODY).text_color(t.foreground).child(`Uncommitted changes (${counted})`))).child(button("files-empty-open-changes", "Open diff").text_size(META).text_color(t.accent ?? t.ansi4).hover((s) => s.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab("changes")).child("Open diff →"))).child(v_flex3().gap(2).children(changed.map((item) => {
         const parent = dirOf(item.rel);
-        return button(`changed-${item.rel}`, "Open changed file", item.rel).h(TREE_ROW_H).px(8).gap(6).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => showPanelFile(folder.file(item.full))).child(fileGlyph(t, item.rel)).child(div2().min_w(0).truncate().text_color(t.foreground).child(fileName(item.rel))).when(parent !== "", (el) => el.child(div2().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div2().flex_1().min_w(0))).child(div2().flex_none().text_size(META).font_semibold().text_color(markColor(t, item.mark)).child(item.mark));
-      }))).when(more > 0 || folder.marksMore > 0, (el) => el.child(div2().px(8).text_size(META).text_color(t.dim).child(`Showing ${changed.length} of ${counted}; Open diff shows them all`)));
+        return button(`changed-${item.rel}`, "Open changed file", item.rel).h(TREE_ROW_H).px(8).gap(6).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => showPanelFile(folder.file(item.full))).child(fileGlyph(t, item.rel)).child(div3().min_w(0).truncate().text_color(t.foreground).child(fileName(item.rel))).when(parent !== "", (el) => el.child(div3().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div3().flex_1().min_w(0))).child(div3().flex_none().text_size(META).font_semibold().text_color(markColor(t, item.mark)).child(item.mark));
+      }))).when(more > 0 || folder.marksMore > 0, (el) => el.child(div3().px(8).text_size(META).text_color(t.dim).child(`Showing ${changed.length} of ${counted}; Open diff shows them all`)));
     }
-    return v_flex3().size_full().gap(8).items_center().justify_center().px(20).text_color(t.dim).child(svg4("mods/files/folder.svg").size(EMPTY_STATE_ICON).text_color(t.muted)).child(div2().font_semibold().text_size(BODY).text_color(t.foreground).child(rootLabelOf(cwd))).child(readable("file-hint", "Pick or filter a file on the right").text_size(META));
+    return v_flex3().size_full().gap(8).items_center().justify_center().px(20).text_color(t.dim).child(svg5("mods/files/folder.svg").size(EMPTY_STATE_ICON).text_color(t.muted)).child(div3().font_semibold().text_size(BODY).text_color(t.foreground).child(rootLabelOf(cwd))).child(readable("file-hint", "Pick or filter a file on the right").text_size(META));
   }
   viewer(file, t) {
     if (file === null)
       return this.emptyViewer(t);
     if (this.loaded.imagePath !== null) {
-      return v_flex3().id(`image-${this.key}`).size_full().min_h(0).overflow_y_scrollbar().p(20).gap(12).items_center().justify_center().child(div2().p(8).rounded(RADIUS).bg(t.hover).child(image2(this.loaded.imagePath).max_w_full().max_h(480).rounded(RADIUS_SMALL))).child(v_flex3().gap(2).items_center().child(div2().font_semibold().text_size(BODY).text_color(t.foreground).child(fileName(file.path))).child(div2().text_size(META).text_color(t.dim).child(file.path)));
+      return v_flex3().id(`image-${this.key}`).size_full().min_h(0).overflow_y_scrollbar().p(20).gap(12).items_center().justify_center().child(div3().p(8).rounded(RADIUS).bg(t.hover).child(image2(this.loaded.imagePath).max_w_full().max_h(480).rounded(RADIUS_SMALL))).child(v_flex3().gap(2).items_center().child(div3().font_semibold().text_size(BODY).text_color(t.foreground).child(fileName(file.path))).child(div3().text_size(META).text_color(t.dim).child(file.path)));
     }
     if (this.loaded.markdown !== null && !this.mdSource) {
       return markdownView(`file-${this.key}`, this.loaded.markdown, t.foreground, terminalFontSize());
     }
     if (this.loaded.state !== null) {
-      return div2().size_full().on_mouse_down("left", (_e, clicked) => clicked.stop_propagation()).child(Editor.new(this.loaded.state).font_family(terminalFont() || "JetBrains Mono").text_size(terminalFontSize()).size_full());
+      return div3().size_full().on_mouse_down("left", (_e, clicked) => clicked.stop_propagation()).child(Editor.new(this.loaded.state).font_family(terminalFont() || "JetBrains Mono").text_size(terminalFontSize()).size_full());
     }
-    return div2().size_full().px(PANE_TEXT_X).py(PANE_TEXT_Y).text_color(t.dim).child(this.loaded.message);
+    return div3().size_full().px(PANE_TEXT_X).py(PANE_TEXT_Y).text_color(t.dim).child(this.loaded.message);
   }
   render(cx) {
     const folder = this.folder;
@@ -2207,7 +2243,7 @@ class Files extends View {
         this.handle.focus();
         keyed.notify();
       }
-    }).child(this.toolbar(file, treeVisible, t)).when(treeVisible, (el) => el.child(h_resizable("vibest-files-body").flex_1().min_h(0).child(resizable_panel().child(this.viewer(file, t))).child(resizable_panel().size(211).size_range(176, 420).child(this.treePanel(t, file))))).when(!treeVisible, (el) => el.child(div2().flex_1().min_h(0).size_full().child(this.viewer(file, t))));
+    }).child(this.toolbar(file, treeVisible, t)).when(treeVisible, (el) => el.child(h_resizable("vibest-files-body").flex_1().min_h(0).child(resizable_panel().child(this.viewer(file, t))).child(resizable_panel().size(211).size_range(176, 420).child(this.treePanel(t, file))))).when(!treeVisible, (el) => el.child(div3().flex_1().min_h(0).size_full().child(this.viewer(file, t))));
   }
 }
 export {

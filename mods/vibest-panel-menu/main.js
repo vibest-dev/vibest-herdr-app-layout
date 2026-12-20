@@ -1,6 +1,6 @@
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-menu/index.ts
 import { v_flex } from "gpui-base";
-import { div, svg as svg2, View } from "gpui-kit";
+import { div as div2, svg as svg3, View } from "gpui-kit";
 import { closeOverlay, props } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
@@ -17,7 +17,7 @@ var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -32,6 +32,29 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var CHROME_ICON = 16;
@@ -238,7 +261,16 @@ var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on =
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var PANEL_LABELS = {
   overview: "Overview",
   agents: "Agents",
@@ -246,16 +278,18 @@ var PANEL_LABELS = {
   notes: "Notes",
   library: "Library",
   files: "Files",
-  changes: "Changes"
+  changes: "Changes",
+  prs: "PRs"
 };
 var PANEL_ICONS = {
-  overview: "monitor",
+  overview: "mods/vibest-panel-tabs/overview.svg",
   agents: "layers",
   issues: "circle-check",
   notes: "file-text",
   library: "files",
   files: "folder",
-  changes: "git-compare"
+  changes: "git-compare",
+  prs: "mods/vibest-agents/pull-request.svg"
 };
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
@@ -962,7 +996,7 @@ class PanelMenu extends View {
         return;
       this.at = null;
       cx.notify();
-    }).on_click(() => this.choose(tab)).child(svg2(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div().flex_1().min_w(0).truncate().child(PANEL_LABELS[tab]))));
+    }).on_click(() => this.choose(tab)).child(svg3(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div2().flex_1().min_w(0).truncate().child(PANEL_LABELS[tab]))));
   }
 }
 export {

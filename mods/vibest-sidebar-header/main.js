@@ -1,10 +1,10 @@
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-header/index.ts
-import { h_flex } from "gpui-base";
+import { h_flex as h_flex2 } from "gpui-base";
 import { View } from "gpui-kit";
 import { run } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -34,6 +34,29 @@ var LIGHTS_INSET = 76 - EDGE;
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
 
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
@@ -41,7 +64,7 @@ var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${nam
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/live-layout.ts
 import { layout, window } from "herdr";
@@ -110,7 +133,7 @@ var themeColors = () => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-header/index.ts
 var header = (t) => {
-  return h_flex().size_full().pl(lightsShown() ? LIGHTS_INSET : INSET).pr(16).pt(BAR_TOP).items_center().bg(t.chrome).child(iconButton(t, "toggle-sidebar", "mods/vibest-sidebar-header/panel-left-close.svg", "Hide sidebar", () => run("layout.toggle", { id: "sidebar" })));
+  return h_flex2().size_full().pl(lightsShown() ? LIGHTS_INSET : INSET).pr(16).pt(BAR_TOP).items_center().bg(t.chrome).child(iconButton(t, "toggle-sidebar", "mods/vibest-sidebar-header/panel-left-close.svg", "Hide sidebar", () => run("layout.toggle", { id: "sidebar" })));
 };
 
 class SidebarHeader extends View {

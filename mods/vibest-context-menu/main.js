@@ -1,6 +1,6 @@
 // apps/vibest-herdr-app-layout/src/mods/vibest-context-menu/index.ts
 import { v_flex } from "gpui-base";
-import { div, svg as svg2, View } from "gpui-kit";
+import { div as div2, svg as svg3, View } from "gpui-kit";
 import { closeOverlay, panes as panes3, props, terminals as terminals2 } from "herdr";
 
 // packages/state/src/vibest-model.ts
@@ -279,7 +279,16 @@ var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on =
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
@@ -358,7 +367,7 @@ var patchPanel = (panels, key, patch) => ({
   ...panels,
   [key]: { ...projectPanel(panels, key), ...patch }
 });
-var visibleFile = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
@@ -386,10 +395,10 @@ var closeItem = (state, item) => {
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
   const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleFile(state)))
+  if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.project ? "library" : "files"));
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 var keepOnly = (state, item) => ({
   ...state,
@@ -1050,7 +1059,7 @@ var executeContextAction = (action) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -1065,6 +1074,29 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var INLINE_ICON = 14;
@@ -1182,7 +1214,7 @@ class VibestContextMenu extends View {
         return;
       this.at = null;
       cx.notify();
-    }).on_click(() => this.runItem(item)).when(Boolean(item.icon), (el) => el.child(svg2(icon(item.icon)).size(INLINE_ICON).flex_none().text_color(active ? t.foreground : t.muted))).child(div().flex_1().min_w(0).truncate().child(item.label)).when(Boolean(item.shortcut), (el) => el.child(div().flex_none().text_size(META).text_color(t.dim).child(item.shortcut)));
+    }).on_click(() => this.runItem(item)).when(Boolean(item.icon), (el) => el.child(svg3(icon(item.icon)).size(INLINE_ICON).flex_none().text_color(active ? t.foreground : t.muted))).child(div2().flex_1().min_w(0).truncate().child(item.label)).when(Boolean(item.shortcut), (el) => el.child(div2().flex_none().text_size(META).text_color(t.dim).child(item.shortcut)));
   }
   render() {
     const t = themeColors();
@@ -1203,7 +1235,7 @@ class VibestContextMenu extends View {
         return;
       this.at = nextContextIndex(items, this.at, e.key);
       cx.notify();
-    }).children(items.map((item, idx) => item.kind === "separator" ? div().id(`context-sep-${idx}`).h(1).mx(4).my(4).flex_none().bg(t.border) : this.row(t, item, idx, props.subject)));
+    }).children(items.map((item, idx) => item.kind === "separator" ? div2().id(`context-sep-${idx}`).h(1).mx(4).my(4).flex_none().bg(t.border) : this.row(t, item, idx, props.subject)));
   }
 }
 export {

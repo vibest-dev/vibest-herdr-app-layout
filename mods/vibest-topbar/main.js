@@ -48,7 +48,7 @@ var SHOWS_MARK = {
   error: true,
   unknown: false
 };
-var isAgentStatus = (status) => (status in STATUS_TONE);
+var isAgentStatus = (status) => status in STATUS_TONE;
 
 // packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
@@ -638,7 +638,16 @@ var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on =
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
@@ -723,7 +732,7 @@ var patchPanel = (panels, key, patch) => ({
   ...panels,
   [key]: { ...projectPanel(panels, key), ...patch }
 });
-var visibleFile = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
@@ -751,10 +760,10 @@ var closeItem = (state, item) => {
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
   const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleFile(state)))
+  if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.project ? "library" : "files"));
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
@@ -1512,7 +1521,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 69;
+var PROTOCOL = 70;
 
 // apps/vibest-herdr-app-layout/src/shared/sse.ts
 import { Buffer as Buffer2 } from "buffer";
@@ -2695,28 +2704,66 @@ var topbarState = (input) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-topbar/view.ts
-import { h_flex, Tabs } from "gpui-base";
-import { div, svg as svg2 } from "gpui-kit";
+import { h_flex as h_flex3, Tabs } from "gpui-base";
+import { div as div3, svg as svg3 } from "gpui-kit";
 import { run as run4 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
 var RADIUS_SMALL = 4;
-var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).border(1).border_color(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var RADIUS_RATIO = 0.28;
+var GLYPH_RATIO = 0.6;
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+var AGENT = "#64748b";
+var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/, "");
+var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
+var tile = (size, fill, content) => {
+  const radius = tileRadius(size);
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+};
+var toolTile = (path, size) => {
+  const glyph = Math.round(size * GLYPH_RATIO);
+  if (!path.endsWith(".svg"))
+    return tile(size, "#ffffff", image(path).size(glyph));
+  const name = toolName(path);
+  return tile(size, FILLS.get(name) ?? AGENT, svg(path).size(glyph).text_color(GLYPHS.get(name) ?? "#ffffff"));
+};
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
 var INLINE_ICON = 14;
 var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
-var harnessRowIcon = (path, tone) => path.endsWith(".svg") ? svg(path).size(INLINE_ICON).flex_none().text_color(tone) : image(path).size(INLINE_ICON).flex_none();
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/machine-icons.ts
 var LOCAL = "local";
@@ -2738,46 +2785,48 @@ var detectedKind = (machine) => {
 };
 var machineIcon = (machine) => kindIcon(chosenKinds()[machine ?? LOCAL] ?? detectedKind(machine));
 
+// apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
+import { h_flex as h_flex2 } from "gpui-base";
+import { div as div2, image as image2 } from "gpui-kit";
+var BADGE = 10;
+var badged = (size, body, badge, ring, name) => div2().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div2().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-topbar/view.ts
+var CLOSE_BOX = 18;
+var CLOSE_ICON = 12;
 var TAB_HEIGHT = 28;
 var TAB_WIDTH = 152;
 var DOT = 8;
+var HARNESS_TILE = 18;
 var DRAG_MIN_W = 24;
 var panelButton = (t, on) => iconButton(t, "panel-right", "panel-right", on ? "Hide panel" : "Show panel", () => run4(on ? "layout.hide" : "layout.show", { id: RIGHT_PANEL }), {
   on
 });
-var statusDot = (t, status) => {
-  const tone = status !== null && isAgentStatus(status) && SHOWS_MARK[status] ? STATUS_TONE[status] : null;
-  if (tone === null)
-    return null;
-  return div().size(DOT).flex_none().rounded_full().bg(t[tone]);
-};
-var closeButton = (t, tab, onClose) => button(`ws-tab-x-${tab.key}`, "Close tab", tab.controlName).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS_SMALL).text_color(t.dim).hover((s) => s.bg(t.border).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+var statusColor = (t, status) => status !== null && isAgentStatus(status) && SHOWS_MARK[status] ? t[STATUS_TONE[status]] : null;
+var closeButton = (t, tab, onClose) => button(`ws-tab-x-${tab.key}`, "Close tab", tab.controlName).size(CLOSE_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS_SMALL).text_color(t.dim).hover((s) => s.bg(`${t.foreground}14`).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   onClose(cx);
-}).child(svg2(icon("x")).size(CHROME_ICON));
-var trailingSlot = (t, tab, active, hovered, closable, dot, ui) => {
+}).child(svg3(icon("x")).size(CLOSE_ICON));
+var trailingSlot = (t, tab, active, hovered, closable, ui) => {
   if (closable && hovered)
     return closeButton(t, tab, (cx) => ui.close(tab, cx));
-  if (dot !== null)
-    return h_flex().size(HIT_BOX).flex_none().items_center().justify_center().child(dot);
   if (closable && active)
     return closeButton(t, tab, (cx) => ui.close(tab, cx));
-  return div().size(HIT_BOX).flex_none();
+  return div3().size(CLOSE_BOX).flex_none();
 };
 var tabElement = (t, tab, ui) => {
   const active = tab.kind === "start" || tab.active;
   const hovered = ui.hovered === tab.key;
   const closable = tab.kind === "session" ? tab.closable : true;
-  const dot = tab.kind === "start" ? null : statusDot(t, tab.status);
+  const badge = tab.kind === "start" ? null : statusColor(t, tab.status);
   const harness = tab.kind === "session" ? tab.harness : null;
   const tabIcon = tab.kind === "session" && tab.label !== null ? machineIcon(tab.environmentId) : null;
   return tabItem(`ws-tab-${tab.key}`, tab.controlName, active).w(TAB_WIDTH).flex_none().h(TAB_HEIGHT).pl(8).pr(4).gap(6).items_center().map((el) => cardTab(t, el, active)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_mouse_down("right", (_e, cx) => {
     cx.stop_propagation();
     ui.menu(tab, cx);
-  }).on_click((_e, cx) => ui.select(tab, cx)).on_hover(ui.hover(tab.key)).when(harness !== null, (el) => el.child(harnessRowIcon(harness.icon, active ? t.muted : t.dim))).when(tabIcon !== null, (el) => el.child(svg2(tabIcon).size(INLINE_ICON).flex_none().text_color(active ? t.muted : t.dim))).child(div().flex_1().min_w(0).truncate().child(tab.title)).child(trailingSlot(t, tab, active, hovered, closable, dot, ui)).map((el) => h_flex().id(`ws-tab-wrap-${tab.key}`).flex_none().tooltip(tab.controlName).child(el));
+  }).on_click((_e, cx) => ui.select(tab, cx)).on_hover(ui.hover(tab.key)).when(harness !== null, (el) => el.child(badged(HARNESS_TILE, toolTile(harness.icon, HARNESS_TILE), badge, active ? t.selected : t.background))).when(harness === null && badge !== null, (el) => el.child(div3().size(DOT).flex_none().rounded_full().bg(badge))).when(tabIcon !== null, (el) => el.child(svg3(tabIcon).size(INLINE_ICON).flex_none().text_color(active ? t.muted : t.dim))).child(div3().flex_1().min_w(0).truncate().child(tab.title)).child(trailingSlot(t, tab, active, hovered, closable, ui)).map((el) => h_flex3().id(`ws-tab-wrap-${tab.key}`).flex_none().tooltip(tab.controlName).child(el));
 };
-var topbarView = (t, state, win, ui) => h_flex().size_full().min_w(0).pl(win.inset > 0 ? win.inset : EDGE).pr(EDGE).pt(win.pad).gap(4).items_center().bg(t.background).text_size(BODY).when(state.sidebarHidden, (el) => el.child(iconButton(t, "toggle-sidebar", "mods/vibest-topbar/panel-left-open.svg", "Show sidebar", () => run4("layout.toggle", { id: "sidebar" })))).when(state.tabs.length > 0, (el) => el.child(h_flex().id("project-tabs").flex_initial().min_w(0).h(TAB_HEIGHT).gap(4).items_center().overflow_x_scroll().track_scroll(ui.scroll).on_size_change((_size, cx) => ui.reveal(cx)).children(state.tabs.map((tab) => tabElement(t, tab, ui))).map((el) => Tabs.new("project-tab-list").h_flex().flex_initial().min_w(0).child(el)))).when(state.canAdd, (el) => el.child(iconButton(t, "topbar-new-tab", "plus", "New session", (cx) => ui.add(cx)))).child(div().flex_1().min_w(DRAG_MIN_W).h_full()).child(h_flex().flex_none().gap(4).items_center().when(state.shownPanel === null, (el) => el.child(panelButton(t, false))).when(win.buttons, (el) => el.child(iconButton(t, "minimize", "minus", "Minimize window", () => run4("window.minimize"))).child(iconButton(t, "maximize", "square", "Maximize window", () => run4("window.maximize"))).child(iconButton(t, "close-window", "x", "Close window", () => run4("window.close")))));
+var topbarView = (t, state, win, ui) => h_flex3().size_full().min_w(0).pl(win.inset > 0 ? win.inset : EDGE).pr(EDGE).pt(win.pad).gap(4).items_center().bg(t.background).text_size(BODY).when(state.sidebarHidden, (el) => el.child(iconButton(t, "toggle-sidebar", "mods/vibest-topbar/panel-left-open.svg", "Show sidebar", () => run4("layout.toggle", { id: "sidebar" })))).when(state.tabs.length > 0, (el) => el.child(h_flex3().id("project-tabs").flex_initial().min_w(0).h(TAB_HEIGHT).gap(4).items_center().overflow_x_scroll().track_scroll(ui.scroll).on_size_change((_size, cx) => ui.reveal(cx)).children(state.tabs.map((tab) => tabElement(t, tab, ui))).map((el) => Tabs.new("project-tab-list").h_flex().flex_initial().min_w(0).child(el)))).when(state.canAdd, (el) => el.child(iconButton(t, "topbar-new-tab", "plus", "New session", (cx) => ui.add(cx)))).child(div3().flex_1().min_w(DRAG_MIN_W).h_full()).child(h_flex3().flex_none().gap(4).items_center().when(state.shownPanel === null, (el) => el.child(panelButton(t, false))).when(win.buttons, (el) => el.child(iconButton(t, "minimize", "minus", "Minimize window", () => run4("window.minimize"))).child(iconButton(t, "maximize", "square", "Maximize window", () => run4("window.maximize"))).child(iconButton(t, "close-window", "x", "Close window", () => run4("window.close")))));
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-topbar/index.ts
 var activeProject = (pageKey, synced, groups) => {

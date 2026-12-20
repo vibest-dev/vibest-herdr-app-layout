@@ -301,7 +301,16 @@ var openMenu = (spec) => {
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
@@ -920,7 +929,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 69;
+var PROTOCOL = 70;
 
 // apps/vibest-herdr-app-layout/src/shared/sse.ts
 import { Buffer as Buffer2 } from "buffer";
@@ -1555,17 +1564,40 @@ var spaceTabsState = (spaces, panes) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/view.ts
-import { h_flex, Tabs } from "gpui-base";
-import { div, svg as svg2 } from "gpui-kit";
+import { h_flex as h_flex2, Tabs } from "gpui-base";
+import { div as div2, svg as svg3 } from "gpui-kit";
 import { run as run4 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
 var RADIUS_SMALL = 4;
-var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).border(1).border_color(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
@@ -1574,32 +1606,34 @@ var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${nam
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/view.ts
+var CLOSE_BOX = 18;
+var CLOSE_ICON = 12;
 var TAB_HEIGHT = 28;
 var TAB_WIDTH = 152;
 var DOT = 8;
 var DRAG_MIN_W = 24;
-var closeButton = (t, tab, onClose) => button(`space-tab-x-${tab.key}`, "Close tab", tab.controlName).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS_SMALL).text_color(t.dim).hover((s) => s.bg(t.border).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+var closeButton = (t, tab, onClose) => button(`space-tab-x-${tab.key}`, "Close tab", tab.controlName).size(CLOSE_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS_SMALL).text_color(t.dim).hover((s) => s.bg(`${t.foreground}14`).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   onClose();
-}).child(svg2(icon("x")).size(CHROME_ICON));
+}).child(svg3(icon("x")).size(CLOSE_ICON));
 var trailingSlot = (t, tab, hovered, ui) => {
   if (hovered)
     return closeButton(t, tab, () => ui.close(tab));
   if (tab.status === "working" || tab.status === "blocked" || tab.status === "done") {
-    return h_flex().size(HIT_BOX).flex_none().items_center().justify_center().child(div().size(DOT).flex_none().rounded_full().bg(t[tab.status] ?? t.foreground));
+    return h_flex2().size(CLOSE_BOX).flex_none().items_center().justify_center().child(div2().size(DOT).flex_none().rounded_full().bg(t[tab.status] ?? t.foreground));
   }
   if (tab.active)
     return closeButton(t, tab, () => ui.close(tab));
-  return div().size(HIT_BOX).flex_none();
+  return div2().size(CLOSE_BOX).flex_none();
 };
 var tabElement = (t, tab, ui) => tabItem(`space-tab-${tab.key}`, tab.controlName, tab.active).w(TAB_WIDTH).flex_none().h(TAB_HEIGHT).pl(8).pr(4).gap(6).items_center().map((el) => cardTab(t, el, tab.active)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_mouse_down("right", (_e, cx) => {
   cx.stop_propagation();
   ui.menu(tab);
-}).on_click(() => ui.select(tab)).on_hover(ui.hover(tab.key)).child(div().flex_1().min_w(0).truncate().child(tab.title)).child(trailingSlot(t, tab, ui.hovered === tab.key, ui)).map((el) => h_flex().id(`space-tab-wrap-${tab.key}`).flex_none().tooltip(tab.title).child(el));
-var spaceTabsView = (t, state, win, ui) => h_flex().size_full().min_w(0).pl(win.inset > 0 ? win.inset : EDGE).pr(EDGE).pt(win.pad).gap(4).items_center().bg(t.background).text_size(BODY).when(win.sidebarHidden, (el) => el.child(iconButton(t, "space-toggle-sidebar", "mods/vibest-space-tabs/panel-left-open.svg", "Show sidebar", () => run4("layout.toggle", { id: "sidebar" })))).when(state.tabs.length > 0, (el) => el.child(h_flex().id("space-tabs").flex_initial().min_w(0).h(TAB_HEIGHT).gap(4).items_center().overflow_x_scroll().track_scroll(ui.scroll).on_size_change((_size, cx) => ui.reveal(cx)).children(state.tabs.map((tab) => tabElement(t, tab, ui))).map((el) => Tabs.new("space-tab-list").h_flex().flex_initial().min_w(0).child(el)))).when(state.spaceId !== null, (el) => el.child(iconButton(t, "space-new-tab", "plus", "New space tab", () => ui.add()))).child(div().flex_1().min_w(DRAG_MIN_W).h_full()).when(win.buttons, (el) => el.child(iconButton(t, "space-minimize", "minus", "Minimize window", () => run4("window.minimize"))).child(iconButton(t, "space-maximize", "square", "Maximize window", () => run4("window.maximize"))).child(iconButton(t, "space-close-window", "x", "Close window", () => run4("window.close"))));
+}).on_click(() => ui.select(tab)).on_hover(ui.hover(tab.key)).child(div2().flex_1().min_w(0).truncate().child(tab.title)).child(trailingSlot(t, tab, ui.hovered === tab.key, ui)).map((el) => h_flex2().id(`space-tab-wrap-${tab.key}`).flex_none().tooltip(tab.title).child(el));
+var spaceTabsView = (t, state, win, ui) => h_flex2().size_full().min_w(0).pl(win.inset > 0 ? win.inset : EDGE).pr(EDGE).pt(win.pad).gap(4).items_center().bg(t.background).text_size(BODY).when(win.sidebarHidden, (el) => el.child(iconButton(t, "space-toggle-sidebar", "mods/vibest-space-tabs/panel-left-open.svg", "Show sidebar", () => run4("layout.toggle", { id: "sidebar" })))).when(state.tabs.length > 0, (el) => el.child(h_flex2().id("space-tabs").flex_initial().min_w(0).h(TAB_HEIGHT).gap(4).items_center().overflow_x_scroll().track_scroll(ui.scroll).on_size_change((_size, cx) => ui.reveal(cx)).children(state.tabs.map((tab) => tabElement(t, tab, ui))).map((el) => Tabs.new("space-tab-list").h_flex().flex_initial().min_w(0).child(el)))).when(state.spaceId !== null, (el) => el.child(iconButton(t, "space-new-tab", "plus", "New space tab", () => ui.add()))).child(div2().flex_1().min_w(DRAG_MIN_W).h_full()).when(win.buttons, (el) => el.child(iconButton(t, "space-minimize", "minus", "Minimize window", () => run4("window.minimize"))).child(iconButton(t, "space-maximize", "square", "Maximize window", () => run4("window.maximize"))).child(iconButton(t, "space-close-window", "x", "Close window", () => run4("window.close"))));
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/index.ts
 class SpaceTabs extends View {

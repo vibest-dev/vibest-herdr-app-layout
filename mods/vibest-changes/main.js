@@ -1,3 +1,142 @@
+// apps/vibest-herdr-app-layout/src/mods/vibest-changes/index.ts
+import { ScrollHandle } from "gpui-base";
+import { View } from "gpui-kit";
+import { checking as checking2, exec as exec2, readTextFile as readTextFile2, watchFolder } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/git-read.ts
+import { exec } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/changed-files.ts
+var statusOf = (letter) => letter === "A" || letter === "D" || letter === "U" ? letter : "M";
+var statOf = (a, d) => ({ add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
+var newFileStat = (numstat) => {
+  const [a = "", d = ""] = numstat.split("\t");
+  return statOf(a, d);
+};
+var changedFiles = (nameStatus, numstat, untracked) => {
+  const stats = new Map;
+  for (const entry of numstat.split("\x00")) {
+    const [a = "", d = "", ...parts] = entry.split("\t");
+    if (parts.length > 0)
+      stats.set(parts.join("\t"), statOf(a, d));
+  }
+  const fields = nameStatus.split("\x00");
+  const files = [];
+  for (let i = 0;i + 1 < fields.length; i += 2) {
+    const path = fields[i + 1];
+    const stat = stats.get(path) ?? { add: 0, del: 0, binary: false };
+    files.push({ path, status: statusOf(fields[i].charAt(0)), ...stat, fresh: false });
+  }
+  for (const { path, stat } of untracked) {
+    files.push({ path, status: "A", ...stat, fresh: true });
+  }
+  return files.sort((a, b) => a.path.localeCompare(b.path));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/git-read.ts
+var READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
+var git = async (cwd, on, args) => {
+  const r = await exec("git", [...READ, ...args], { cwd, on });
+  if (r.code !== 0)
+    throw new Error(r.stderr);
+  return r.stdout;
+};
+var readChanged = async (path, on, against, untracked) => {
+  const [names, stats, others] = await Promise.all([
+    git(path, on, ["diff", ...against, "--name-status", "-z", "--no-renames", "--"]),
+    git(path, on, ["diff", ...against, "--numstat", "-z", "--no-renames", "--"]),
+    untracked ? git(path, on, ["ls-files", "--others", "--exclude-standard", "-z"]) : ""
+  ]);
+  const fresh = await Promise.all(others.split("\x00").filter(Boolean).map(async (file) => {
+    const stat = await exec("git", [...READ, "diff", "--no-index", "--numstat", "--", "/dev/null", file], {
+      cwd: path,
+      on
+    });
+    return { path: file, stat: newFileStat(stat.stdout) };
+  }));
+  return changedFiles(names, stats, fresh);
+};
+
+// apps/vibest-herdr-app-layout/src/shared/git-refs.ts
+var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
+var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
+var compareBase = (forEachRef) => {
+  const refs = new Map(forEachRef.split(`
+`).filter(Boolean).map((line) => {
+    const [name = "", target = ""] = line.split("\t");
+    return [name, target];
+  }));
+  if (refs.has(BASE_REFS[0]))
+    return shortRef(BASE_REFS[0]);
+  const remoteDefault = refs.get(BASE_REFS[1]);
+  if (remoteDefault)
+    return shortRef(remoteDefault);
+  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
+import { run, setShared as setShared4, shared as shared5 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
+var MAIN = "main";
+var PROJECT_HOME = "project-home";
+var RIGHT_STACK = "right-stack";
+var RIGHT_PANEL = "right-panel";
+var findNode = (node, id) => {
+  if (node?.id === id)
+    return node;
+  for (const child of node?.children ?? []) {
+    const found = findNode(child, id);
+    if (found)
+      return found;
+  }
+  return;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/live-layout.ts
+import { layout, window } from "herdr";
+var liveLayout = () => {
+  const raw = layout();
+  if (!raw)
+    return;
+  return JSON.parse(JSON.stringify(raw));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
@@ -83,64 +222,20 @@ var projectGroups = (state) => {
     };
   }));
 };
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-changes/index.ts
-import { ScrollHandle } from "gpui-base";
-import { View } from "gpui-kit";
-import { checking as checking2, exec, panes as panes3, readTextFile as readTextFile2, watchFolder } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared4, shared as shared5 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
-var MAIN = "main";
-var PROJECT_HOME = "project-home";
-var RIGHT_STACK = "right-stack";
-var RIGHT_PANEL = "right-panel";
-var findNode = (node, id) => {
-  if (node?.id === id)
-    return node;
-  for (const child of node?.children ?? []) {
-    const found = findNode(child, id);
-    if (found)
-      return found;
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
   }
-  return;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/live-layout.ts
-import { layout, window } from "herdr";
-var liveLayout = () => {
-  const raw = layout();
-  if (!raw)
-    return;
-  return JSON.parse(JSON.stringify(raw));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = ["overview", "agents", "issues", "notes", "library", "files", "changes"];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
@@ -701,7 +796,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 69;
+var PROTOCOL = 70;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -808,6 +903,20 @@ var startRequest = () => {
 };
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var projectPageKey = () => startRequest()?.key ?? projectHomeKey();
+var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
+var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
+  ...place,
+  projectId: project.project.projectId,
+  directory: project.project.directory
+}));
+var pagePlace = (groups) => {
+  const start = startRequest();
+  if (start)
+    return startPlace(start);
+  const key = projectHomeKey();
+  const group = key === null ? undefined : groups().find((g) => g.key === key);
+  return group ? startPlaces(group)[0] : undefined;
+};
 var selected = (groups) => {
   const key = projectPageKey();
   if (key !== null) {
@@ -829,59 +938,6 @@ var panelShows = (child) => {
   const root = liveLayout();
   return findNode(root, RIGHT_PANEL)?.hidden !== true && findNode(root, RIGHT_STACK)?.active === child;
 };
-
-// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/controls.ts
-import { Button, Tab } from "gpui-base";
-
-// apps/vibest-herdr-app-layout/src/shared/control-name.ts
-var controlName = (action, target, environment) => {
-  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
-  return environment ? `${name} on ${environment}` : name;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/controls.ts
-var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
-var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
-var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
-
-// apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
-import { openOverlay, setShared as setShared5, shared as shared6 } from "herdr";
-var OPEN_MENU_KEY = SIGNAL.openMenu;
-
-// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
-import { setShared as setShared6, shared as shared7 } from "herdr";
-var FOCUS_KEY = SIGNAL.panelFocus;
-var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
-
-// apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
-var STATIC_HARNESS_ICONS = new Map([
-  ["agy", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["antigravity", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["claude", { icon: "icons/claude.svg", tint: false, label: "Claude Code" }],
-  ["codex", { icon: "icons/codex.svg", tint: true, label: "Codex" }],
-  ["grok", { icon: "icons/grok.svg", tint: true, label: "Grok" }],
-  ["pi", { icon: "icons/pi.svg", tint: true, label: "Pi" }],
-  ["opencode", { icon: "icons/opencode.svg", tint: true, label: "OpenCode" }],
-  ["gemini", { icon: "icons/gemini.svg", tint: false, label: "Gemini" }],
-  ["amp", { icon: "icons/amp.svg", tint: false, label: "Amp" }],
-  ["goose", { icon: "icons/goose.svg", tint: true, label: "Goose" }],
-  ["kimi", { icon: "icons/kimi.svg", tint: true, label: "Kimi" }]
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/text-size.ts
-import { settings } from "herdr";
-var HERDR_TERMINAL_SIZE = 14;
-var terminalFont = () => String(settings().font ?? "");
-var terminalFontSize = () => Number(settings().font_size ?? HERDR_TERMINAL_SIZE);
-var BODY = 14;
-var META = 12;
-
-// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
-var START = SIGNAL.starting;
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
@@ -941,20 +997,18 @@ var themeColors = () => {
   return colors;
 };
 
-// packages/schema/src/text.ts
-var MARK = "…";
-var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
-var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
-var cap = (items, max) => ({
-  shown: items.slice(0, max),
-  more: Math.max(0, items.length - max)
-});
+// apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
+import { panes as panes2 } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-changes/changes-data.ts
+// apps/vibest-herdr-app-layout/src/shared/github-pull.ts
+var GITHUB = "github.com/";
+var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
+
+// apps/vibest-herdr-app-layout/src/shared/worktrees.ts
 var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
 var samePath = (a, b) => trimmed(a) === trimmed(b);
 var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
-var owns = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
+var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
 var parseWorktrees = (porcelain) => porcelain.split(`
 
 `).flatMap((block) => {
@@ -966,6 +1020,49 @@ var parseWorktrees = (porcelain) => porcelain.split(`
     return [];
   return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
 });
+var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
+
+// apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
+var worktreePlace = (state) => {
+  const groups = projectGroups(state);
+  const chosen = selected(groups);
+  if (chosen === null)
+    return null;
+  const page = pagePlace(() => groups);
+  const focus = page ? null : focusedVibestSession(groups, state.sessions, panes2());
+  const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
+  const member = page ? chosen.group.members.find((m) => m.environmentId === page.environmentId && m.project.project.projectId === page.projectId) : activeProjectMember(chosen.group, session);
+  if (!member || member.machine === undefined)
+    return null;
+  const { directory: root, repositories } = member.project.project;
+  const wanted = session?.session.directory ?? root;
+  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
+  const project = JSON.stringify([member.environmentId, root, member.machine]);
+  return {
+    session: session?.session,
+    projectId: member.project.project.projectId,
+    environmentId: member.environmentId,
+    project,
+    key: JSON.stringify([project, wanted]),
+    root,
+    repositories: repositoriesOf(repositories.map((r) => r.path)),
+    github: githubRepositories(repositories),
+    on: member.machine,
+    wanted,
+    owners
+  };
+};
+
+// packages/schema/src/text.ts
+var MARK = "…";
+var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
+var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
+var cap = (items, max) => ({
+  shown: items.slice(0, max),
+  more: Math.max(0, items.length - max)
+});
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-changes/changes-data.ts
 var branchOptions = (worktrees, owners, repository) => worktrees.map((w) => {
   const branch = w.branch ?? `detached ${w.head.slice(0, 7)}`;
   const folder = trimmed(w.path).split("/");
@@ -976,7 +1073,7 @@ var branchOptions = (worktrees, owners, repository) => worktrees.map((w) => {
     path: w.path,
     ref: null,
     name: repository === null ? branch : `${repository} · ${branch}`,
-    title: owners.find((s) => owns(s.directory, w.path))?.title || (w.branch === null ? detachedTitle || w.path : null)
+    title: owners.find((s) => ownsWorktree(s.directory, w.path))?.title || (w.branch === null ? detachedTitle || w.path : null)
   };
 });
 var repositoryOptions = (list, owners) => {
@@ -992,8 +1089,7 @@ var repositoryOptions = (list, owners) => {
     }))
   ];
 };
-var shownBranch = (options, wanted, picked) => options.find((o) => o.key === picked) ?? options.find((o) => wanted !== null && owns(wanted, o.path)) ?? options[0] ?? null;
-var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
+var shownBranch = (options, wanted, picked) => options.find((o) => o.key === picked) ?? options.find((o) => wanted !== null && ownsWorktree(wanted, o.path)) ?? options[0] ?? null;
 var nextTarget = (previous, place, picks) => {
   if (place === null)
     return null;
@@ -1003,31 +1099,6 @@ var nextTarget = (previous, place, picks) => {
     return { key, place, picked };
   previous.place = place;
   return previous;
-};
-var statusOf = (letter) => letter === "A" || letter === "D" || letter === "U" ? letter : "M";
-var statOf = (a, d) => ({ add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
-var newFileStat = (numstat) => {
-  const [a = "", d = ""] = numstat.split("\t");
-  return statOf(a, d);
-};
-var changedFiles = (nameStatus, numstat, untracked) => {
-  const stats = new Map;
-  for (const entry of numstat.split("\x00")) {
-    const [a = "", d = "", ...parts] = entry.split("\t");
-    if (parts.length > 0)
-      stats.set(parts.join("\t"), statOf(a, d));
-  }
-  const fields = nameStatus.split("\x00");
-  const files = [];
-  for (let i = 0;i + 1 < fields.length; i += 2) {
-    const path = fields[i + 1];
-    const stat = stats.get(path) ?? { add: 0, del: 0, binary: false };
-    files.push({ path, status: statusOf(fields[i].charAt(0)), ...stat, fresh: false });
-  }
-  for (const { path, stat } of untracked) {
-    files.push({ path, status: "A", ...stat, fresh: true });
-  }
-  return files.sort((a, b) => a.path.localeCompare(b.path));
 };
 var fileGroups = (staged, unstaged, commits) => [
   { kind: "staged", title: "Staged", files: staged },
@@ -1047,21 +1118,6 @@ var keptSelection = (groups, previous) => {
   if (previous !== null && home !== undefined)
     return { group: home.kind, path: previous.path };
   return first === undefined ? null : { group: first.kind, path: first.files[0].path };
-};
-var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
-var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
-var compareBase = (forEachRef) => {
-  const refs = new Map(forEachRef.split(`
-`).filter(Boolean).map((line) => {
-    const [name = "", target = ""] = line.split("\t");
-    return [name, target];
-  }));
-  if (refs.has(BASE_REFS[0]))
-    return shortRef(BASE_REFS[0]);
-  const remoteDefault = refs.get(BASE_REFS[1]);
-  if (remoteDefault)
-    return shortRef(remoteDefault);
-  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
 };
 var countLines = (text) => text ? text.split(`
 `).length - Number(text.endsWith(`
@@ -1112,11 +1168,25 @@ var shownLines = (lines) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/view.ts
-import { Checkbox, h_flex, Popover, Scrollbar, v_flex, v_virtual_list } from "gpui-base";
-import { div, svg as svg2 } from "gpui-kit";
+import { Checkbox, h_flex as h_flex2, Popover, Scrollbar, v_flex, v_virtual_list } from "gpui-base";
+import { div as div2, svg as svg3 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/controls.ts
+import { Button, Tab } from "gpui-base";
+
+// apps/vibest-herdr-app-layout/src/shared/control-name.ts
+var controlName = (action, target, environment) => {
+  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
+  return environment ? `${name} on ${environment}` : name;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/controls.ts
+var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
+var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
+var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { image, svg } from "gpui-kit";
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -1136,6 +1206,29 @@ var CONTROL_INSET_X = 8;
 var INLINE_GAP = 8;
 var INLINE_GAP_TIGHT = 4;
 
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div, image, svg } from "gpui-kit";
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
@@ -1144,7 +1237,15 @@ var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${nam
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(CHROME_ICON));
+
+// apps/vibest-herdr-app-layout/src/shared/text-size.ts
+import { settings } from "herdr";
+var HERDR_TERMINAL_SIZE = 14;
+var terminalFont = () => String(settings().font ?? "");
+var terminalFontSize = () => Number(settings().font_size ?? HERDR_TERMINAL_SIZE);
+var BODY = 14;
+var META = 12;
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/view.ts
 var HEADER_H = 36;
@@ -1156,10 +1257,10 @@ var HERDR_TERMINAL_FONT = "JetBrains Mono";
 var rowHeight = (size) => Math.ceil(size * 1.8);
 var charWidth = (size) => size * 0.64;
 var statusColor = (t, status) => ({ A: t.ansi2, D: t.ansi1, U: t.ansi1, M: t.blocked })[status];
-var branchLabel = (t, option) => v_flex().min_w(0).child(div().truncate().text_size(BODY).text_color(t.foreground).child(option.title ?? option.name)).when(option.title !== null, (el) => el.child(div().truncate().text_size(META).text_color(t.dim).child(option.name)));
+var branchLabel = (t, option) => v_flex().min_w(0).child(div2().truncate().text_size(BODY).text_color(t.foreground).child(option.title ?? option.name)).when(option.title !== null, (el) => el.child(div2().truncate().text_size(META).text_color(t.dim).child(option.name)));
 var picker = (t, ui) => {
   const shown = ui.shown;
-  const trigger = button("changes-branch", "Choose branch or worktree").h(HIT_BOX).min_w(0).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => ui.setPickerOpen(!ui.pickerOpen, cx)).child(svg2(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div().min_w(0).truncate().text_size(BODY).font_medium().child(shown === null ? "Branch" : shown.title ?? shown.name)).when(shown?.title != null, (el) => el.child(div().min_w(0).truncate().text_size(META).text_color(t.dim).child(shown.name))).child(svg2(icon("chevron-down")).size(INLINE_ICON).flex_none().text_color(t.dim));
+  const trigger = button("changes-branch", "Choose branch or worktree").h(HIT_BOX).min_w(0).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => ui.setPickerOpen(!ui.pickerOpen, cx)).child(svg3(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div2().min_w(0).truncate().text_size(BODY).font_medium().child(shown === null ? "Branch" : shown.title ?? shown.name)).when(shown?.title != null, (el) => el.child(div2().min_w(0).truncate().text_size(META).text_color(t.dim).child(shown.name))).child(svg3(icon("chevron-down")).size(INLINE_ICON).flex_none().text_color(t.dim));
   const list = v_flex().id("changes-branches").role("menu").w(PICKER_W).max_h(PICKER_MAX_H).overflow_y_scroll().p(INLINE_GAP_TIGHT).gap(2).rounded(RADIUS).border_1().border_color(t.border).bg(t.popover).shadow_lg().children(ui.options.map((option) => Checkbox.new(`changes-branch-${option.key}`).role("menu_item_radio").checked(option.key === shown?.key).accessibility_label([option.title, option.name].filter(Boolean).join(", ")).px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).rounded(RADIUS).cursor_pointer().when(option.key === shown?.key, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_change((_checked, cx) => ui.pickBranch(option.key, cx)).child(branchLabel(t, option))));
   return Popover.new("changes-branch-picker").anchor("top_left").open(ui.pickerOpen).on_open_change((open, cx) => ui.setPickerOpen(open, cx)).trigger(trigger).content(list);
 };
@@ -1174,17 +1275,17 @@ var emptyNote = (ui) => {
     return NO_BASE;
   return "No changes on this branch";
 };
-var lineCounts = (t, el, add, del) => el.when(add > 0, (row) => row.child(div().flex_none().text_size(META).text_color(t.ansi2).child(`+${add}`))).when(del > 0, (row) => row.child(div().flex_none().text_size(META).text_color(t.ansi1).child(`−${del}`)));
-var groupHeader = (t, group) => lineCounts(t, h_flex().h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().text_size(META).child(div().min_w(0).truncate().font_medium().text_color(t.muted).child(group.title)).child(div().flex_none().text_color(t.dim).child(String(group.files.length))).child(div().flex_1()), group.files.reduce((n, f) => n + f.add, 0), group.files.reduce((n, f) => n + f.del, 0));
+var lineCounts = (t, el, add, del) => el.when(add > 0, (row) => row.child(div2().flex_none().text_size(META).text_color(t.ansi2).child(`+${add}`))).when(del > 0, (row) => row.child(div2().flex_none().text_size(META).text_color(t.ansi1).child(`−${del}`)));
+var groupHeader = (t, group) => lineCounts(t, h_flex2().h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().text_size(META).child(div2().min_w(0).truncate().font_medium().text_color(t.muted).child(group.title)).child(div2().flex_none().text_color(t.dim).child(String(group.files.length))).child(div2().flex_1()), group.files.reduce((n, f) => n + f.add, 0), group.files.reduce((n, f) => n + f.del, 0));
 var fileRow = (t, ui, group, f) => {
   const parts = f.path.split("/");
   const name = parts.pop() ?? f.path;
   const open = ui.open?.group === group.kind && ui.open.path === f.path;
-  const row = button(`change-${group.kind}-${f.path}`, "Show diff for", f.path).h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().tooltip(f.path).selected(open).when(open, (el) => el.bg(t.border)).when(!open, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => ui.pickFile({ group: group.kind, path: f.path }, cx)).child(div().w(INLINE_ICON).flex_none().text_size(META).text_color(statusColor(t, f.status)).child(f.status)).child(h_flex().flex_1().min_w(0).child(div().min_w(0).text_color(t.dim).truncate().child(parts.length > 0 ? `${parts.join("/")}/` : "")).child(div().flex_shrink_0().max_w_full().truncate().child(name)));
+  const row = button(`change-${group.kind}-${f.path}`, "Show diff for", f.path).h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().tooltip(f.path).selected(open).when(open, (el) => el.bg(t.border)).when(!open, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => ui.pickFile({ group: group.kind, path: f.path }, cx)).child(div2().w(INLINE_ICON).flex_none().text_size(META).text_color(statusColor(t, f.status)).child(f.status)).child(h_flex2().flex_1().min_w(0).child(div2().min_w(0).text_color(t.dim).truncate().child(parts.length > 0 ? `${parts.join("/")}/` : "")).child(div2().flex_shrink_0().max_w_full().truncate().child(name)));
   return lineCounts(t, row, f.add, f.del);
 };
 var GUTTER_GAP = 10;
-var lineNumber = (t, value, width) => div().w(width).flex_none().text_right().text_color(t.dim).child(value === undefined ? "" : String(value));
+var lineNumber = (t, value, width) => div2().w(width).flex_none().text_right().text_color(t.dim).child(value === undefined ? "" : String(value));
 var tint = (t, kind) => {
   const tints = { "+": `${t.ansi2}18`, "-": `${t.ansi1}18` };
   return tints[kind] ?? null;
@@ -1195,10 +1296,10 @@ var diffRow = (t, row, size, column, scrolled) => {
   const shade = tint(t, row.kind);
   if (row.kind === "@")
     return readable("hunk", row.text).w_full().pl(gutter).h(height).flex_none().truncate().bg(t.raised).text_color(t.dim);
-  return div().relative().w_full().h(height).flex_none().when(shade !== null, (el) => el.bg(shade)).child(readable("line", row.text, `${row.kind} ${row.text}`).size_full().pl(gutter).truncate()).child(div().absolute().top(0).left(scrolled).h_full().bg(t.background).child(h_flex().h_full().gap(GUTTER_GAP).pr(GUTTER_GAP).when(shade !== null, (el) => el.bg(shade)).child(lineNumber(t, row.before, column)).child(lineNumber(t, row.after, column))));
+  return div2().relative().w_full().h(height).flex_none().when(shade !== null, (el) => el.bg(shade)).child(readable("line", row.text, `${row.kind} ${row.text}`).size_full().pl(gutter).truncate()).child(div2().absolute().top(0).left(scrolled).h_full().bg(t.background).child(h_flex2().h_full().gap(GUTTER_GAP).pr(GUTTER_GAP).when(shade !== null, (el) => el.bg(shade)).child(lineNumber(t, row.before, column)).child(lineNumber(t, row.after, column))));
 };
 var statusName = { A: "Added", M: "Modified", D: "Deleted", U: "Unmerged" };
-var fileHeader = (t, file) => h_flex().h(FILE_ROW_H).flex_none().px(PANEL_INSET + CONTROL_INSET_X).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).text_size(META).tooltip(file.path).child(div().flex_none().text_color(statusColor(t, file.status)).child(statusName[file.status])).child(div().min_w(0).truncate().font_medium().text_color(t.foreground).child(file.path));
+var fileHeader = (t, file) => h_flex2().h(FILE_ROW_H).flex_none().px(PANEL_INSET + CONTROL_INSET_X).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).text_size(META).tooltip(file.path).child(div2().flex_none().text_color(statusColor(t, file.status)).child(statusName[file.status])).child(div2().min_w(0).truncate().font_medium().text_color(t.foreground).child(file.path));
 var changesView = (t, ui) => {
   const size = terminalFontSize();
   const column = Math.ceil(ui.gutterChars * charWidth(size)) + 2;
@@ -1209,10 +1310,10 @@ var changesView = (t, ui) => {
     readable("changes-no-base", NO_BASE).h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).items_center().text_size(META).text_color(t.dim)
   ] : [];
   const font = terminalFont() || HERDR_TERMINAL_FONT;
-  return v_flex().id("changes").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(BODY).child(h_flex().h(HEADER_H).flex_none().px(PANEL_INSET).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).when(ui.hasProject, (el) => el.child(picker(t, ui))).child(div().flex_1()).when(ui.hasProject, (el) => el.child(iconButton(t, "changes-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh changes", ui.refresh).tooltip("Refresh changes")))).when(rows === 0, (el) => el.child(readable("changes-note", emptyNote(ui)).px(PANEL_INSET + INLINE_GAP).py(10).text_color(t.dim))).when(rows > 0, (el) => el.child(div().flex_1().min_h(44).max_h((rows + baseNote.length) * FILE_ROW_H + 12).relative().border_b(1).border_color(t.border).child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(PANEL_INSET).children(ui.groups.flatMap((group) => [
+  return v_flex().id("changes").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(BODY).child(h_flex2().h(HEADER_H).flex_none().px(PANEL_INSET).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).when(ui.hasProject, (el) => el.child(picker(t, ui))).child(div2().flex_1()).when(ui.hasProject, (el) => el.child(iconButton(t, "changes-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh changes", ui.refresh).tooltip("Refresh changes")))).when(rows === 0, (el) => el.child(readable("changes-note", emptyNote(ui)).px(PANEL_INSET + INLINE_GAP).py(10).text_color(t.dim))).when(rows > 0, (el) => el.child(div2().flex_1().min_h(44).max_h((rows + baseNote.length) * FILE_ROW_H + 12).relative().border_b(1).border_color(t.border).child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(PANEL_INSET).children(ui.groups.flatMap((group) => [
     groupHeader(t, group),
     ...group.files.map((f) => fileRow(t, ui, group, f))
-  ])).children(baseNote)).child(Scrollbar.vertical("changes-list").absolute().inset_0())).when(openFile !== null, (row) => row.child(fileHeader(t, openFile))).child(div().flex_1().min_h(0).relative().font_family(font).text_size(size).child(div().id("changes-diff-x").size_full().overflow_x_scrollbar().track_scroll(ui.diffX).child(div().w_full().min_w(Math.max(300, ui.longest * charWidth(size) + gutter + 20)).h_full().child(v_virtual_list("changes-diff", ui.rows.length, rowHeight(size), (i) => String(i), (range) => {
+  ])).children(baseNote)).child(Scrollbar.vertical("changes-list").absolute().inset_0())).when(openFile !== null, (row) => row.child(fileHeader(t, openFile))).child(div2().flex_1().min_h(0).relative().font_family(font).text_size(size).child(div2().id("changes-diff-x").size_full().overflow_x_scrollbar().track_scroll(ui.diffX).child(div2().w_full().min_w(Math.max(300, ui.longest * charWidth(size) + gutter + 20)).h_full().child(v_virtual_list("changes-diff", ui.rows.length, rowHeight(size), (i) => String(i), (range) => {
     const scrolled = ui.diffX.offset().x;
     return ui.rows.slice(range.start, range.end).map((row) => diffRow(t, row, size, column, scrolled));
   }).size_full()))).child(Scrollbar.vertical("changes-diff").viewport_from_layout().absolute().inset_0())));
@@ -1222,13 +1323,6 @@ var changesView = (t, ui) => {
 var CHILD = "changes";
 var REFRESH_MS = 1e4;
 var TICK_MS = 1000;
-var READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-var git = async (cwd, on, args) => {
-  const r = await exec("git", [...READ, ...args], { cwd, on });
-  if (r.code !== 0)
-    throw new Error(r.stderr);
-  return r.stdout;
-};
 
 class Changes extends View {
   cx;
@@ -1266,32 +1360,6 @@ class Changes extends View {
   }
   due() {
     return this.at === 0 || Date.now() - this.at > REFRESH_MS;
-  }
-  locate() {
-    const state = this.feed.state;
-    const groups = projectGroups(state);
-    const chosen = selected(groups);
-    if (chosen === null)
-      return null;
-    const focus = focusedVibestSession(groups, state.sessions, panes3());
-    const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
-    const member = chosen.group.members.find((m) => session !== null && m.environmentId === session.session.environmentId && m.project.project.projectId === session.session.projectId) ?? chosen.group.members[0];
-    if (member === undefined || member.machine === undefined)
-      return null;
-    const { directory: root, repositories } = member.project.project;
-    const wanted = session?.session.directory ?? root;
-    const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
-    const project = JSON.stringify([member.environmentId, root, member.machine]);
-    return {
-      projectId: member.project.project.projectId,
-      environmentId: member.environmentId,
-      project,
-      key: JSON.stringify([project, wanted]),
-      repositories: repositoriesOf(repositories.map((r) => r.path)),
-      on: member.machine,
-      wanted,
-      owners
-    };
   }
   follow(place) {
     const before = this.target;
@@ -1338,9 +1406,9 @@ class Changes extends View {
         const commits = base === null ? null : await this.commitRange(where, base, branch.ref ?? "HEAD");
         const working = branch.ref === null;
         const [staged, unstaged, committed] = await Promise.all([
-          working ? this.changed(where, ["--cached"], false) : [],
-          working ? this.changed(where, [], true) : [],
-          commits === null ? [] : this.changed(where, commits.range, false)
+          working ? readChanged(where.path, where.on, ["--cached"], false) : [],
+          working ? readChanged(where.path, where.on, [], true) : [],
+          commits === null ? [] : readChanged(where.path, where.on, commits.range, false)
         ]);
         if (this.target !== target)
           return;
@@ -1366,27 +1434,12 @@ class Changes extends View {
     });
   }
   async commitRange({ path, on }, compared, tip) {
-    const merged = await exec("git", [...READ, "merge-base", compared, tip], { cwd: path, on });
+    const merged = await exec2("git", [...READ, "merge-base", compared, tip], { cwd: path, on });
     if (merged.code !== 0)
       return null;
     const base = merged.stdout.trim();
     const count = Number(await git(path, on, ["rev-list", "--count", `${base}..${tip}`, "--"]));
     return count > 0 ? { count, range: [base, tip] } : null;
-  }
-  async changed({ path, on }, against, untracked) {
-    const [names, stats, others] = await Promise.all([
-      git(path, on, ["diff", ...against, "--name-status", "-z", "--no-renames", "--"]),
-      git(path, on, ["diff", ...against, "--numstat", "-z", "--no-renames", "--"]),
-      untracked ? git(path, on, ["ls-files", "--others", "--exclude-standard", "-z"]) : ""
-    ]);
-    const fresh = await Promise.all(others.split("\x00").filter(Boolean).map(async (file) => {
-      const stat = await exec("git", [...READ, "diff", "--no-index", "--numstat", "--", "/dev/null", file], {
-        cwd: path,
-        on
-      });
-      return { path: file, stat: newFileStat(stat.stdout) };
-    }));
-    return changedFiles(names, stats, fresh);
   }
   against(group) {
     if (group === "staged")
@@ -1476,7 +1529,7 @@ class Changes extends View {
   }
   render() {
     if (!checking2()) {
-      this.follow(this.locate());
+      this.follow(worktreePlace(this.feed.state));
       if (this.target !== null && panelShows(CHILD) && this.due())
         this.refresh();
     }
