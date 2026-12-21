@@ -7,13 +7,13 @@ import {
   svg as svg4,
   View
 } from "gpui-kit";
-import { checking as checking2, run as run4, settings as settings2, spaces as spaces4 } from "herdr";
+import { checking as checking2, run as run5, settings as settings2, spaces as spaces4 } from "herdr";
 
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var refusalNote = (tag) => tag === "ProtocolRejected" ? MODS_OUTDATED : REFUSED;
@@ -37,8 +37,27 @@ var environmentPlace = (state, environmentId) => {
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window3 } from "herdr";
 
+// apps/vibest-herdr-app-layout/src/shared/metrics.ts
+var EDGE = 6;
+var CARD_BORDER = 1;
+var BAR_TOP = EDGE + CARD_BORDER + EDGE;
+var PANE_INSET = 4;
+var ROW_X = 8;
+var ROW_Y = 4;
+var PANE_TEXT_X = PANE_INSET + ROW_X;
+var PANE_TEXT_Y = PANE_INSET + ROW_Y;
+var LIGHTS_INSET = 76 - EDGE;
+
+// apps/vibest-herdr-app-layout/src/shared/tokens.ts
+var RADIUS = 8;
+var RADIUS_SMALL = 4;
+var TAB_HEIGHT = 28;
+var MENU_ROW_H = 30;
+var MENU_PAD = 5;
+var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).border(1).border_color(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+
 // apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
-var CONTEXT_ROW_H = 30;
+var CONTEXT_ROW_H = MENU_ROW_H;
 var SEPARATOR_H = 9;
 var MENU_PAD_Y = 12;
 var contextMenuHeight = (items) => {
@@ -362,6 +381,10 @@ var VIEW = {
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
+var CACHE = {
+  newMenuAgents: "vibest.environment.new-menu.agents",
+  hub: "vibest.hub"
+};
 var SIGNAL = {
   projectTabsSync: "vibest.environment.project-tabs-sync",
   pendingLaunch: "vibest.environment.pending-launch",
@@ -376,7 +399,8 @@ var SIGNAL = {
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
-  switcherSteps: "vibest.switcher-steps"
+  switcherSteps: "vibest.switcher-steps",
+  hubPage: "vibest.hub-page"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -857,7 +881,15 @@ var ProjectFolder = {
 };
 
 // packages/state/src/harness-list.ts
-var harnessOf = (info) => ({ id: info.harnessId, availability: info.status.type });
+var fixOf = (status) => {
+  if (status.type === "outdated")
+    return status.update;
+  return status.type === "setup" ? status.setup : undefined;
+};
+var harnessOf = (info) => {
+  const fix = fixOf(info.status);
+  return { id: info.harnessId, availability: info.status.type, ...fix !== undefined && { fix } };
+};
 var upsert = (harnesses, next) => harnesses.some((h) => h.id === next.id) ? harnesses.map((h) => h.id === next.id ? next : h) : [...harnesses, next];
 var withoutHarnessList = (state, environmentId) => ({
   ...state,
@@ -1331,8 +1363,15 @@ var bearer = (token) => `Bearer ${token}`;
 var routes = (table) => table;
 var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
+  "attention.resolve": ["POST", "/api/attention/resolve"],
+  "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.list": ["GET", "/api/automation"],
+  "automation.pause": ["POST", "/api/automation/:automationId/pause"],
+  "automation.resume": ["POST", "/api/automation/:automationId/resume"],
+  "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
   "harness.list": ["GET", "/api/harness"],
+  "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
   "environment.list": ["GET", "/api/environment"],
@@ -1370,7 +1409,61 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 70;
+var PROTOCOL = 72;
+
+// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
+var HUB_PAGES = ["attention", "automation"];
+var NO_HUB = { attention: [], automations: [] };
+var newestFirst = (attention) => [...attention].sort((a, b) => b.updatedAt - a.updatedAt);
+var without = (hub, environmentId) => ({
+  attention: hub.attention.filter((item) => item.environmentId !== environmentId),
+  automations: hub.automations.filter((item) => item.environmentId !== environmentId)
+});
+var hubInventory = (hub, inventory) => {
+  const here = new Set([
+    inventory.environmentId,
+    ...inventory.data.filter((e) => e.status === "connected").map((e) => e.environmentId)
+  ]);
+  return {
+    attention: hub.attention.filter((item) => here.has(item.environmentId)),
+    automations: hub.automations.filter((item) => here.has(item.environmentId))
+  };
+};
+var hubListed = (hub, environmentId, lists) => {
+  const kept = without(hub, environmentId);
+  return {
+    attention: newestFirst([...kept.attention, ...lists.attention.map((item) => ({ ...item, environmentId }))]),
+    automations: [...kept.automations, ...lists.automations.map((item) => ({ ...item, environmentId }))]
+  };
+};
+var hubEvent = (hub, event) => {
+  switch (event.type) {
+    case "attention.updated": {
+      const item = { ...event.data.attention, environmentId: event.environmentId };
+      const others = hub.attention.filter((each) => each.environmentId !== item.environmentId || each.attentionId !== item.attentionId);
+      return { ...hub, attention: item.resolvedAt === null ? newestFirst([...others, item]) : others };
+    }
+    case "automation.updated": {
+      const item = { ...event.data.automation, environmentId: event.environmentId };
+      const same = (each) => each.environmentId === item.environmentId && each.automationId === item.automationId;
+      return {
+        ...hub,
+        automations: hub.automations.some(same) ? hub.automations.map((each) => same(each) ? item : each) : [...hub.automations, item]
+      };
+    }
+    case "automation.removed":
+      return {
+        ...hub,
+        automations: hub.automations.filter((each) => each.environmentId !== event.environmentId || each.automationId !== event.data.automationId)
+      };
+    case "environment.removed":
+      return without(hub, event.data.environmentId);
+    case "environment.updated":
+      return event.data.environment.status === "connected" ? hub : without(hub, event.data.environment.environmentId);
+    default:
+      return hub;
+  }
+};
 
 // apps/vibest-herdr-app-layout/src/shared/sse.ts
 import { Buffer as Buffer2 } from "buffer";
@@ -1470,23 +1563,32 @@ var sharedWatched = (host) => ({
   replies: repliesOf(host.read(REPLIES)),
   note: CONNECTING
 });
+var sharedHub = (host) => {
+  const raw = host.read(CACHE.hub);
+  return raw === "" ? NO_HUB : JSON.parse(raw);
+};
 
 class VibestFeed {
   host;
   delivered;
   state;
   written = NOTHING_PUBLISHED;
+  hub;
+  hubWritten = "";
   run = 0;
   order = null;
   constructor(host, delivered) {
     this.host = host;
     this.delivered = delivered;
     this.state = sharedWatched(host);
+    this.hub = sharedHub(host);
   }
   start(cx) {
     this.run += 1;
     this.state = sharedWatched(this.host);
     this.written = NOTHING_PUBLISHED;
+    this.hub = sharedHub(this.host);
+    this.hubWritten = "";
     this.set(cx, this.state, this.run);
     this.follow(cx, this.run);
   }
@@ -1501,10 +1603,11 @@ class VibestFeed {
       task.timer.after(RETRY_MS, (again) => this.follow(again, run));
     });
   }
-  set(cx, state, run) {
+  set(cx, state, run, hub = this.hub) {
     if (run !== this.run)
       return;
     const next = published(state);
+    const hubText = JSON.stringify(hub);
     const first = firstDelivery(this.state, state);
     if (next.view !== this.written.view)
       this.host.write(STATE, next.view);
@@ -1516,8 +1619,12 @@ class VibestFeed {
       this.host.write(ISSUES, next.issues);
     if (next.replies !== this.written.replies)
       this.host.write(REPLIES, next.replies);
+    if (hubText !== this.hubWritten)
+      this.host.write(CACHE.hub, hubText);
     this.state = state;
     this.written = next;
+    this.hub = hub;
+    this.hubWritten = hubText;
     if (first)
       this.delivered();
     cx.notify();
@@ -1541,7 +1648,7 @@ class VibestFeed {
       }
       const held = order.settle(read);
       if (held !== null)
-        this.set(task, listsRead(this.state, read, lists, held, Date.now()), run);
+        this.set(task, listsRead(this.state, read, lists, held, Date.now()), run, held.reduce(hubEvent, hubListed(this.hub, id, lists)));
     });
   }
   async watch(cx, run) {
@@ -1571,23 +1678,25 @@ class VibestFeed {
           const inventory = await this.host.inventory();
           if (run !== this.run)
             return;
-          this.set(cx, withInventory(this.state, inventory), run);
+          this.set(cx, withInventory(this.state, inventory), run, hubInventory(this.hub, inventory));
           initialized = true;
         }
         const now = Date.now();
         let state = this.state;
+        let hub = this.hub;
         for (const frame of frames) {
           if (frame.error)
             return this.set(cx, { ...state, note: RECONNECTING }, run);
           for (const item of frame.result ?? []) {
             const { apply, read } = order.arrive(item);
             state = apply.reduce((next, event) => applyEvent(next, event, now), state);
+            hub = apply.reduce(hubEvent, hub);
             if (read !== null)
               this.read(cx, run, order, read);
           }
         }
-        if (state !== this.state)
-          this.set(cx, state, run);
+        if (state !== this.state || hub !== this.hub)
+          this.set(cx, state, run, hub);
       }
     } finally {
       if (this.order === order)
@@ -1651,19 +1760,23 @@ var everyPage = async (page, cursor) => {
 };
 var LIMIT = "500";
 var lists = async (environmentId, local) => {
-  const [projects, sessions, statuses, harnesses, ping] = await Promise.all([
+  const [projects, sessions, statuses, harnesses, ping, attention, automations] = await Promise.all([
     everyPage((cursor) => call("project.list", { query: { limit: LIMIT, cursor }, environmentId })),
     everyPage((cursor) => call("session.list", { query: { allProjects: "true", limit: LIMIT, cursor }, environmentId })),
     call("session.status", { environmentId }),
     call("harness.list", { environmentId }),
-    local ? call("server.ping") : undefined
+    local ? call("server.ping") : undefined,
+    everyPage((cursor) => call("attention.list", { query: { limit: LIMIT, cursor }, environmentId })),
+    everyPage((cursor) => call("automation.list", { query: { limit: LIMIT, cursor }, environmentId }))
   ]);
   return {
     projects,
     sessions,
     statuses: Object.values(statuses ?? {}),
     harnesses: harnesses?.data ?? [],
-    ...ping !== undefined && { localKind: ping?.kind ?? null }
+    ...ping !== undefined && { localKind: ping?.kind ?? null },
+    attention,
+    automations
   };
 };
 var LEASE = SIGNAL.watchLease;
@@ -2013,15 +2126,26 @@ var syncProjectPage = (page, allSpaces) => {
     showTabs();
   return target;
 };
-var VIEW_CHILD = { project: "project-view", space: "space-view" };
+var VIEW_CHILD = new Map([
+  ["project", "project-view"],
+  ["space", "space-view"],
+  ["hub", "hub-view"]
+]);
+var hubPage = () => HUB_PAGES.find((page) => page === shared8(SIGNAL.hubPage)) ?? null;
+var leaveHub = () => {
+  if (hubPage() !== null)
+    setShared7(SIGNAL.hubPage, null);
+};
 var viewMode = () => {
+  if (hubPage() !== null)
+    return "hub";
   if (projectPageKey() !== null)
     return "project";
   const active = spaces2().find((s) => s.active);
   return active !== undefined && isProjectSpace(active.id) ? "project" : "space";
 };
 var followView = () => {
-  const child = VIEW_CHILD[viewMode()];
+  const child = VIEW_CHILD.get(viewMode());
   if (findNode(liveLayout(), WORKSPACE)?.active === child)
     return false;
   run2("layout.select", { stack: WORKSPACE, child });
@@ -2033,6 +2157,7 @@ var followMain = (child) => {
 };
 var setStart = (request) => setShared7(START, request ? JSON.stringify(request) : null);
 var showStart = (request) => {
+  leaveHub();
   setStart(request);
   run2("layout.select", { stack: MAIN, child: request ? "start" : "terminals" });
 };
@@ -2082,6 +2207,7 @@ var rememberPlace = (key) => {
     viewState.recentPlaces.set([key, ...places.filter((k) => k !== key)].slice(0, RECENT_KEEP));
 };
 var remember = (key) => {
+  leaveHub();
   viewState.recentProjects.set([key, ...viewState.recentProjects.get().filter((k) => k !== key)].slice(0, RECENT_KEEP));
   rememberPlace(key);
 };
@@ -2090,14 +2216,14 @@ var openTop = (group, top, cx) => {
   if (top.address)
     showMain(top.address, group, top, cx);
 };
-var newTop = (group, fresh) => {
+var newTop = (group, fresh, environmentId = group.members[0].environmentId) => {
   remember(group.key);
   showStart({
     key: group.key,
     label: group.label,
     fresh,
     places: startPlaces(group),
-    environmentId: group.members[0].environmentId,
+    environmentId,
     launched: null,
     originTab: activeTab(spaces2())
   });
@@ -2146,24 +2272,20 @@ var focusProjectTab = (projectKey, entry, groups, sessions, cx) => {
   }
   return showSession(live, group ?? { key: projectKey });
 };
-var openProject = (group, cx) => {
-  clearPanelFocus();
-  const saved = lastActiveProjectTab(readProjectTabs(), group.key);
-  const restored = saved ? group.sessions.find((s) => sameSession(s.session, saved) && s.address !== null) : undefined;
-  if (restored) {
-    if (restored.parent === null && group.tops.includes(restored)) {
-      openTop(group, restored, cx);
-      return;
-    }
-    showSession(restored, group);
-    return;
-  }
-  const top = mainSession(group.tops);
-  if (top)
-    openTop(group, top, cx);
-  else
-    newTop(group, false);
+var openProjectAt = (group, wanted, cx) => {
+  const restored = wanted ? group.sessions.find((s) => sameSession(s.session, wanted) && s.address !== null) : undefined;
+  openSessionOrStart(group, { session: restored ?? mainSession(group.tops), environmentId: group.members[0].environmentId, fresh: false }, cx);
 };
+var openSessionOrStart = (group, { session, environmentId, fresh }, cx) => {
+  clearPanelFocus();
+  if (session === null)
+    newTop(group, fresh, environmentId);
+  else if (session.parent === null && group.tops.includes(session))
+    openTop(group, session, cx);
+  else
+    showSession(session, group);
+};
+var openProject = (group, cx) => openProjectAt(group, lastActiveProjectTab(readProjectTabs(), group.key), cx);
 var closeStartTab = (groups, cx) => {
   closeStartPage(groups, startRequest(), {
     setStart,
@@ -2402,22 +2524,6 @@ var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo"
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 import { svg as svg2 } from "gpui-kit";
 
-// apps/vibest-herdr-app-layout/src/shared/metrics.ts
-var EDGE = 6;
-var CARD_BORDER = 1;
-var BAR_TOP = EDGE + CARD_BORDER + EDGE;
-var PANE_INSET = 4;
-var ROW_X = 8;
-var ROW_Y = 4;
-var PANE_TEXT_X = PANE_INSET + ROW_X;
-var PANE_TEXT_Y = PANE_INSET + ROW_Y;
-var LIGHTS_INSET = 76 - EDGE;
-
-// apps/vibest-herdr-app-layout/src/shared/tokens.ts
-var RADIUS = 8;
-var RADIUS_SMALL = 4;
-var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).border(1).border_color(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
-
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
@@ -2483,6 +2589,10 @@ var pullColor = (t, state) => ({ open: t.ansi2, draft: t.muted, merged: t.ansi5,
 var GITHUB = "github.com/";
 var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
 
+// apps/vibest-herdr-app-layout/src/shared/sidebar-toggle.ts
+import { run as run4 } from "herdr";
+var BAR_PAD = BAR_TOP - EDGE - CARD_BORDER;
+
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
 var THEME_COLORS = [
@@ -2542,7 +2652,6 @@ var themeColors = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-tabs/index.ts
-var TAB_HEIGHT = 32;
 var CLOSE_SLOT = 16;
 var edgeFade = (t, side) => {
   const rect = PathBuilder.fill().add_polygon([
@@ -2716,7 +2825,7 @@ class PanelTabs extends View {
     if (!checking2()) {
       setPanelFocus("panel-tabs", this.handle.is_focused());
       if (!chat && findNode(layout, RIGHT_STACK)?.active !== child)
-        run4("layout.select", { stack: RIGHT_STACK, child });
+        run5("layout.select", { stack: RIGHT_STACK, child });
     }
     const noSidebar = full && Boolean(findNode(layout, "sidebar")?.hidden);
     const project = chosen?.group.label ?? "Chat";
@@ -2729,7 +2838,7 @@ class PanelTabs extends View {
       const path = relativeFilePath(file, member?.project.project.directory) ?? relativeFilePath(file, chosen?.top?.session.directory);
       tabs.push(this.tab(t, state, file, !chat && sameFile(file, visibleDoc(state)), 0, this.hovered === tabs.length, path));
     }
-    return h_flex3().size_full().min_w(0).pl(noSidebar && lightsShown() ? LIGHTS_INSET : EDGE).pr(EDGE).gap(PANEL_TAB_GAP).items_center().overflow_hidden().bg(t.background).id("panel-tabs").track_focus(this.handle).on_mouse_down("left", (_e, cx) => {
+    return h_flex3().size_full().min_w(0).pl(noSidebar && lightsShown() ? LIGHTS_INSET : EDGE).pr(EDGE).pt(BAR_PAD).gap(PANEL_TAB_GAP).items_center().overflow_hidden().bg(t.background).id("panel-tabs").track_focus(this.handle).on_mouse_down("left", (_e, cx) => {
       this.focusPanel();
       cx.notify();
     }).on_key_down((e, cx) => {
@@ -2744,14 +2853,14 @@ class PanelTabs extends View {
     }).on_mouse_up("left", (_e, cx) => this.drop(cx)).on_hover((hovered, cx) => {
       if (!hovered)
         this.drop(cx);
-    }).when(noSidebar, (el) => el.child(iconButton(t, "panel-sidebar", "mods/vibest-panel-tabs/panel-left.svg", "Show sidebar", () => run4("layout.show", { id: "sidebar" })))).child(tabItem(`panel-tab-${PINNED_TAB}`, PANEL_LABELS[PINNED_TAB], pinned).flex_none().on_click(() => showPanelTab(PINNED_TAB)).on_mouse_down("right", (_e, cx) => {
+    }).when(noSidebar, (el) => el.child(iconButton(t, "panel-sidebar", "mods/vibest-panel-tabs/panel-left.svg", "Show sidebar", () => run5("layout.show", { id: "sidebar" })))).child(tabItem(`panel-tab-${PINNED_TAB}`, PANEL_LABELS[PINNED_TAB], pinned).flex_none().on_click(() => showPanelTab(PINNED_TAB)).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       openPanelTabContextMenu({ kind: "tab", tab: PINNED_TAB });
     }).child(h_flex3().size(TAB_HEIGHT).justify_center().items_center().map((el) => cardTab(t, el, pinned)).cursor_pointer().child(svg4(icon(PANEL_ICONS[PINNED_TAB])).size(INLINE_ICON).flex_none())).tooltip(PANEL_LABELS[PINNED_TAB])).child(this.strip(t, tabs, view)).when(closed.length > 0, (el) => el.child(iconButton(t, "panel-tab-add", "plus", "Add panel tab", () => openMenu({
       mod: "vibest-panel-menu",
       kind: "popup",
       width: 160,
-      height: 8 + 32 * closed.length,
+      height: 2 * MENU_PAD + MENU_ROW_H * closed.length,
       props: { tabs: closed }
     })).tooltip("Add panel tab"))).child(iconButton(t, "panel-full-screen", full ? "mods/vibest-panel-tabs/minimize.svg" : "mods/vibest-panel-tabs/maximize.svg", fullLabel, () => setPanelMode(full ? "split" : "panel")).tooltip(fullLabel)).child(iconButton(t, "panel-right", "panel-right", "Hide panel", () => setPanelMode("hidden")).tooltip("Hide panel"));
   }

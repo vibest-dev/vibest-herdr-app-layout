@@ -104,7 +104,7 @@ var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
@@ -298,7 +298,8 @@ var SIGNAL = {
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
-  switcherSteps: "vibest.switcher-steps"
+  switcherSteps: "vibest.switcher-steps",
+  hubPage: "vibest.hub-page"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
@@ -739,8 +740,15 @@ var HEADERS = [
 var routes = (table) => table;
 var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
+  "attention.resolve": ["POST", "/api/attention/resolve"],
+  "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.list": ["GET", "/api/automation"],
+  "automation.pause": ["POST", "/api/automation/:automationId/pause"],
+  "automation.resume": ["POST", "/api/automation/:automationId/resume"],
+  "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
   "harness.list": ["GET", "/api/harness"],
+  "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
   "environment.list": ["GET", "/api/environment"],

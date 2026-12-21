@@ -1,7 +1,7 @@
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
@@ -38,6 +38,8 @@ var PROBLEMS = {
   plugin: "Plugin isn't working"
 };
 var harnessProblem = (availability) => PROBLEMS[availability];
+var FIXES = { outdated: "Update", setup: "Set up" };
+var harnessFixLabel = (harness) => harness.fix === undefined ? undefined : FIXES[harness.availability];
 
 // packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
@@ -104,9 +106,9 @@ var projectGroups = (state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-start/index.ts
-import { v_flex as v_flex2 } from "gpui-base";
-import { div as div3, svg as svg4, View } from "gpui-kit";
-import { checking as checking2, knownAgents, props } from "herdr";
+import { h_flex as h_flex4, Textarea, TextareaState, v_flex as v_flex3 } from "gpui-base";
+import { div as div5, svg as svg4, View } from "gpui-kit";
+import { checking as checking2, home as home2, knownAgents, props, run as run3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
@@ -120,26 +122,12 @@ var controlName = (action, target, environment) => {
   const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
   return environment ? `${name} on ${environment}` : name;
 };
-var withControlNames = (rows, title) => {
-  const totals = new Map;
-  const seen = new Map;
-  const names = rows.map(title);
-  for (const name of names)
-    totals.set(name, (totals.get(name) ?? 0) + 1);
-  return rows.map((row, index) => {
-    const name = names[index];
-    const ordinal = (seen.get(name) ?? 0) + 1;
-    seen.set(name, ordinal);
-    return { ...row, controlName: totals.get(name) === 1 ? name : `${name} (${ordinal})` };
-  });
-};
 var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
 var environmentName = (place, local) => place.label === null ? local : placeLabel(place.environmentId, place.label) ?? "Remote environment";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
-var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 import { svg as svg2 } from "gpui-kit";
@@ -157,6 +145,16 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+var CLEAR = "#00000000";
+var CARD_INSET_X = 12;
+var CARD_INSET_Y = 6;
+var CONTROL_INSET_X = 8;
+var SECTION_GAP = 8;
+var INLINE_GAP = 8;
+var INLINE_GAP_TIGHT = 4;
+var ROW_HEIGHT = 24;
+var MENU_ROW_H = 30;
+var MENU_PAD = 5;
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
@@ -198,6 +196,7 @@ var toolTile = (path, size) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+var CHROME_ICON = 16;
 var INLINE_ICON = 14;
 var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
 var HARNESS_TILE = 20;
@@ -211,6 +210,10 @@ var META = 12;
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.selected))).on_click((_e, cx) => {
+  cx.stop_propagation();
+  onClick(cx);
+})).child(label);
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
 var STATIC_HARNESS_ICONS = new Map([
@@ -402,7 +405,8 @@ var SIGNAL = {
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
-  switcherSteps: "vibest.switcher-steps"
+  switcherSteps: "vibest.switcher-steps",
+  hubPage: "vibest.hub-page"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -461,6 +465,132 @@ var detectedKind = (machine) => {
   return machineKinds()[name] ?? (name === LOCAL ? "desktop" : "server");
 };
 var machineIcon = (machine) => kindIcon(chosenKinds()[machine ?? LOCAL] ?? detectedKind(machine));
+
+// apps/vibest-herdr-app-layout/src/shared/menu.ts
+import { Popover, v_flex as v_flex2 } from "gpui-base";
+import { div as div3 } from "gpui-kit";
+var HINT_MAX = 128;
+var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size(BODY);
+var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
+var menuLabel = (text) => div3().flex_1().min_w(0).truncate().child(text);
+var menuHint = (t, text) => div3().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
+var selectButton = (t, id, name, open, content) => button(id, name).h(ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).flex_none().items_center().rounded(RADIUS).text_size(META).text_color(open ? t.foreground : t.muted).when(open, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().children(content).child(chevron(open));
+var menuPopover = (t, id, open, onOpenChange, trigger, width, items) => Popover.new(id).anchor("top_left").open(open).on_open_change(onOpenChange).trigger(trigger).when(open, (el) => el.content(menuSurface(t, v_flex2().w(width).rounded(RADIUS).border(1).border_color(t.border).shadow_md()).children(items)));
+
+// packages/state/src/project-mark.ts
+var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
+var WORD = /[\p{L}\p{N}]+/gu;
+var ONE_GLYPH = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+var monogram = (name) => {
+  const words = name.normalize("NFKC").match(WORD) ?? [];
+  const glyphs = [...words[0] ?? ""];
+  const [first] = glyphs;
+  if (first === undefined)
+    return "PR";
+  if (ONE_GLYPH.test(first))
+    return first;
+  const second = words.length > 1 ? [...words.at(-1) ?? ""][0] : glyphs.at(-1);
+  return `${first}${second ?? first}`.toUpperCase();
+};
+var projectMark = (name) => {
+  const seed = name.normalize("NFKC").trim().toLowerCase();
+  const index = [...seed].reduce((n, glyph) => (n * 31 + (glyph.codePointAt(0) ?? 0)) % COLORS.length, 0);
+  const color = COLORS[index] ?? "#5b8def";
+  return { text: monogram(name), color, fill: `${color}24` };
+};
+var chosenMark = (name, choice) => {
+  const made = projectMark(name);
+  const color = choice?.color ?? made.color;
+  return { text: choice?.text || made.text, color, fill: `${color}24` };
+};
+var FAVICONS = [
+  "favicon.svg",
+  "favicon.ico",
+  "favicon.png",
+  "public/favicon.svg",
+  "public/favicon.ico",
+  "public/favicon.png",
+  "app/favicon.ico",
+  "app/favicon.png",
+  "app/icon.svg",
+  "app/icon.png",
+  "app/icon.ico",
+  "src/favicon.ico",
+  "src/favicon.svg",
+  "src/app/favicon.ico",
+  "src/app/icon.svg",
+  "src/app/icon.png",
+  "assets/icon.svg",
+  "assets/icon.png",
+  "assets/logo.svg",
+  "assets/logo.png",
+  ".idea/icon.svg",
+  "web/favicon.png"
+];
+
+// apps/vibest-herdr-app-layout/src/shared/project-tile.ts
+import { appHome, exec } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/mark-style.ts
+import * as herdr from "herdr";
+var olderHerdrApp = herdr;
+var lettersOn = () => olderHerdrApp.layoutOptions?.().space_marks === "letter";
+
+// apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
+import { h_flex as h_flex3 } from "gpui-base";
+import { div as div4, image as image2 } from "gpui-kit";
+var TILE = 22;
+var BADGE = 10;
+var DOT = 9;
+var DOT_BOX = 14;
+var badged = (size, body, badge, ring, name) => div4().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div4().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
+var appTile = (mark, picture, badge, ring, name) => badged(TILE, picture === null ? tile(TILE, mark.color, div4().text_size(META).font_bold().text_color("#ffffff").child(mark.text)) : tile(TILE, "#ffffff", image2(picture).size(TILE - 2).rounded(tileRadius(TILE) - 1)), badge, ring, name);
+var markDot = (color, badge, ring, name) => badged(DOT_BOX, h_flex3().size_full().items_center().justify_center().child(div4().size(DOT).rounded(3).bg(color)), badge, ring, name);
+
+// apps/vibest-herdr-app-layout/src/shared/project-tile.ts
+var ICONS2 = "cache/vibest-icons";
+var COPY_FIRST = 'to=$1; shift; for f in "$@"; do [ -f "$f" ] || continue; ext=${f##*.}; mkdir -p "${to%/*}"; cmp -s "$f" "$to.$ext" || cp "$f" "$to.$ext"; printf %s "$ext"; exit 0; done';
+var favicon = async (directory) => {
+  const name = `${ICONS2}/${directory.replaceAll(/[^A-Za-z0-9]+/g, "_")}`;
+  const candidates = FAVICONS.map((file) => `${directory}/${file}`);
+  const copied = await exec("sh", ["-c", COPY_FIRST, "favicon", `${appHome()}/${name}`, ...candidates]);
+  return copied.stdout ? `${name}.${copied.stdout}` : null;
+};
+var localDirectory = (g) => g.members.find((m) => m.machine === null)?.project.project.directory ?? null;
+
+class ProjectTiles {
+  cx;
+  favicons = new Map;
+  constructor(cx) {
+    this.cx = cx;
+  }
+  favicon(g) {
+    const directory = localDirectory(g);
+    return directory === null ? null : this.favicons.get(directory) ?? null;
+  }
+  find(groups) {
+    for (const g of groups) {
+      const directory = localDirectory(g);
+      if (directory === null || this.favicons.has(directory))
+        continue;
+      this.favicons.set(directory, null);
+      this.cx.spawn(async (task) => {
+        const found = await favicon(directory).catch(() => null);
+        if (found === null)
+          return;
+        this.favicons.set(directory, found);
+        task.notify();
+      });
+    }
+  }
+  tile(g, badge, ring, status) {
+    const choice = viewState.projectMarks.get()[g.key];
+    const mark = chosenMark(g.label, choice);
+    if (!lettersOn())
+      return markDot(mark.color, badge, ring, status);
+    return appTile(mark, choice ? null : this.favicon(g), badge, ring, status);
+  }
+}
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 import { hc, notify, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces2 } from "herdr";
@@ -575,7 +705,7 @@ var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
+import { appHome as appHome2, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/http-client.ts
 import { Buffer } from "buffer";
@@ -771,8 +901,15 @@ var bearer = (token) => `Bearer ${token}`;
 var routes = (table) => table;
 var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
+  "attention.resolve": ["POST", "/api/attention/resolve"],
+  "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.list": ["GET", "/api/automation"],
+  "automation.pause": ["POST", "/api/automation/:automationId/pause"],
+  "automation.resume": ["POST", "/api/automation/:automationId/resume"],
+  "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
   "harness.list": ["GET", "/api/harness"],
+  "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
   "environment.list": ["GET", "/api/environment"],
@@ -810,7 +947,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 70;
+var PROTOCOL = 72;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -835,7 +972,7 @@ var parseLease = (raw) => {
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 var vibestHome = async () => {
-  const text = await readTextFile(`${appHome()}/vibest.json`);
+  const text = await readTextFile(`${appHome2()}/vibest.json`);
   const config = text === null ? {} : JSON.parse(text);
   return config.home ?? `${home()}/.vibest`;
 };
@@ -922,19 +1059,24 @@ var feed = new SharedVibestState;
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
 var START = SIGNAL.starting;
+var VIEW_CHILD = new Map([
+  ["project", "project-view"],
+  ["space", "space-view"],
+  ["hub", "hub-view"]
+]);
 var setStart = (request) => setShared7(START, request ? JSON.stringify(request) : null);
 var chooseEnvironment = (environmentId) => {
   const request = startRequest();
   if (request)
     setStart({ ...request, environmentId, fresh: true, launched: null, attempt: undefined });
 };
-var startTop = async (request, harness) => {
+var startTop = async (request, harness, prompt) => {
   const place = startPlace(request);
   if (!place)
     return;
   const attempt = Math.random();
   setStart({ ...request, fresh: true, launched: null, attempt });
-  const launched = await launch(place.projectId, { harness, runtime: "hc", focus: false, harnessSession: "new" }, place.environmentId);
+  const launched = await launch(place.projectId, { harness, runtime: "hc", focus: false, harnessSession: "new", ...prompt !== "" && { prompt } }, place.environmentId);
   const current = startRequest();
   if (launched !== null && current?.attempt === attempt && current.key === request.key && current.environmentId === launched.environmentId)
     setStart({ ...current, launched, attempt: undefined });
@@ -998,84 +1140,174 @@ var themeColors = () => {
   return colors;
 };
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-start/composer.ts
+var usable = (harness) => harnessProblem(harness.availability) === "";
+var chosenHarness = (harnesses, picked) => harnesses.find((h) => h.id === picked && usable(h)) ?? harnesses.find(usable) ?? null;
+var shortPath = (directory, home) => home !== "" && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory;
+var switchDraft = (drafts, from, current, to) => {
+  if (from !== null)
+    drafts.set(from, current);
+  return drafts.get(to) ?? "";
+};
+var firstPrompt = (text) => text.trim();
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-start/index.ts
-var WIDTH = 320;
-var ROW = 32;
+var WIDTH = 720;
+var MENU_WIDTH = 260;
+var SEND_ICON = 14;
+var INPUT_ROWS = 3;
+var INPUT_MAX_ROWS = 12;
 var placeName = (place) => place.label ?? "This machine";
 
 class Start extends View {
   feed;
   known;
-  picking;
   starting;
   note;
   home;
+  input;
+  picked;
+  menu;
+  focusedFor;
+  drafts;
+  tiles;
+  cx;
   init(_props, cx) {
     this.home = props()?.home === true;
     this.feed = new SharedVibestState;
-    this.picking = false;
     this.starting = null;
     this.note = "";
     this.known = [];
+    this.picked = null;
+    this.menu = null;
+    this.focusedFor = null;
+    this.drafts = new Map;
+    this.tiles = new ProjectTiles(cx);
+    this.cx = cx;
     if (checking2() || this.home)
       return;
+    this.input = TextareaState.new({ placeholder: "What should the agent do?", rows: INPUT_ROWS });
+    this.input.set_auto_grow(INPUT_ROWS, INPUT_MAX_ROWS);
+    this.input.on("change", (_e, change) => change.notify());
+    this.input.on("submit", (e, submit) => {
+      if (!e.shift)
+        this.send(submit);
+    });
     cx.spawn(async (task) => {
       this.known = await knownAgents().catch(() => []);
       task.notify();
     });
   }
-  pick(environmentId, cx) {
-    this.picking = false;
+  setMenu(menu, cx) {
+    this.menu = menu;
+    cx.notify();
+  }
+  pickPlace(environmentId, cx) {
+    this.menu = null;
     this.note = "";
     chooseEnvironment(environmentId);
     cx.notify();
   }
-  start(harness, cx) {
+  pickHarness(id, cx) {
+    this.menu = null;
+    this.picked = id;
+    cx.notify();
+  }
+  runFix(harness, cx) {
+    this.menu = null;
+    run3("tab.new", { name: harness.fix.join(" "), argv: [...harness.fix] });
+    cx.notify();
+  }
+  harnesses() {
     const request = startRequest();
-    if (!request || this.starting)
+    const place = request ? startPlace(request) ?? null : null;
+    return place === null || checking2() ? [] : harnessView(this.feed.state, this.feed.harnesses, place.environmentId).harnesses;
+  }
+  send(cx) {
+    const request = startRequest();
+    const harness = chosenHarness(this.harnesses(), this.picked);
+    if (!request || !harness || this.starting)
       return;
-    this.starting = harness;
+    const prompt = firstPrompt(this.input.value());
+    this.starting = harness.id;
     this.note = "";
-    const launching = startTop(request, harness);
+    const launching = startTop(request, harness.id, prompt);
     cx.spawn(async (task) => {
-      await launching.catch(() => {
-        this.note = `Couldn't start ${harness}`;
-      });
+      const started = await launching.then(() => true, () => false);
+      if (started) {
+        this.drafts.delete(request.key);
+        if (this.focusedFor === request.key)
+          this.input.set_value("");
+      } else
+        this.note = `Couldn't start ${harnessVisual(harness.id, this.known).label}`;
       this.starting = null;
       task.notify();
     });
     cx.notify();
   }
-  placeRow(t, place, open) {
-    const name = environmentName(place, "This machine");
-    return button(`environment-${place.environmentId}`, open === null ? "Use environment" : "Choose environment", open === null ? name : undefined).h(ROW).px(16).gap(8).items_center().rounded(RADIUS).text_size(BODY).text_color(open === null ? t.muted : t.foreground).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_, cx) => {
-      if (open === null)
-        return this.pick(place.environmentId, cx);
-      this.picking = !open;
-      cx.notify();
-    }).child(svg4(machineIcon(place.machine === undefined ? place.environmentId : place.machine)).size(INLINE_ICON).flex_none()).child(readable("environment-name", placeName(place), name).flex_1().min_w(0).truncate()).when(open !== null, (el) => el.child(chevron(open).size(INLINE_ICON)));
+  picker(t, menu, trigger, items) {
+    return menuPopover(t, `start-${menu}-picker`, this.menu === menu, (next, cx) => {
+      if (next || this.menu === menu)
+        this.setMenu(next ? menu : null, cx);
+    }, trigger, MENU_WIDTH, items);
   }
-  row(t, harness, icon, name) {
-    const problem = harnessProblem(harness.availability);
-    const usable = problem === "" && this.starting === null;
-    return button(`harness-${harness.id}`, "Start", name).disabled(!usable).h(ROW).px(16).gap(8).flex().items_center().rounded(RADIUS).border(1).border_color(t.border).text_size(BODY).text_color(usable ? t.foreground : t.dim).when(usable, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover))).on_click((_, cx) => this.start(harness.id, cx)).child(harnessRowIcon(icon, usable)).child(div3().flex_1().min_w(0).truncate().child(this.starting === harness.id ? `Starting ${harness.id}…` : harness.id)).when(problem !== "", (el) => el.child(readable("unavailable", problem).flex_none().text_size(META)));
+  harnessPicker(t, harnesses, chosen, local) {
+    const visual = chosen === null ? null : harnessVisual(chosen.id, this.known);
+    const trigger = selectButton(t, "start-harness", controlName("Choose harness", visual?.label), this.menu === "harness", visual === null ? [div5().child("No harness")] : [toolTile(visual.icon, CHROME_ICON), div5().child(visual.label)]);
+    const items = harnesses.map((harness) => {
+      const look = harnessVisual(harness.id, this.known);
+      const fix = local ? harnessFixLabel(harness) : undefined;
+      const problem = fix === undefined ? harnessProblem(harness.availability) : `${harnessProblem(harness.availability)} · ${fix}`;
+      return menuRow(t, `start-harness-${harness.id}`, fix === undefined ? controlName("Select", look.label) : controlName(fix, look.label), harness.id === chosen?.id, usable(harness) || fix !== undefined).on_click((_e, cx) => fix === undefined ? this.pickHarness(harness.id, cx) : this.runFix(harness, cx)).child(harnessRowIcon(look.icon, usable(harness))).child(menuLabel(look.label)).when(problem !== "", (el) => el.child(menuHint(t, problem)));
+    });
+    return this.picker(t, "harness", trigger, items);
+  }
+  placePicker(t, places, place) {
+    const icon = (each) => svg4(machineIcon(each.machine === undefined ? each.environmentId : each.machine)).size(INLINE_ICON).flex_none();
+    const trigger = selectButton(t, "start-place", controlName("Choose environment", environmentName(place, "This machine")), this.menu === "place", [icon(place), div5().child(placeName(place))]);
+    const items = places.map((each) => menuRow(t, `start-place-${each.environmentId}`, controlName("Use environment", environmentName(each, "This machine")), each.environmentId === place.environmentId, true).on_click((_e, cx) => this.pickPlace(each.environmentId, cx)).child(icon(each)).child(menuLabel(placeName(each))));
+    return this.picker(t, "place", trigger, items);
+  }
+  status(loading, place) {
+    if (this.starting !== null)
+      return `Starting ${this.starting}…`;
+    if (loading && place !== null)
+      return `Loading harnesses on ${placeName(place).toLowerCase()}…`;
+    return "";
+  }
+  sendButton(t, enabled) {
+    return actionPill(t, "start-send", "Send", svg4("mods/vibest-start/arrow-up.svg").size(SEND_ICON), true, !enabled, (cx) => this.send(cx)).w(ROW_HEIGHT).px(0);
   }
   render() {
     const t = themeColors();
     const request = startRequest();
+    const groups = projectGroups(this.feed.state);
     if (this.home) {
       const key = projectHomeKey();
-      const group = projectGroups(this.feed.state).find((g) => g.key === key);
-      return v_flex2().size_full().items_center().justify_center().gap(8).child(div3().text_size(TITLE).font_semibold().text_color(t.foreground).child(group?.label ?? "")).child(div3().text_size(META).text_color(t.muted).child("No conversation is running."));
+      const group = groups.find((g) => g.key === key);
+      return v_flex3().size_full().items_center().justify_center().gap(8).child(div5().text_size(TITLE).font_semibold().text_color(t.foreground).child(group?.label ?? "")).child(div5().text_size(META).text_color(t.muted).child("No conversation is running."));
+    }
+    if (!checking2() && request && this.focusedFor !== request.key) {
+      const draft = switchDraft(this.drafts, this.focusedFor, this.input.value(), request.key);
+      this.focusedFor = request.key;
+      this.cx.spawn(async () => {
+        if (this.input.value() !== draft)
+          this.input.set_value(draft);
+        this.input.focus();
+      });
     }
     const place = request ? startPlace(request) ?? null : null;
-    const state = this.feed.state;
-    const hasConversation = projectGroups(state).some((group) => group.key === request?.key && group.tops.length > 0);
-    const others = request && this.picking ? request.places.filter((p) => p.environmentId !== place?.environmentId) : [];
-    const listed = place === null || checking2() ? null : harnessView(state, this.feed.harnesses, place.environmentId);
-    const rows = withControlNames((listed?.harnesses ?? []).map((harness) => ({ harness, visual: harnessVisual(harness.id, this.known) })), (row) => row.visual.label);
+    const group = groups.find((g) => g.key === request?.key);
+    const listed = place === null || checking2() ? null : harnessView(this.feed.state, this.feed.harnesses, place.environmentId);
+    const harnesses = listed?.harnesses ?? [];
+    const chosen = chosenHarness(harnesses, this.picked);
+    if (!checking2() && group)
+      this.tiles.find([group]);
     const note = this.note || (listed?.failed ? "Couldn't load harnesses" : "");
-    return v_flex2().size_full().px(16).items_center().justify_center().bg(t.background).child(v_flex2().w_full().max_w(WIDTH).gap(8).child(div3().pb(4).text_size(TITLE).font_semibold().text_color(t.foreground).child(request?.label ?? "")).child(div3().pb(8).text_size(META).text_color(t.muted).child(hasConversation ? "Pick a harness to start another conversation in this project." : "No conversation is running. Pick a harness to start one.")).when(place !== null && (request?.places.length ?? 0) > 1, (el) => el.child(v_flex2().rounded(RADIUS).border(1).border_color(t.border).child(this.placeRow(t, place, this.picking)).children(others.map((m) => this.placeRow(t, m, null))))).children(rows.map((row) => this.row(t, row.harness, row.visual.icon, row.controlName))).when(listed?.loading === true && note === "", (el) => el.child(div3().text_size(META).text_color(t.dim).child(`Loading harnesses on ${placeName(place).toLowerCase()}…`))).when(note !== "", (el) => el.child(readable("launch-note", note).text_size(META).text_color(t.blocked))));
+    const status = this.status(listed?.loading === true, place);
+    const where = place === null ? "" : shortPath(place.directory, home2());
+    const toolbar = h_flex4().gap(INLINE_GAP_TIGHT).items_center().when(harnesses.length > 0, (el) => el.child(this.harnessPicker(t, harnesses, chosen, place?.environmentId === this.feed.state.localEnvironmentId))).when(place !== null && (request?.places.length ?? 0) > 1, (el) => el.child(this.placePicker(t, request.places, place)));
+    return v_flex3().size_full().px(16).items_center().justify_center().bg(t.background).child(v_flex3().w_full().max_w(WIDTH).gap(SECTION_GAP).child(h_flex4().pb(4).gap(INLINE_GAP).items_center().when(group !== undefined, (el) => el.child(this.tiles.tile(group, null, t.background))).child(div5().flex_none().text_size(TITLE).font_semibold().text_color(t.foreground).child(request?.label ?? "")).when(where !== "", (el) => el.child(div5().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(where)))).child(h_flex4().px(CARD_INSET_X).py(CARD_INSET_Y).gap(INLINE_GAP).items_end().rounded(RADIUS).border(1).border_color(t.border).bg(t.background).text_size(BODY).when(!checking2(), (el) => el.child(Textarea.new(this.input).flex_1().min_w(0).border_0().bg(CLEAR).text_size(BODY).text_color(t.foreground))).when(!checking2(), (el) => el.child(this.sendButton(t, chosen !== null && this.starting === null)))).child(toolbar).when(note !== "" || status !== "", (el) => el.child(div5().text_size(META).text_color(note === "" ? t.dim : t.blocked).child(note || status))));
   }
 }
 export {

@@ -43,7 +43,7 @@ var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var shownStatus = (s) => s.status === "unknown" && s.session.state === "running" ? "working" : s.status;
@@ -63,7 +63,7 @@ var environmentPlace = (state, environmentId) => {
     machine: hcMachine(environment)
   };
 };
-var RANK = { blocked: 5, error: 4, working: 3, done: 2, idle: 1, unknown: 0 };
+var RANK = { blocked: 5, error: 4, done: 3, working: 2, idle: 1, unknown: 0 };
 var loudest = (statuses) => statuses.reduce((best, status) => status !== "unknown" && RANK[status] > RANK[best] ? status : best, "idle");
 var STATUS_LABEL = {
   idle: null,
@@ -267,7 +267,8 @@ var SIGNAL = {
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
-  switcherSteps: "vibest.switcher-steps"
+  switcherSteps: "vibest.switcher-steps",
+  hubPage: "vibest.hub-page"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
@@ -870,8 +871,15 @@ var bearer = (token) => `Bearer ${token}`;
 var routes = (table) => table;
 var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
+  "attention.resolve": ["POST", "/api/attention/resolve"],
+  "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.list": ["GET", "/api/automation"],
+  "automation.pause": ["POST", "/api/automation/:automationId/pause"],
+  "automation.resume": ["POST", "/api/automation/:automationId/resume"],
+  "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
   "harness.list": ["GET", "/api/harness"],
+  "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
   "environment.list": ["GET", "/api/environment"],
@@ -909,7 +917,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 70;
+var PROTOCOL = 72;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1614,11 +1622,12 @@ var issueRow = (issue, links, mark) => {
   if (statuses.length)
     subtitle = statusLabel(loudest(statuses));
   const target = chips.find((c) => c.target.type === "file") ?? chips.find((c) => c.target.type === "pr") ?? chips.find((c) => c.target.type === "session" && c.target.session?.address);
+  const named = withControlNames(chips, (chip) => controlName(chip.controlName, `for I-${issue.number}`));
   return {
     issue,
     title,
     subtitle,
-    chips: withControlNames(chips, (chip) => controlName(chip.controlName, `for I-${issue.number}`)),
+    chips: named.map((chip) => chip.note ? { ...chip, controlName: `${chip.controlName}. ${chip.note}` } : chip),
     target: target?.target
   };
 };
@@ -2114,7 +2123,7 @@ var fileSize = (bytes) => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/panel-parts.ts
 import { svg as svg4 } from "gpui-kit";
-var statusIcon = (t, status) => svg4(`mods/vibest-agents/status-${status}.svg`).size(CHROME_ICON).flex_none().text_color(t[issueTone(status)] ?? t.muted);
+var statusIcon = (t, status, size = CHROME_ICON) => svg4(`mods/vibest-agents/status-${status}.svg`).size(size).flex_none().text_color(t[issueTone(status)] ?? t.muted);
 var paneText = (t, text) => readable("panel-note", text).p(PANEL_INSET).text_size(BODY).text_color(t.muted);
 var noProject = (t) => paneText(t, NO_PROJECT);
 
@@ -2268,17 +2277,23 @@ var peekSession = (s) => {
   return true;
 };
 var START = SIGNAL.starting;
+var VIEW_CHILD = new Map([
+  ["project", "project-view"],
+  ["space", "space-view"],
+  ["hub", "hub-view"]
+]);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/agents-panel.ts
 var FINISHED = "agents-finished";
 var statusText = (t, status) => readable("status", statusLabel(status)).flex_none().text_size(META).text_color(t[STATUS_TONE[status]]);
 var AGENT_TILE = 20;
+var TAG_ICON = 12;
 var agentIcon = (harness) => toolTile(harnessVisual(harness, []).icon, AGENT_TILE);
 var cardAttribute = (t, text) => div4().flex_initial().min_w(0).truncate().text_size(META).text_color(t.dim).child(text);
 var issueTag = (t, issue, agent) => button(`agent-issue-${issue.issueId}`, `Open I-${issue.number} for`, agent).flex_none().h(TAG_HEIGHT).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS_SMALL).bg(t.hover).text_size(META).cursor_pointer().hover((el) => el.bg(hoverFill(t))).on_click((_e, cx) => {
   cx.stop_propagation();
   showPanelTab("issues");
-}).child(statusIcon(t, issue.status)).child(div4().text_color(t.muted).child(`I-${issue.number}`));
+}).child(statusIcon(t, issue.status, TAG_ICON)).child(div4().text_color(t.muted).child(`I-${issue.number}`));
 var agentCard = (t, item, quiet, now, group) => {
   const s = item.session;
   const placed = item.issues.length > 0 || s.branch !== "" || item.startedBy !== null || !s.local;
@@ -2340,7 +2355,6 @@ var clickPopover = (id, state, trigger, content) => {
   });
   return popover(id, state, toggle, content);
 };
-var sessionNote = (t, state, id, link, label, note) => clickPopover("note-" + id, state, link, () => menu(t).w(264).gap(INLINE_GAP).child(readable("session-title", label).font_semibold()).child(readable("session-note", note).text_color(t.muted)));
 var statusFilter = (t, state) => clickPopover("filter-status", state, trigger(t, "issues-filter", "Filter by status").when(state.statuses.size > 0, (el) => el.bg(t.selected)).child(svg7("mods/vibest-agents/filter.svg").size(CHROME_ICON).text_color(state.statuses.size ? t.accent : t.muted)), () => statusMenu(t, state)).anchor("top_right");
 var changeId = (issue) => "change-status-" + issue.issueId;
 var issueStatus = (t, state, issue) => clickPopover(changeId(issue), state, trigger(t, "issue-status-" + issue.issueId, controlName("Change status for", `I-${issue.number}`), "Change status: " + issueLabel(issue.status)).child(statusIcon(t, issue.status)), () => statusMenu(t, state, issue));
@@ -2381,9 +2395,7 @@ var open = (target, ui, cx) => {
 var chip = (t, id, { label, target, note, controlName: name }, ui) => {
   const enabled = note !== undefined || target.type !== "session" || target.session?.address != null;
   const mark = target.type === "session" ? div6().size(6).rounded_full().flex_none().bg(target.session ? t[STATUS_TONE[shownStatus(target.session)]] : t.dim) : svg8(target.type === "pr" ? "mods/vibest-agents/pull-request.svg" : icon("file-text")).size(INLINE_ICON).flex_none();
-  const link = button(id, name).disabled(!enabled).h(HIT_BOX).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().min_w(0).max_w_full().rounded_full().border_1().border_color(t.border).text_size(META).text_color(t.muted).tooltip(label.value).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.selected).text_color(t.foreground))).child(mark).child(highlighted(t, label, ui.issues.match));
-  if (note)
-    return sessionNote(t, ui.issues, id, link, label.value, note);
+  const link = button(id, name).disabled(!enabled).h(HIT_BOX).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().min_w(0).max_w_full().rounded_full().border_1().border_color(t.border).text_size(META).text_color(t.muted).tooltip(note ? label.value + " · " + note : label.value).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.selected).text_color(t.foreground))).child(mark).child(highlighted(t, label, ui.issues.match));
   return link.on_click((_, cx) => {
     cx.stop_propagation();
     open(target, ui, cx);
@@ -2426,7 +2438,7 @@ var list = (t, groups, ui, active) => {
 var board = (t, groups, ui, active) => {
   const folded = groups.filter((g) => g.folded);
   const visible = groups.filter((g) => !g.folded);
-  return h_flex6().id("issues-board").role("group").flex_1().min_h(0).min_w(0).overflow_x_scrollbar().track_scroll(ui.issues.scroll).gap(SECTION_GAP).items_start().children(visible.map((g, index) => {
+  return h_flex6().id("issues-board").role("group").flex_1().min_h(0).min_w(0).overflow_scrollbar().track_scroll(ui.issues.scroll).gap(SECTION_GAP).items_start().children(visible.map((g, index) => {
     const scroll = ui.issues.columns.get(g.status);
     const at = g.rows.findIndex((r) => r.issue.issueId === active);
     if (at >= 0) {

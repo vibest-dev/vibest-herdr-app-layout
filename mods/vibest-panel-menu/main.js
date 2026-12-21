@@ -1,7 +1,10 @@
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-menu/index.ts
-import { v_flex } from "gpui-base";
-import { div as div2, svg as svg3, View } from "gpui-kit";
+import { v_flex as v_flex3 } from "gpui-base";
+import { svg as svg4, View } from "gpui-kit";
 import { closeOverlay, props } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -16,9 +19,6 @@ var controlName = (action, target, environment) => {
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { svg as svg2 } from "gpui-kit";
-
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
 var CARD_BORDER = 1;
@@ -32,6 +32,10 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+var CONTROL_INSET_X = 8;
+var INLINE_GAP = 8;
+var MENU_ROW_H = 30;
+var MENU_PAD = 5;
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
@@ -66,7 +70,7 @@ import { openOverlay, setShared, shared } from "herdr";
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
@@ -249,12 +253,30 @@ var SIGNAL = {
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
-  switcherSteps: "vibest.switcher-steps"
+  switcherSteps: "vibest.switcher-steps",
+  hubPage: "vibest.hub-page"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 var OPEN_MENU_KEY = SIGNAL.openMenu;
 var replacedMenu = (menu) => menu !== undefined && shared(OPEN_MENU_KEY) !== menu;
+
+// apps/vibest-herdr-app-layout/src/shared/menu.ts
+import { Popover, v_flex as v_flex2 } from "gpui-base";
+import { div as div3 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/card.ts
+import { h_flex as h_flex2, v_flex } from "gpui-base";
+import { div as div2, svg as svg3 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/text-size.ts
+import { settings } from "herdr";
+var BODY = 14;
+
+// apps/vibest-herdr-app-layout/src/shared/menu.ts
+var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size(BODY);
+var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
+var menuLabel = (text) => div3().flex_1().min_w(0).truncate().child(text);
 
 // apps/vibest-herdr-app-layout/src/shared/file-view.ts
 var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
@@ -723,8 +745,15 @@ var HEADERS = [
 var routes = (table) => table;
 var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
+  "attention.resolve": ["POST", "/api/attention/resolve"],
+  "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.list": ["GET", "/api/automation"],
+  "automation.pause": ["POST", "/api/automation/:automationId/pause"],
+  "automation.resume": ["POST", "/api/automation/:automationId/resume"],
+  "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
   "harness.list": ["GET", "/api/harness"],
+  "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
   "environment.list": ["GET", "/api/environment"],
@@ -877,10 +906,6 @@ var showItem = (item, keep = false) => {
 };
 var showPanelTab = (tab) => showItem(tab);
 
-// apps/vibest-herdr-app-layout/src/shared/text-size.ts
-import { settings } from "herdr";
-var BODY = 14;
-
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
 var THEME_COLORS = [
@@ -965,11 +990,10 @@ class PanelMenu extends View {
   }
   render() {
     const t = themeColors();
-    const hoverBg = t.border;
     const tabs = this.menuProps().tabs ?? [];
     if (replacedMenu(this.menuProps().menu))
       this.close();
-    return v_flex().id("vibest-panel-menu").role("menu").w_full().bg(t.popover).p(4).text_size(BODY).track_focus(this.handle).on_key_down((e, cx) => {
+    return menuSurface(t, v_flex3().id("vibest-panel-menu").w_full()).track_focus(this.handle).on_key_down((e, cx) => {
       if (e.key === "escape")
         return this.close();
       if (e.key === "enter")
@@ -984,7 +1008,7 @@ class PanelMenu extends View {
         this.at = (this.at + (e.key === "down" ? 1 : tabs.length - 1)) % tabs.length;
       }
       cx.notify();
-    }).children(tabs.map((tab, i) => button(`panel-menu-${tab}`, PANEL_LABELS[tab]).role("menu_item").h(32).px(8).gap(8).rounded(RADIUS).items_center().flex_none().text_color(t.foreground).cursor_pointer().when(i === this.at, (el) => el.bg(hoverBg)).hover((s) => s.bg(hoverBg)).on_hover((on, cx) => {
+    }).children(tabs.map((tab, i) => menuRow(t, `panel-menu-${tab}`, PANEL_LABELS[tab], i === this.at, true).on_hover((on, cx) => {
       if (on) {
         if (this.at === i)
           return;
@@ -996,7 +1020,7 @@ class PanelMenu extends View {
         return;
       this.at = null;
       cx.notify();
-    }).on_click(() => this.choose(tab)).child(svg3(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div2().flex_1().min_w(0).truncate().child(PANEL_LABELS[tab]))));
+    }).on_click(() => this.choose(tab)).child(svg4(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none().text_color(t.muted)).child(menuLabel(PANEL_LABELS[tab]))));
   }
 }
 export {

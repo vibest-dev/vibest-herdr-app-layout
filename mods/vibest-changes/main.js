@@ -140,7 +140,7 @@ var initial = {
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest mods need updating to match vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
@@ -482,7 +482,8 @@ var SIGNAL = {
   watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
-  switcherSteps: "vibest.switcher-steps"
+  switcherSteps: "vibest.switcher-steps",
+  hubPage: "vibest.hub-page"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -757,8 +758,15 @@ var bearer = (token) => `Bearer ${token}`;
 var routes = (table) => table;
 var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
+  "attention.resolve": ["POST", "/api/attention/resolve"],
+  "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.list": ["GET", "/api/automation"],
+  "automation.pause": ["POST", "/api/automation/:automationId/pause"],
+  "automation.resume": ["POST", "/api/automation/:automationId/resume"],
+  "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
   "harness.list": ["GET", "/api/harness"],
+  "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
   "environment.list": ["GET", "/api/environment"],
@@ -796,7 +804,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 70;
+var PROTOCOL = 72;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1242,7 +1250,9 @@ var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id,
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
 var HERDR_TERMINAL_SIZE = 14;
+var HERDR_TERMINAL_FONT = "JetBrains Mono";
 var terminalFont = () => String(settings().font ?? "");
+var monoFont = () => terminalFont() || HERDR_TERMINAL_FONT;
 var terminalFontSize = () => Number(settings().font_size ?? HERDR_TERMINAL_SIZE);
 var BODY = 14;
 var META = 12;
@@ -1253,7 +1263,6 @@ var NO_BASE = "No main or origin/main to compare this branch's commits against";
 var FILE_ROW_H = 26;
 var PICKER_W = 320;
 var PICKER_MAX_H = 360;
-var HERDR_TERMINAL_FONT = "JetBrains Mono";
 var rowHeight = (size) => Math.ceil(size * 1.8);
 var charWidth = (size) => size * 0.64;
 var statusColor = (t, status) => ({ A: t.ansi2, D: t.ansi1, U: t.ansi1, M: t.blocked })[status];
@@ -1309,7 +1318,7 @@ var changesView = (t, ui) => {
   const baseNote = ui.noBase ? [
     readable("changes-no-base", NO_BASE).h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).items_center().text_size(META).text_color(t.dim)
   ] : [];
-  const font = terminalFont() || HERDR_TERMINAL_FONT;
+  const font = monoFont();
   return v_flex().id("changes").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(BODY).child(h_flex2().h(HEADER_H).flex_none().px(PANEL_INSET).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).when(ui.hasProject, (el) => el.child(picker(t, ui))).child(div2().flex_1()).when(ui.hasProject, (el) => el.child(iconButton(t, "changes-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh changes", ui.refresh).tooltip("Refresh changes")))).when(rows === 0, (el) => el.child(readable("changes-note", emptyNote(ui)).px(PANEL_INSET + INLINE_GAP).py(10).text_color(t.dim))).when(rows > 0, (el) => el.child(div2().flex_1().min_h(44).max_h((rows + baseNote.length) * FILE_ROW_H + 12).relative().border_b(1).border_color(t.border).child(v_flex().id("changes-list").absolute().inset_0().overflow_y_scroll().p(PANEL_INSET).children(ui.groups.flatMap((group) => [
     groupHeader(t, group),
     ...group.files.map((f) => fileRow(t, ui, group, f))
