@@ -75,13 +75,14 @@ var compareBase = (forEachRef) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared4, shared as shared5 } from "herdr";
+import { run, setShared as setShared5, shared as shared6, window as window2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
 var MAIN = "main";
 var PROJECT_HOME = "project-home";
 var RIGHT_STACK = "right-stack";
 var RIGHT_PANEL = "right-panel";
+var WORKSPACE = "workspace";
 var findNode = (node, id) => {
   if (node?.id === id)
     return node;
@@ -102,40 +103,8 @@ var liveLayout = () => {
   return JSON.parse(JSON.stringify(raw));
 };
 
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
+// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
+import { setShared, shared } from "herdr";
 
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
@@ -159,171 +128,14 @@ var environmentPlace = (state, environmentId) => {
   };
 };
 
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared4 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
-var resolveActiveFocus = (focus, allSpaces) => {
-  if (!focus)
-    return null;
-  const activeSpace = allSpaces.find((s) => s.active);
-  if (activeSpace && focus.space && focus.space !== activeSpace.id)
-    return null;
-  return focus;
-};
-var groupLookup = (groups) => {
-  const map = new Map;
-  for (const group of groups) {
-    for (const session of group.sessions)
-      map.set(sessionKey(session.session), group);
-  }
-  return map;
-};
-var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
-  if (!focus)
-    return null;
-  const byTerminal = new Map;
-  for (const session of sessions) {
-    if (session.address !== null)
-      byTerminal.set(session.address, session);
-  }
-  const bySession = groupLookup(groups);
-  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
-  for (const terminal of direct) {
-    const match = byTerminal.get(terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  for (const pane of allPanes) {
-    if (pane.tab !== focus.tab || pane.terminal === null)
-      continue;
-    const match = byTerminal.get(pane.terminal);
-    if (!match)
-      continue;
-    const group = bySession.get(sessionKey(match.session));
-    if (group)
-      return { kind: "session", group, session: match };
-  }
-  return null;
-};
-var rootTop = (group, session) => {
-  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
-  let current = session;
-  const seen = new Set;
-  while (current && current.parent !== null) {
-    const key = sessionKey(current.session);
-    if (seen.has(key))
-      break;
-    seen.add(key);
-    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
-  }
-  return current && group.tops.includes(current) ? current : null;
-};
-var resolveSelection = (groups, drawn) => {
-  for (const group of groups) {
-    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
-    if (top)
-      return { group, top };
-  }
-  for (const group of groups) {
-    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
-    if (child)
-      return { group, top: rootTop(group, child) };
-  }
-  return null;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
-import { focused, setShared as setShared2, shared as shared2, spaces } from "herdr";
-
 // apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
+var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
 var EMPTY_PROJECT_TABS = { byProject: {} };
 var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
 var entryTabKey = (entry) => sessionTabKey(entry);
 var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
+var projectTabList = (state, projectKey) => state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
 var evictionIndex = (entries, mru, keepKey) => {
   const rank = new Map(mru.map((key, index) => [key, index]));
   let victim = -1;
@@ -444,6 +256,8 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
+var noCounts = { attention: 0, automation: 0 };
+var noAttention = [];
 var VIEW = {
   projectTabs: {
     key: "vibest.environment.project-tabs",
@@ -454,6 +268,9 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
+  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  attention: jsonSlot("vibest.attention", noAttention),
+  hub: jsonSlot("vibest.hub", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -474,22 +291,241 @@ var SIGNAL = {
   starting: "vibest.environment.starting",
   panelFocus: "vibest.panel-focus",
   panelClosedAt: "vibest.panel-close-at",
-  issuesShownAt: "vibest.issues-shown-at",
+  panelShownAt: "vibest.panel-shown-at",
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
-  watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
   hubPage: "vibest.hub-page"
 };
 
+// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
+var FOCUS_KEY = SIGNAL.panelFocus;
+var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
+
+// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/project-selection.ts
+import { checking, panes, shared as shared5 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/focus-target.ts
+var resolveActiveFocus = (focus, allSpaces) => {
+  if (!focus)
+    return null;
+  const activeSpace = allSpaces.find((s) => s.active);
+  if (activeSpace && focus.space && focus.space !== activeSpace.id)
+    return null;
+  return focus;
+};
+var groupLookup = (groups) => {
+  const map = new Map;
+  for (const group of groups) {
+    for (const session of group.sessions)
+      map.set(sessionKey(session.session), group);
+  }
+  return map;
+};
+var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
+  if (!focus)
+    return null;
+  const byTerminal = new Map;
+  for (const session of sessions) {
+    if (session.address !== null)
+      byTerminal.set(session.address, session);
+  }
+  const bySession = groupLookup(groups);
+  const direct = focus.pane === null ? [] : [focus.terminal, focus.shown].filter((t) => t !== null);
+  for (const terminal of direct) {
+    const match = byTerminal.get(terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  for (const pane of allPanes) {
+    if (pane.tab !== focus.tab || pane.terminal === null)
+      continue;
+    const match = byTerminal.get(pane.terminal);
+    if (!match)
+      continue;
+    const group = bySession.get(sessionKey(match.session));
+    if (group)
+      return { kind: "session", group, session: match };
+  }
+  return null;
+};
+var rootTop = (group, session) => {
+  const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
+  let current = session;
+  const seen = new Set;
+  while (current && current.parent !== null) {
+    const key = sessionKey(current.session);
+    if (seen.has(key))
+      break;
+    seen.add(key);
+    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
+  }
+  return current && group.tops.includes(current) ? current : null;
+};
+var resolveSelection = (groups, drawn) => {
+  for (const group of groups) {
+    const top = group.tops.find((s) => s.address !== null && drawn.has(s.address));
+    if (top)
+      return { group, top };
+  }
+  for (const group of groups) {
+    const child = group.sessions.find((s) => s.address !== null && drawn.has(s.address));
+    if (child)
+      return { group, top: rootTop(group, child) };
+  }
+  return null;
+};
+var lastSelection = (groups, recent, tabs) => {
+  const lastKey = recent.find((key) => groups.some((g) => g.key === key));
+  const group = groups.find((g) => g.key === lastKey) ?? groups[0];
+  if (!group)
+    return null;
+  const { activeKey } = projectTabList(tabs, group.key);
+  return { group, top: group.tops.find((s) => sessionTabKey(s.session) === activeKey) ?? mainSession(group.tops) };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/hc-tabs.ts
+var leadingInHc = (state) => {
+  const holding = new Set(state.sessions.filter(runningInHc).map((s) => sessionKey(s.session)));
+  return {
+    ...state,
+    sessions: state.sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null })
+  };
+};
+var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
+
+// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
+import { focused, setShared as setShared3, shared as shared3, spaces } from "herdr";
+
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
-import { setShared, shared } from "herdr";
+import { setShared as setShared2, shared as shared2 } from "herdr";
 var storedAt = (key) => {
-  const value = shared(key);
+  const value = shared2(key);
   if (Array.isArray(value))
     return value.map(String);
   return value === null || value === undefined ? null : String(value);
@@ -504,12 +540,12 @@ var kept = (slot) => {
       return known.value;
     },
     set: (value) => {
-      setShared(slot.key, slot.serialize(value));
+      setShared2(slot.key, slot.serialize(value));
     },
     setIfChanged: (value) => {
       const next = slot.serialize(value);
       if (next !== storedAt(slot.key))
-        setShared(slot.key, next);
+        setShared2(slot.key, next);
     }
   };
 };
@@ -519,6 +555,9 @@ var viewState = {
   projectMarks: kept(VIEW.projectMarks),
   machineKinds: kept(VIEW.machineKinds),
   machineIcons: kept(VIEW.machineIcons),
+  hubCounts: kept(VIEW.hubCounts),
+  attention: kept(VIEW.attention),
+  hub: kept(VIEW.hub),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -526,6 +565,7 @@ var viewState = {
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 var SYNC_KEY = SIGNAL.projectTabsSync;
+var readProjectTabs = () => viewState.projectTabs.get();
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
@@ -562,7 +602,7 @@ var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared3, shared as shared3, terminals } from "herdr";
+import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/http-client.ts
 import { Buffer } from "buffer";
@@ -804,7 +844,7 @@ var requestFor = (auth, id, ...[request]) => {
 };
 
 // packages/schema/src/version.ts
-var PROTOCOL = 72;
+var PROTOCOL = 75;
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -816,16 +856,6 @@ var auth = (d) => ({
   [AUTHORIZATION_HEADER]: bearer(d.token),
   [PROTOCOL_HEADER]: String(PROTOCOL)
 });
-
-// apps/vibest-herdr-app-layout/src/shared/watch-lease.ts
-var LEASE_MS = 5000;
-var STALE_MS = 2.5 * LEASE_MS;
-var parseLease = (raw) => {
-  if (raw === "")
-    return null;
-  const lease = JSON.parse(raw);
-  return lease.owner !== undefined && lease.at !== undefined ? { owner: lease.owner, at: lease.at } : null;
-};
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 var vibestHome = async () => {
@@ -853,7 +883,6 @@ var worktreeOwners = async (projectId, environmentId) => {
   const page = await call("worktree.list", { projectId, environmentId });
   return page?.data.flatMap((project) => project.worktrees.flatMap((tree) => tree.sessions.map((s) => ({ directory: tree.path, title: s.title })))) ?? [];
 };
-var LEASE = SIGNAL.watchLease;
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -865,15 +894,15 @@ class SharedVibestState {
   repliesRaw = "";
   replyList = [];
   get state() {
-    const raw = String(shared3(STATE) ?? "");
+    const raw = String(shared4(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
-      this.value = viewOf(raw, CONNECTING);
+      this.value = leadingInHc(viewOf(raw, CONNECTING));
     }
     return placed(this.value, sessionTerminals());
   }
   get harnesses() {
-    const raw = String(shared3(HARNESSES) ?? "");
+    const raw = String(shared4(HARNESSES) ?? "");
     if (raw !== this.listsRaw) {
       this.listsRaw = raw;
       this.lists = harnessListsOf(raw);
@@ -881,7 +910,7 @@ class SharedVibestState {
     return this.lists;
   }
   get issues() {
-    const raw = String(shared3(ISSUES) ?? "");
+    const raw = String(shared4(ISSUES) ?? "");
     if (raw !== this.issuesRaw) {
       this.issuesRaw = raw;
       this.issueList = issuesOf(raw);
@@ -889,21 +918,18 @@ class SharedVibestState {
     return this.issueList;
   }
   get replies() {
-    const raw = String(shared3(REPLIES) ?? "");
+    const raw = String(shared4(REPLIES) ?? "");
     if (raw !== this.repliesRaw) {
       this.repliesRaw = raw;
       this.replyList = repliesOf(raw);
     }
     return this.replyList;
   }
-  get lease() {
-    return parseLease(String(shared3(LEASE) ?? ""));
-  }
 }
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 var startRequest = () => {
-  const value = shared4(SIGNAL.starting);
+  const value = shared5(SIGNAL.starting);
   if (!value)
     return null;
   const request = JSON.parse(String(value));
@@ -940,12 +966,21 @@ var selected = (groups) => {
   return resolveSelection(groups, drawn);
 };
 var feed = new SharedVibestState;
+var memberKeyOf = (member) => `${member.environmentId}:${member.project.project.projectId}`;
+var panelProject = (state = feed.state) => {
+  const groups = projectGroups2(state);
+  const chosen = selected(groups) ?? lastSelection(groups, viewState.recentProjects.get(), readProjectTabs());
+  const fallback = pagePlace(() => groups)?.environmentId ?? (checking() ? null : focusedVibestSession(groups, state.sessions, panes())?.session.session.environmentId);
+  const member = activeProjectMember(chosen?.group, chosen?.top ?? null, fallback);
+  return { chosen, member, key: member ? memberKeyOf(member) : "", groups, sessions: state.sessions };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-var panelShows = (child) => {
+var panelOpen = (child) => {
   const root = liveLayout();
-  return findNode(root, RIGHT_PANEL)?.hidden !== true && findNode(root, RIGHT_STACK)?.active === child;
+  return findNode(root, WORKSPACE)?.active === "project-view" && findNode(root, RIGHT_PANEL)?.hidden !== true && findNode(root, RIGHT_STACK)?.active === child;
 };
+var panelShows = (child) => Boolean(window2()?.visible) && panelOpen(child);
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
@@ -1029,15 +1064,7 @@ var parseWorktrees = (porcelain) => porcelain.split(`
   return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
 });
 var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
-
-// apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
-var worktreePlace = (state) => {
-  const groups = projectGroups(state);
-  const chosen = selected(groups);
-  if (chosen === null)
-    return null;
-  const page = pagePlace(() => groups);
-  const focus = page ? null : focusedVibestSession(groups, state.sessions, panes2());
+var placeIn = (chosen, focus, page) => {
   const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
   const member = page ? chosen.group.members.find((m) => m.environmentId === page.environmentId && m.project.project.projectId === page.projectId) : activeProjectMember(chosen.group, session);
   if (!member || member.machine === undefined)
@@ -1059,6 +1086,16 @@ var worktreePlace = (state) => {
     wanted,
     owners
   };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
+var worktreePlace = (state) => {
+  const { chosen, groups } = panelProject(state);
+  if (chosen === null)
+    return null;
+  const page = pagePlace(() => groups);
+  const focus = page ? null : focusedVibestSession(groups, state.sessions, panes2());
+  return placeIn(chosen, focus, page);
 };
 
 // packages/schema/src/text.ts
@@ -1332,6 +1369,7 @@ var changesView = (t, ui) => {
 var CHILD = "changes";
 var REFRESH_MS = 1e4;
 var TICK_MS = 1000;
+var WATCH_MS = 2000;
 
 class Changes extends View {
   cx;
@@ -1351,6 +1389,7 @@ class Changes extends View {
   loading = false;
   error = null;
   at = 0;
+  touched = false;
   watched = null;
   diffX;
   init(_props, cx) {
@@ -1368,7 +1407,7 @@ class Changes extends View {
     this.unwatch();
   }
   due() {
-    return this.at === 0 || Date.now() - this.at > REFRESH_MS;
+    return this.at === 0 || Date.now() - this.at > (this.touched ? WATCH_MS : REFRESH_MS);
   }
   follow(place) {
     const before = this.target;
@@ -1396,6 +1435,7 @@ class Changes extends View {
       return;
     this.loading = true;
     this.at = Date.now();
+    this.touched = false;
     this.cx.spawn(async (task) => {
       try {
         const { place, picked } = target;
@@ -1483,8 +1523,8 @@ class Changes extends View {
         while (this.watched === watched) {
           watched.pending = watchFolder(path);
           const changed = await watched.pending;
-          if (changed.length > 0 && this.watched === watched && panelShows(CHILD))
-            this.refresh();
+          if (changed.length > 0)
+            this.touched = true;
         }
       } catch {
         if (this.watched === watched)

@@ -1,3 +1,9 @@
+// apps/vibest-herdr-app-layout/src/mods/vibest-switcher/index.ts
+import {
+  View
+} from "gpui-kit";
+import { checking as checking2, closeOverlay, props, spaces as spaces3 } from "herdr";
+
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
@@ -56,6 +62,8 @@ var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.envi
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
 var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
   const sessionsOf = new Map;
   for (const s of state.sessions) {
     const key = `${s.session.environmentId}:${s.session.projectId}`;
@@ -79,17 +87,21 @@ var projectGroups = (state) => {
       key,
       label: labelOf(key, sorted[0].project),
       members: sorted,
-      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
       sessions: sessions.sort(recent)
     };
   }));
 };
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-switcher/index.ts
-import {
-  View
-} from "gpui-kit";
-import { checking as checking2, closeOverlay, props, spaces as spaces3 } from "herdr";
+// apps/vibest-herdr-app-layout/src/shared/hc-tabs.ts
+var leadingInHc = (state) => {
+  const holding = new Set(state.sessions.filter(runningInHc).map((s) => sessionKey(s.session)));
+  return {
+    ...state,
+    sessions: state.sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null })
+  };
+};
+var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
 var STATIC_HARNESS_ICONS = new Map([
@@ -110,6 +122,12 @@ var STATIC_HARNESS_ICONS = new Map([
 var TAB_PREFIX = "vibest-";
 var local = (id) => id.slice(id.indexOf("/") + 1);
 var isProjectSpace = (id) => local(id).startsWith(TAB_PREFIX);
+var viewBelowHub = (pageKey, spaces) => {
+  if (pageKey !== null)
+    return "project";
+  const active = spaces.find((s) => s.active);
+  return active !== undefined && isProjectSpace(active.id) ? "project" : "space";
+};
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 import { hc, notify, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces2 } from "herdr";
@@ -283,6 +301,8 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
+var noCounts = { attention: 0, automation: 0 };
+var noAttention = [];
 var VIEW = {
   projectTabs: {
     key: "vibest.environment.project-tabs",
@@ -293,6 +313,9 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
+  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  attention: jsonSlot("vibest.attention", noAttention),
+  hub: jsonSlot("vibest.hub", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -313,12 +336,11 @@ var SIGNAL = {
   starting: "vibest.environment.starting",
   panelFocus: "vibest.panel-focus",
   panelClosedAt: "vibest.panel-close-at",
-  issuesShownAt: "vibest.issues-shown-at",
+  panelShownAt: "vibest.panel-shown-at",
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
-  watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
@@ -334,7 +356,7 @@ var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared6, shared as shared7 } from "herdr";
+import { run, setShared as setShared6, shared as shared7, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
 var PINNED_TAB = "overview";
@@ -446,6 +468,9 @@ var viewState = {
   projectMarks: kept(VIEW.projectMarks),
   machineKinds: kept(VIEW.machineKinds),
   machineIcons: kept(VIEW.machineIcons),
+  hubCounts: kept(VIEW.hubCounts),
+  attention: kept(VIEW.attention),
+  hub: kept(VIEW.hub),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -624,18 +649,7 @@ var ISSUES = "vibest.environment.issues";
 var REPLIES = "vibest.environment.replies";
 var CONNECTING = "Connecting…";
 
-// apps/vibest-herdr-app-layout/src/shared/watch-lease.ts
-var LEASE_MS = 5000;
-var STALE_MS = 2.5 * LEASE_MS;
-var parseLease = (raw) => {
-  if (raw === "")
-    return null;
-  const lease = JSON.parse(raw);
-  return lease.owner !== undefined && lease.at !== undefined ? { owner: lease.owner, at: lease.at } : null;
-};
-
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-var LEASE = SIGNAL.watchLease;
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -650,7 +664,7 @@ class SharedVibestState {
     const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
-      this.value = viewOf(raw, CONNECTING);
+      this.value = leadingInHc(viewOf(raw, CONNECTING));
     }
     return placed(this.value, sessionTerminals());
   }
@@ -677,9 +691,6 @@ class SharedVibestState {
       this.replyList = repliesOf(raw);
     }
     return this.replyList;
-  }
-  get lease() {
-    return parseLease(String(shared5(LEASE) ?? ""));
   }
 }
 
@@ -724,14 +735,7 @@ var VIEW_CHILD = new Map([
   ["hub", "hub-view"]
 ]);
 var hubPage = () => HUB_PAGES.find((page) => page === shared8(SIGNAL.hubPage)) ?? null;
-var viewMode = () => {
-  if (hubPage() !== null)
-    return "hub";
-  if (projectPageKey() !== null)
-    return "project";
-  const active = spaces2().find((s) => s.active);
-  return active !== undefined && isProjectSpace(active.id) ? "project" : "space";
-};
+var viewMode = () => hubPage() === null ? viewBelowHub(projectPageKey(), spaces2()) : "hub";
 var shownSpace = () => spaces2().find((s) => s.active && !isProjectSpace(s.id))?.id ?? null;
 var currentPlace = (groups) => {
   if (viewMode() === "space")
@@ -935,7 +939,7 @@ class Switcher extends View {
   init(_props, cx) {
     const feed = new SharedVibestState;
     const opened = given();
-    const groups = projectGroups(feed.state);
+    const groups = projectGroups2(feed.state);
     this.handle = cx.focus_handle();
     this.cards = switcherCards(groups, spaces3().filter((s) => !isProjectSpace(s.id)), [...viewState.recentPlaces.get(), ...viewState.recentProjects.get()], feed.replies);
     this.pick = firstPick(this.cards.map((card) => card.key), currentPlace(groups), opened.back === true);

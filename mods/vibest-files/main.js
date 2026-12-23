@@ -15,7 +15,7 @@ import {
   svg as svg5,
   View
 } from "gpui-kit";
-import { appHome as appHome2, checking as checking2, exec as exec4, nextCommand, readTextFile as readTextFile2 } from "herdr";
+import { appHome as appHome2, checking as checking2, exec as exec4, nextCommand, openOverlay as openOverlay3, readTextFile as readTextFile2 } from "herdr";
 
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
@@ -40,7 +40,7 @@ var environmentPlace = (state, environmentId) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window2 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -55,7 +55,6 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
-var RADIUS_SMALL = 4;
 var MENU_ROW_H = 30;
 var panelDivider = (t, el, edge = "bottom") => (edge === "left" ? el.border_l(1) : el.border_b(1)).border_color(t.border);
 
@@ -175,10 +174,12 @@ import { openOverlay, setShared, shared } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
+var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
 var EMPTY_PROJECT_TABS = { byProject: {} };
 var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
 var entryTabKey = (entry) => sessionTabKey(entry);
 var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
+var projectTabList = (state, projectKey) => state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
 var evictionIndex = (entries, mru, keepKey) => {
   const rank = new Map(mru.map((key, index) => [key, index]));
   let victim = -1;
@@ -299,6 +300,8 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
+var noCounts = { attention: 0, automation: 0 };
+var noAttention = [];
 var VIEW = {
   projectTabs: {
     key: "vibest.environment.project-tabs",
@@ -309,6 +312,9 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
+  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  attention: jsonSlot("vibest.attention", noAttention),
+  hub: jsonSlot("vibest.hub", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -329,12 +335,11 @@ var SIGNAL = {
   starting: "vibest.environment.starting",
   panelFocus: "vibest.panel-focus",
   panelClosedAt: "vibest.panel-close-at",
-  issuesShownAt: "vibest.issues-shown-at",
+  panelShownAt: "vibest.panel-shown-at",
   contextAction: "vibest.environment.context-action",
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
-  watchLease: "vibest.watch-lease",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
@@ -383,13 +388,14 @@ var closeTab = (open, tab) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared5, shared as shared6 } from "herdr";
+import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
 var MAIN = "main";
 var PROJECT_HOME = "project-home";
 var RIGHT_STACK = "right-stack";
 var RIGHT_PANEL = "right-panel";
+var WORKSPACE = "workspace";
 var findNode = (node, id) => {
   if (node?.id === id)
     return node;
@@ -423,6 +429,63 @@ var liveLayout = () => {
   return JSON.parse(JSON.stringify(raw));
 };
 
+// apps/vibest-herdr-app-layout/src/shared/panel-focus-state.ts
+var parsePanelFocus = (raw) => {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{"))
+    return {};
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (!parsed || Array.isArray(parsed))
+      return {};
+    const out = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (value === true)
+        out[key] = true;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+};
+var updatePanelFocus = (current, mod, focused) => {
+  const prev = current[mod] === true;
+  if (prev === focused)
+    return { next: current, changed: false };
+  const next = {};
+  for (const [key, value] of Object.entries(current)) {
+    if (key !== mod && value === true)
+      next[key] = true;
+  }
+  if (focused)
+    next[mod] = true;
+  return { next, changed: true };
+};
+var keepsPanelFocus = (mode) => panelVisibility(mode)[RIGHT_PANEL];
+var anyPanelFocused = (map) => Object.values(map).some(Boolean);
+
+// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
+import { setShared as setShared2, shared as shared2 } from "herdr";
+var FOCUS_KEY = SIGNAL.panelFocus;
+var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
+var readFocusMap = () => parsePanelFocus(String(shared2(FOCUS_KEY) ?? ""));
+var setPanelFocus = (mod, focused) => {
+  const current = readFocusMap();
+  const { next, changed } = updatePanelFocus(current, mod, focused);
+  if (!changed)
+    return;
+  setShared2(FOCUS_KEY, anyPanelFocused(next) ? JSON.stringify(next) : "");
+};
+var isPanelFocused = () => anyPanelFocused(readFocusMap());
+var clearPanelFocus = () => {
+  if (!isPanelFocused())
+    return;
+  setShared2(FOCUS_KEY, "");
+};
+var markPanelClosedNow = () => {
+  setShared2(CLOSED_AT_KEY, String(Date.now()));
+};
+
 // apps/vibest-herdr-app-layout/src/shared/panel-state.ts
 var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
 var initial = {
@@ -449,6 +512,7 @@ var visibleFile = (state) => {
   const doc = visibleDoc(state);
   return doc?.pull ? null : doc;
 };
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
@@ -519,6 +583,8 @@ var shown = (s) => s.address === null ? 0 : 1;
 var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
 var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
 var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
   const sessionsOf = new Map;
   for (const s of state.sessions) {
     const key = `${s.session.environmentId}:${s.session.projectId}`;
@@ -542,7 +608,7 @@ var projectGroups = (state) => {
       key,
       label: labelOf(key, sorted[0].project),
       members: sorted,
-      tops: sessions.filter((s) => s.parent === null && runningInHc(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
       sessions: sessions.sort(recent)
     };
   }));
@@ -564,7 +630,7 @@ var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared5 } from "herdr";
+import { checking, panes, shared as shared6 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/focus-target.ts
 var resolveActiveFocus = (focus, allSpaces) => {
@@ -639,14 +705,32 @@ var resolveSelection = (groups, drawn) => {
   }
   return null;
 };
+var lastSelection = (groups, recent, tabs) => {
+  const lastKey = recent.find((key) => groups.some((g) => g.key === key));
+  const group = groups.find((g) => g.key === lastKey) ?? groups[0];
+  if (!group)
+    return null;
+  const { activeKey } = projectTabList(tabs, group.key);
+  return { group, top: group.tops.find((s) => sessionTabKey(s.session) === activeKey) ?? mainSession(group.tops) };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/hc-tabs.ts
+var leadingInHc = (state) => {
+  const holding = new Set(state.sessions.filter(runningInHc).map((s) => sessionKey(s.session)));
+  return {
+    ...state,
+    sessions: state.sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null })
+  };
+};
+var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
-import { focused, setShared as setShared3, shared as shared3, spaces } from "herdr";
+import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
-import { setShared as setShared2, shared as shared2 } from "herdr";
+import { setShared as setShared3, shared as shared3 } from "herdr";
 var storedAt = (key) => {
-  const value = shared2(key);
+  const value = shared3(key);
   if (Array.isArray(value))
     return value.map(String);
   return value === null || value === undefined ? null : String(value);
@@ -661,12 +745,12 @@ var kept = (slot) => {
       return known.value;
     },
     set: (value) => {
-      setShared2(slot.key, slot.serialize(value));
+      setShared3(slot.key, slot.serialize(value));
     },
     setIfChanged: (value) => {
       const next = slot.serialize(value);
       if (next !== storedAt(slot.key))
-        setShared2(slot.key, next);
+        setShared3(slot.key, next);
     }
   };
 };
@@ -676,6 +760,9 @@ var viewState = {
   projectMarks: kept(VIEW.projectMarks),
   machineKinds: kept(VIEW.machineKinds),
   machineIcons: kept(VIEW.machineIcons),
+  hubCounts: kept(VIEW.hubCounts),
+  attention: kept(VIEW.attention),
+  hub: kept(VIEW.hub),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -683,6 +770,7 @@ var viewState = {
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 var SYNC_KEY = SIGNAL.projectTabsSync;
+var readProjectTabs = () => viewState.projectTabs.get();
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
@@ -728,7 +816,7 @@ var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
+import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -867,18 +955,7 @@ var ISSUES = "vibest.environment.issues";
 var REPLIES = "vibest.environment.replies";
 var CONNECTING = "Connecting…";
 
-// apps/vibest-herdr-app-layout/src/shared/watch-lease.ts
-var LEASE_MS = 5000;
-var STALE_MS = 2.5 * LEASE_MS;
-var parseLease = (raw) => {
-  if (raw === "")
-    return null;
-  const lease = JSON.parse(raw);
-  return lease.owner !== undefined && lease.at !== undefined ? { owner: lease.owner, at: lease.at } : null;
-};
-
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-var LEASE = SIGNAL.watchLease;
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -890,15 +967,15 @@ class SharedVibestState {
   repliesRaw = "";
   replyList = [];
   get state() {
-    const raw = String(shared4(STATE) ?? "");
+    const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
-      this.value = viewOf(raw, CONNECTING);
+      this.value = leadingInHc(viewOf(raw, CONNECTING));
     }
     return placed(this.value, sessionTerminals());
   }
   get harnesses() {
-    const raw = String(shared4(HARNESSES) ?? "");
+    const raw = String(shared5(HARNESSES) ?? "");
     if (raw !== this.listsRaw) {
       this.listsRaw = raw;
       this.lists = harnessListsOf(raw);
@@ -906,7 +983,7 @@ class SharedVibestState {
     return this.lists;
   }
   get issues() {
-    const raw = String(shared4(ISSUES) ?? "");
+    const raw = String(shared5(ISSUES) ?? "");
     if (raw !== this.issuesRaw) {
       this.issuesRaw = raw;
       this.issueList = issuesOf(raw);
@@ -914,21 +991,18 @@ class SharedVibestState {
     return this.issueList;
   }
   get replies() {
-    const raw = String(shared4(REPLIES) ?? "");
+    const raw = String(shared5(REPLIES) ?? "");
     if (raw !== this.repliesRaw) {
       this.repliesRaw = raw;
       this.replyList = repliesOf(raw);
     }
     return this.replyList;
   }
-  get lease() {
-    return parseLease(String(shared4(LEASE) ?? ""));
-  }
 }
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 var startRequest = () => {
-  const value = shared5(SIGNAL.starting);
+  const value = shared6(SIGNAL.starting);
   if (!value)
     return null;
   const request = JSON.parse(String(value));
@@ -967,9 +1041,8 @@ var selected = (groups) => {
 var feed = new SharedVibestState;
 var memberKeyOf = (member) => `${member.environmentId}:${member.project.project.projectId}`;
 var panelProject = (state = feed.state) => {
-  const groups = projectGroups(state);
-  const first = groups[0];
-  const chosen = selected(groups) ?? (first ? { group: first, top: mainSession(first.tops) } : null);
+  const groups = projectGroups2(state);
+  const chosen = selected(groups) ?? lastSelection(groups, viewState.recentProjects.get(), readProjectTabs());
   const fallback = pagePlace(() => groups)?.environmentId ?? (checking() ? null : focusedVibestSession(groups, state.sessions, panes())?.session.session.environmentId);
   const member = activeProjectMember(chosen?.group, chosen?.top ?? null, fallback);
   return { chosen, member, key: member ? memberKeyOf(member) : "", groups, sessions: state.sessions };
@@ -981,11 +1054,14 @@ var updatePanel = (patch, key = panelProject().key) => {
   viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
 };
 var FILE_CHILD = "files";
-var panelShows = (child) => {
+var panelOpen = (child) => {
   const root = liveLayout();
-  return findNode(root, RIGHT_PANEL)?.hidden !== true && findNode(root, RIGHT_STACK)?.active === child;
+  return findNode(root, WORKSPACE)?.active === "project-view" && findNode(root, RIGHT_PANEL)?.hidden !== true && findNode(root, RIGHT_STACK)?.active === child;
 };
+var panelShows = (child) => Boolean(window2()?.visible) && panelOpen(child);
 var setPanelMode = (mode) => {
+  if (!keepsPanelFocus(mode))
+    clearPanelFocus();
   const root = liveLayout();
   for (const [id, visible] of Object.entries(panelVisibility(mode))) {
     if (Boolean(findNode(root, id)?.hidden) === visible)
@@ -993,8 +1069,8 @@ var setPanelMode = (mode) => {
   }
 };
 var showItem = (item, keep = false) => {
-  if (item === "issues")
-    setShared5(SIGNAL.issuesShownAt, String(Date.now()));
+  if (isInspectorTab(item))
+    setShared6(SIGNAL.panelShownAt, String(Date.now()));
   updatePanel(openItem(readPanel(), item, keep));
   if (panelMode(liveLayout()) === "chat")
     setPanelMode("panel");
@@ -1018,58 +1094,6 @@ import { Button, Tab } from "gpui-base";
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
-
-// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
-import { setShared as setShared6, shared as shared7 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/panel-focus-state.ts
-var parsePanelFocus = (raw) => {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith("{"))
-    return {};
-  try {
-    const parsed = JSON.parse(trimmed);
-    if (!parsed || Array.isArray(parsed))
-      return {};
-    const out = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (value === true)
-        out[key] = true;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-};
-var updatePanelFocus = (current, mod, focused) => {
-  const prev = current[mod] === true;
-  if (prev === focused)
-    return { next: current, changed: false };
-  const next = {};
-  for (const [key, value] of Object.entries(current)) {
-    if (key !== mod && value === true)
-      next[key] = true;
-  }
-  if (focused)
-    next[mod] = true;
-  return { next, changed: true };
-};
-var anyPanelFocused = (map) => Object.values(map).some(Boolean);
-
-// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
-var FOCUS_KEY = SIGNAL.panelFocus;
-var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
-var readFocusMap = () => parsePanelFocus(String(shared7(FOCUS_KEY) ?? ""));
-var setPanelFocus = (mod, focused) => {
-  const current = readFocusMap();
-  const { next, changed } = updatePanelFocus(current, mod, focused);
-  if (!changed)
-    return;
-  setShared6(FOCUS_KEY, anyPanelFocused(next) ? JSON.stringify(next) : "");
-};
-var markPanelClosedNow = () => {
-  setShared6(CLOSED_AT_KEY, String(Date.now()));
-};
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
 var STATIC_HARNESS_ICONS = new Map([
@@ -1121,11 +1145,11 @@ var openContextMenu = (items, subject) => {
   });
 };
 var openFileTreeContextMenu = (input) => {
-  const isMac = window2()?.platform === "macos";
+  const isMac = window3()?.platform === "macos";
   openContextMenu(fileTreeContextItems({ ...input, isMac }), input.relPath);
 };
 var openFileToolbarContextMenu = (input) => {
-  const isMac = window2()?.platform === "macos";
+  const isMac = window3()?.platform === "macos";
   openContextMenu(fileToolbarContextItems({ ...input, isMac }), input.relPath ?? input.fullPath);
 };
 var consumeFilesAction = () => {
@@ -1635,6 +1659,7 @@ var fileIndex = async (run, cwd, on, roots) => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/folder.ts
 import { exec as exec3, focused as focused2, panes as panes3, spaces as spaces4, watchFolder } from "herdr";
+var REFRESH_MS = 1e4;
 var WATCH_MS = 2000;
 
 class Folder {
@@ -1656,6 +1681,7 @@ class Folder {
   limited = false;
   error = null;
   at = 0;
+  touched = false;
   locate() {
     return treeRoot(visibleFile(readPanel()), () => this.locateRepo());
   }
@@ -1664,7 +1690,7 @@ class Folder {
     return project ? { path, on, project } : { path, on };
   }
   locateRepo() {
-    const place = pagePlace(() => projectGroups(this.feed.state));
+    const place = pagePlace(() => projectGroups2(this.feed.state));
     if (place) {
       const on = place.machine;
       return {
@@ -1685,8 +1711,8 @@ class Folder {
   index(where) {
     return fileIndex(exec3, where.cwd, where.on, where.project ? libraryRoots : undefined);
   }
-  stale(ms) {
-    return Date.now() - this.at > ms;
+  due() {
+    return Date.now() - this.at > (this.touched ? WATCH_MS : REFRESH_MS);
   }
   moved() {
     return this.locate().key !== this.where.key;
@@ -1712,7 +1738,8 @@ class Folder {
       try {
         while (this.where === where) {
           await watchFolder(where.cwd);
-          if (this.current(where) && this.stale(WATCH_MS) && panelShows(FILE_CHILD))
+          this.touched = true;
+          if (this.current(where) && this.due() && panelShows(FILE_CHILD))
             this.refresh(spawned);
         }
       } catch {
@@ -1747,6 +1774,7 @@ class Folder {
     if (!where.cwd || this.loading)
       return;
     this.at = Date.now();
+    this.touched = false;
     this.loading = true;
     this.limited = false;
     const reloadIndex = this.allFilesLoaded;
@@ -1885,15 +1913,35 @@ class Folder {
   }
 }
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-files/image-preview.ts
+var PREVIEW_DIR = "cache/vibest-file-preview";
+var COPY_LOCAL = 'src=$1; dst=$2; [ -f "$src" ] || exit 1; mkdir -p "${dst%/*}"; cmp -s "$src" "$dst" || cp "$src" "$dst"';
+var COPY_REMOTE = 'src=$1; dst=$2; tmp=$dst.$$; mkdir -p "${dst%/*}"; hc exec --on "$3" cat "$src" > "$tmp" || { rm -f "$tmp"; exit 1; }; [ "$(wc -c < "$tmp")" -lt "$4" ] || { rm -f "$tmp"; exit 2; }; mv "$tmp" "$dst"';
+var REMOTE_TIMEOUT_MS = 60000;
+var HC_EXEC_BYTES = 8 * 1024 * 1024;
+var FAILURES = new Map([
+  [0, ""],
+  [2, "This image is too large to preview from another machine (8 MB or more)"]
+]);
+var safeName = (text) => text.replaceAll(/[^A-Za-z0-9]+/g, "_");
+var previewCachePath = ({ path, on }) => {
+  const ext = (path.split(".").pop() ?? "img").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const folder = on === null ? PREVIEW_DIR : `${PREVIEW_DIR}/on-${safeName(on)}`;
+  return `${folder}/${safeName(path).slice(-80)}.${ext || "img"}`;
+};
+var copyPreview = async (run, { path, on }, dest) => {
+  const copied = on === null ? await run("sh", ["-c", COPY_LOCAL, "preview", path, dest]) : await run("sh", ["-c", COPY_REMOTE, "preview", path, dest, on, String(HC_EXEC_BYTES)], {
+    timeout: REMOTE_TIMEOUT_MS
+  });
+  return FAILURES.get(copied.code) ?? "Unable to load image preview";
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/index.ts
-var REFRESH_MS = 1e4;
 var TOOLBAR_H = 44;
 var TREE_ROW_H = 29;
 var TREE_INDENT = 16;
 var FILTER_LIMIT = 80;
 var CHANGED_LIMIT = 60;
-var PREVIEW_DIR = "cache/vibest-file-preview";
-var COPY_PREVIEW = 'src=$1; dst=$2; [ -f "$src" ] || exit 1; mkdir -p "${dst%/*}"; cmp -s "$src" "$dst" || cp "$src" "$dst"';
 var emptyLoaded = (message = "") => ({
   state: null,
   markdown: null,
@@ -1912,11 +1960,6 @@ var rootLabelOf = (cwd) => {
   return clean.split("/").filter(Boolean).pop() ?? clean;
 };
 var markColor = (t, mark) => mark === "A" ? t.ansi2 : mark === "D" || mark === "U" ? t.ansi1 : t.ansi3 ?? t.blocked;
-var previewCachePath = (filePath) => {
-  const ext = (filePath.split(".").pop() ?? "img").toLowerCase().replace(/[^a-z0-9]/g, "");
-  const safe = filePath.replaceAll(/[^A-Za-z0-9]+/g, "_").slice(-80);
-  return `${PREVIEW_DIR}/${safe}.${ext || "img"}`;
-};
 var tool = (t, id, name, label, click, on = false) => iconButton(t, id, name, label, click, { on }).size(28).tooltip(label);
 
 class Files extends View {
@@ -2037,25 +2080,18 @@ class Files extends View {
     }
     this.folder.reveal(file.path, cx);
     if (isImageFile(file.path)) {
-      if (file.on !== null) {
-        this.loaded = emptyLoaded("Remote image preview is not available");
-        return;
-      }
       const loaded = emptyLoaded("Loading image…");
       this.loaded = loaded;
-      const relCache = previewCachePath(file.path);
+      const relCache = previewCachePath(file);
       const dest = `${appHome2()}/${relCache}`;
       cx.spawn(async (spawned) => {
         try {
-          const result = await exec4("sh", ["-c", COPY_PREVIEW, "preview", file.path, dest]);
+          const failure = await copyPreview(exec4, file, dest);
           if (this.loaded !== loaded)
             return;
-          if (result.code === 0) {
+          loaded.message = failure;
+          if (failure === "")
             loaded.imagePath = relCache;
-            loaded.message = "";
-          } else {
-            loaded.message = "Unable to load image preview";
-          }
         } catch {
           if (this.loaded === loaded)
             loaded.message = "Unable to load image preview";
@@ -2211,8 +2247,15 @@ class Files extends View {
   viewer(file, t) {
     if (file === null)
       return this.emptyViewer(t);
-    if (this.loaded.imagePath !== null) {
-      return v_flex3().id(`image-${this.key}`).size_full().min_h(0).overflow_y_scrollbar().p(20).gap(12).items_center().justify_center().child(div3().p(8).rounded(RADIUS).bg(t.hover).child(image2(this.loaded.imagePath).max_w_full().max_h(480).rounded(RADIUS_SMALL))).child(v_flex3().gap(2).items_center().child(div3().font_semibold().text_size(BODY).text_color(t.foreground).child(fileName(file.path))).child(div3().text_size(META).text_color(t.dim).child(file.path)));
+    const shown = this.loaded.imagePath;
+    if (shown !== null) {
+      return button(`image-${this.key}`, "Open image").size_full().p(12).flex().items_center().justify_center().cursor_pointer().on_click(() => openOverlay3({
+        mod: "vibest-image",
+        kind: "dialog",
+        width: 0.92,
+        height: 0.92,
+        props: { image: shown, title: fileName(file.path) }
+      })).child(image2(shown).max_w_full().max_h_full());
     }
     if (this.loaded.markdown !== null && !this.mdSource) {
       return markdownView(`file-${this.key}`, this.loaded.markdown, t.foreground, terminalFontSize());
@@ -2225,7 +2268,7 @@ class Files extends View {
   render(cx) {
     const folder = this.folder;
     if (!checking2() && panelShows(FILE_CHILD)) {
-      if (folder.moved() || folder.stale(REFRESH_MS))
+      if (folder.moved() || folder.due())
         folder.refresh(cx);
       if (this.filter.trim() !== "")
         folder.ensureAllFiles(cx);
