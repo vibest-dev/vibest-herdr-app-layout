@@ -250,7 +250,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -318,7 +318,7 @@ var ROUTES = routes({
   "worktree.list": ["GET", "/api/worktree"]
 });
 
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
+// packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TABS = { byProject: {} };
 var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
@@ -459,6 +459,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -526,6 +531,93 @@ class SharedVibestState {
   }
 }
 
+// apps/vibest-herdr-app-layout/src/shared/view-state.ts
+import { setShared as setShared2, shared as shared2 } from "herdr";
+var storedAt = (key) => {
+  const value = shared2(key);
+  if (Array.isArray(value))
+    return value.map(String);
+  return value === null || value === undefined ? null : String(value);
+};
+var kept = (slot) => {
+  let known = null;
+  return {
+    get: () => {
+      const stored = storedAt(slot.key);
+      if (known === null || known.stored !== stored)
+        known = { stored, value: slot.parse(stored) };
+      return known.value;
+    },
+    set: (value) => {
+      setShared2(slot.key, slot.serialize(value));
+    },
+    setIfChanged: (value) => {
+      const next = slot.serialize(value);
+      if (next !== storedAt(slot.key))
+        setShared2(slot.key, next);
+    }
+  };
+};
+var viewState = {
+  projectTabs: kept(VIEW.projectTabs),
+  panels: kept(VIEW.panels),
+  projectMarks: kept(VIEW.projectMarks),
+  machineKinds: kept(VIEW.machineKinds),
+  machineIcons: kept(VIEW.machineIcons),
+  hubCounts: kept(VIEW.hubCounts),
+  attention: kept(VIEW.attention),
+  hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
+  foldedMachines: kept(VIEW.foldedMachines),
+  recentProjects: kept(VIEW.recentProjects),
+  recentPlaces: kept(VIEW.recentPlaces)
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-footer/layout-version.ts
+var LAYOUT_VERSION = "0.0.5";
+
+// packages/schema/src/semver.ts
+var SEMVER = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
+var NUMERIC = /^\d+$/;
+var compareIdentifiers = (left, right) => {
+  const leftNumeric = NUMERIC.test(left);
+  const rightNumeric = NUMERIC.test(right);
+  if (leftNumeric && rightNumeric)
+    return Number(left) - Number(right);
+  if (leftNumeric !== rightNumeric)
+    return leftNumeric ? -1 : 1;
+  return left < right ? -1 : left > right ? 1 : 0;
+};
+var comparePrerelease = (left, right) => {
+  if (left === right)
+    return 0;
+  if (left === undefined)
+    return 1;
+  if (right === undefined)
+    return -1;
+  const a = left.split(".");
+  const b = right.split(".");
+  for (let i = 0;i < Math.min(a.length, b.length); i++) {
+    const order = compareIdentifiers(a[i], b[i]);
+    if (order !== 0)
+      return order;
+  }
+  return a.length - b.length;
+};
+var compareVersions = (left, right) => {
+  const a = SEMVER.exec(left);
+  const b = SEMVER.exec(right);
+  if (a === null || b === null)
+    return 0;
+  for (const part of [1, 2, 3]) {
+    const order = Number(a[part]) - Number(b[part]);
+    if (order !== 0)
+      return order;
+  }
+  return comparePrerelease(a[4], b[4]);
+};
+var isOutdated = (installed, min) => installed !== undefined && min !== undefined && compareVersions(installed, min) < 0;
+
 // packages/schema/src/text.ts
 var MARK = "…";
 var firstLine = (text, mark = MARK) => {
@@ -571,6 +663,10 @@ var mergeKeys = (mine, shipped, mods) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-footer/update-mods.ts
+var updateOffer = (refused, layout, vibestd) => {
+  const older = isOutdated(layout, vibestd);
+  return { shown: refused || older, versions: older ? `Layout ${layout}, vibest ${vibestd}` : null };
+};
 var failed = (error) => ({ step: "failed", error });
 var RELEASES = "https://github.com/vibest-dev/vibest/releases/download";
 var INSTALL_TIMEOUT = 300000;
@@ -599,7 +695,6 @@ for dir in mods layouts themes; do
 done
 echo "$tmp"
 ls "$tmp/tree/mods"`;
-var versionOf = (stdout) => /^vibest v(\S+)/.exec(stdout.trim())?.[1] ?? null;
 var mergeIntoHome = async (host, tree, mods) => {
   const shipped = await host.readTextFile(`${tree}/keys.json`);
   const file = `${host.appHome()}/keys.json`;
@@ -614,11 +709,9 @@ var mergeIntoHome = async (host, tree, mods) => {
 `, mine);
   }
 };
-var updateMods = async (host, releases = RELEASES) => {
-  const said = await host.exec("vibest", ["--version"]).catch(() => null);
-  const version = said === null ? null : versionOf(said.stdout);
-  if (version === null)
-    return failed("vibest --version did not answer");
+var updateMods = async (host, version, releases = RELEASES) => {
+  if (version === "")
+    return failed("vibest did not report its version");
   const asset = `vibest-herdr-app-layout-${version}.tar.gz`;
   const installed = await host.exec("sh", ["-c", INSTALL_SCRIPT, "update-mods", `${releases}/v${version}`, asset, host.appHome()], {
     timeout: INSTALL_TIMEOUT
@@ -659,15 +752,16 @@ class SidebarFooter extends View {
     this.modsUpdate = { step: "running", error: "" };
     cx.notify();
     this.cx.spawn(async (task) => {
-      this.modsUpdate = await updateMods({ exec, readTextFile: readTextFile2, writeTextFile, appHome: appHome2 });
+      this.modsUpdate = await updateMods({ exec, readTextFile: readTextFile2, writeTextFile, appHome: appHome2 }, viewState.vibestdVersion.get());
       task.notify();
     });
   }
   render() {
     const t = themeColors();
     const { step, error } = this.modsUpdate;
-    const outdated = this.feed.state.note === MODS_OUTDATED;
-    return h_flex3().size_full().bg(t.chrome).px(4 + (HIT_BOX - CHROME_ICON) / 2).gap(8).items_center().child(div3().relative().flex_none().child(iconButton(t, "settings", "settings", "Settings", () => run("app.settings"))).when(Boolean(updates().app.ready), (el) => el.child(div3().absolute().top(2).right(2).size(8).rounded_full().bg(t.accent)))).child(div3().id("mods-update-error").flex_1().min_w(0).truncate().text_right().text_size(META).text_color(t.blocked).when(outdated && step === "failed", (el) => el.tooltip(error).child(error))).when(outdated, (el) => el.child(actionPill(t, "update-mods", MODS_BUTTON.get("idle"), MODS_BUTTON.get(step), true, step === "running" || step === "done", (cx) => this.updateMods(cx))));
+    const refused = this.feed.state.note === MODS_OUTDATED;
+    const { shown, versions } = updateOffer(refused, LAYOUT_VERSION, viewState.vibestdVersion.get());
+    return h_flex3().size_full().bg(t.chrome).px(4 + (HIT_BOX - CHROME_ICON) / 2).gap(8).items_center().child(div3().relative().flex_none().child(iconButton(t, "settings", "settings", "Settings", () => run("app.settings"))).when(Boolean(updates().app.ready), (el) => el.child(div3().absolute().top(2).right(2).size(8).rounded_full().bg(t.accent)))).child(div3().id("mods-update-error").flex_1().min_w(0).truncate().text_right().text_size(META).text_color(t.blocked).when(shown && step === "failed", (el) => el.tooltip(error).child(error))).when(shown, (el) => el.child(actionPill(t, "update-mods", MODS_BUTTON.get("idle"), MODS_BUTTON.get(step), true, step === "running" || step === "done", (cx) => this.updateMods(cx)).when(versions !== null, (pill) => pill.tooltip(versions))));
   }
 }
 export {

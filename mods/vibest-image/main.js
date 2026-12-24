@@ -1,3 +1,28 @@
+// packages/state/src/zoom.ts
+var FIT = { zoom: 1, x: 0, y: 0 };
+var MAX_ZOOM = 10;
+var within = (value, limit) => Math.max(-limit, Math.min(limit, value));
+var fitIn = (box, natural) => {
+  if (natural.width === 0 || natural.height === 0)
+    return { box, fitted: box };
+  const scale = Math.min(box.width / natural.width, box.height / natural.height);
+  return { box, fitted: { width: natural.width * scale, height: natural.height * scale } };
+};
+var overflow = (fitted, zoom, visible) => Math.max(0, (fitted * zoom - visible) / 2);
+var panTo = (view, x, y, { box, fitted }) => ({
+  zoom: view.zoom,
+  x: within(x, overflow(fitted.width, view.zoom, box.width)),
+  y: within(y, overflow(fitted.height, view.zoom, box.height))
+});
+var zoomBy = (view, factor, canvas, at) => {
+  const { box } = canvas;
+  const zoom = Math.max(1, Math.min(MAX_ZOOM, view.zoom * factor));
+  const px = at ? at.x - box.width / 2 : 0;
+  const py = at ? at.y - box.height / 2 : 0;
+  const grown = zoom / view.zoom;
+  return panTo({ ...view, zoom }, px - (px - view.x) * grown, py - (py - view.y) * grown, canvas);
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-image/index.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
 import {
@@ -131,31 +156,6 @@ var themeColors = () => {
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
   return colors;
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-image/zoom.ts
-var FIT = { zoom: 1, x: 0, y: 0 };
-var MAX_ZOOM = 10;
-var within = (value, limit) => Math.max(-limit, Math.min(limit, value));
-var fitIn = (box, natural) => {
-  if (natural.width === 0 || natural.height === 0)
-    return { box, fitted: box };
-  const scale = Math.min(box.width / natural.width, box.height / natural.height);
-  return { box, fitted: { width: natural.width * scale, height: natural.height * scale } };
-};
-var overflow = (fitted, zoom, visible) => Math.max(0, (fitted * zoom - visible) / 2);
-var panTo = (view, x, y, { box, fitted }) => ({
-  zoom: view.zoom,
-  x: within(x, overflow(fitted.width, view.zoom, box.width)),
-  y: within(y, overflow(fitted.height, view.zoom, box.height))
-});
-var zoomBy = (view, factor, canvas, at) => {
-  const { box } = canvas;
-  const zoom = Math.max(1, Math.min(MAX_ZOOM, view.zoom * factor));
-  const px = at ? at.x - box.width / 2 : 0;
-  const py = at ? at.y - box.height / 2 : 0;
-  const grown = zoom / view.zoom;
-  return panTo({ ...view, zoom }, px - (px - view.x) * grown, py - (py - view.y) * grown, canvas);
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-image/index.ts

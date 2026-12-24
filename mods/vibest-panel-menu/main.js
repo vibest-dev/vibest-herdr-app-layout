@@ -1,3 +1,38 @@
+// packages/state/src/panel-file.ts
+var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var PANEL_LABELS = {
+  overview: "Overview",
+  agents: "Agents",
+  issues: "Issues",
+  notes: "Notes",
+  library: "Library",
+  files: "Files",
+  changes: "Changes",
+  prs: "PRs"
+};
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-menu/index.ts
 import { v_flex as v_flex3 } from "gpui-base";
 import { svg as svg4, View } from "gpui-kit";
@@ -74,6 +109,7 @@ var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
 var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
 var environmentPlace = (state, environmentId) => {
   if (environmentId === state.localEnvironmentId)
@@ -81,15 +117,14 @@ var environmentPlace = (state, environmentId) => {
   const environment = state.environments.find((each) => each.environmentId === environmentId);
   if (!environment)
     return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
   return {
     environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
+    label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
     machine: hcMachine(environment)
   };
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
+// packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
 var EMPTY_PROJECT_TABS = { byProject: {} };
@@ -232,6 +267,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -284,31 +324,7 @@ var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size
 var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
 var menuLabel = (text) => div3().flex_1().min_w(0).truncate().child(text);
 
-// apps/vibest-herdr-app-layout/src/shared/file-view.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var PANEL_LABELS = {
-  overview: "Overview",
-  agents: "Agents",
-  issues: "Issues",
-  notes: "Notes",
-  library: "Library",
-  files: "Files",
-  changes: "Changes",
-  prs: "PRs"
-};
+// apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
 var PANEL_ICONS = {
   overview: "mods/vibest-panel-tabs/overview.svg",
   agents: "layers",
@@ -319,14 +335,47 @@ var PANEL_ICONS = {
   changes: "git-compare",
   prs: "mods/vibest-agents/pull-request.svg"
 };
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var projectPanel = (panels, key) => {
+  const saved = panels[key];
+  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+};
+var patchPanel = (panels, key, patch) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key), ...patch }
+});
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var openItem = (state, item, keep = false) => {
+  if (isPanelTab(item))
+    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
+  const { files, preview } = state;
+  const existing = files.find((file) => sameFile(file, item));
+  if (existing)
+    return {
+      ...state,
+      active: item,
+      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      preview: keep && sameFile(item, preview) ? null : preview
+    };
+  return {
+    ...state,
+    active: item,
+    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
+    preview: keep ? preview : item
+  };
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -401,48 +450,6 @@ var clearPanelFocus = () => {
   if (!isPanelFocused())
     return;
   setShared2(FOCUS_KEY, "");
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
-};
-var patchPanel = (panels, key, patch) => ({
-  ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
-});
-var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
-var openItem = (state, item, keep = false) => {
-  if (isPanelTab(item))
-    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
-  const { files, preview } = state;
-  const existing = files.find((file) => sameFile(file, item));
-  if (existing)
-    return {
-      ...state,
-      active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
-      preview: keep && sameFile(item, preview) ? null : preview
-    };
-  return {
-    ...state,
-    active: item,
-    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
-    preview: keep ? preview : item
-  };
 };
 
 // packages/state/src/project-groups.ts
@@ -662,6 +669,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -767,7 +775,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,

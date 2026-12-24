@@ -2,6 +2,27 @@
 import { ScrollHandle } from "gpui-base";
 import { View } from "gpui-kit";
 import { checking as checking2, panes as panes3, run as run6, spaces as spaces4, window as window4 } from "herdr";
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
 
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
@@ -11,8 +32,114 @@ var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 
+// packages/state/src/project-tabs.ts
+var PROJECT_TABS_MAX = 12;
+var EMPTY_PROJECT_TABS = { byProject: {} };
+var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
+var entryTabKey = (entry) => sessionTabKey(entry);
+var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
+var evictionIndex = (entries, mru, keepKey) => {
+  const rank = new Map(mru.map((key, index) => [key, index]));
+  let victim = -1;
+  let worstRank = -1;
+  for (let i = 0;i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry || !isClosableEntry(entry))
+      continue;
+    const key = entryTabKey(entry);
+    if (key === keepKey)
+      continue;
+    const mruIndex = rank.get(key);
+    if (mruIndex === undefined)
+      return i;
+    if (mruIndex > worstRank) {
+      worstRank = mruIndex;
+      victim = i;
+    }
+  }
+  return victim;
+};
+var capEntries = (entries, mru, keepKey, max) => {
+  const limit = Math.max(1, max);
+  const kept = [...entries];
+  while (kept.length > limit) {
+    const index = evictionIndex(kept, mru, keepKey);
+    if (index === -1)
+      break;
+    kept.splice(index, 1);
+  }
+  const valid = new Set(kept.map(entryTabKey));
+  return { entries: kept, mru: mru.filter((k) => valid.has(k)) };
+};
+var isTopLevelSession = (entry) => entry.topLevel;
+var orderTopsFirst = (entries) => [
+  ...entries.filter(isTopLevelSession),
+  ...entries.filter((entry) => !isTopLevelSession(entry))
+];
+var normalizeList = (raw, max) => {
+  if (!raw || !Array.isArray(raw.entries))
+    return null;
+  const seen = new Set;
+  const entries = [];
+  for (const item of raw.entries) {
+    if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
+      continue;
+    }
+    const entry = {
+      kind: "session",
+      environmentId: String(item.environmentId),
+      sessionId: String(item.sessionId),
+      title: String(item.title ?? ""),
+      topLevel: item.topLevel,
+      running: item.running
+    };
+    const key = entryTabKey(entry);
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    entries.push(entry);
+  }
+  if (entries.length === 0)
+    return null;
+  const ordered = orderTopsFirst(entries);
+  const rawMru = Array.isArray(raw.mru) ? raw.mru.map(String) : [];
+  const mru = [...new Set(rawMru.filter((k) => seen.has(k)))];
+  const storedActive = String(raw.activeKey ?? "");
+  const activeKey = seen.has(storedActive) ? storedActive : mru[0] ?? null;
+  const capped = capEntries(ordered, mru, activeKey ?? "", max);
+  const keptKeys = new Set(capped.entries.map(entryTabKey));
+  return {
+    entries: capped.entries,
+    activeKey: activeKey && keptKeys.has(activeKey) ? activeKey : capped.mru[0] ?? null,
+    mru: capped.mru
+  };
+};
+var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
+  if (!raw)
+    return EMPTY_PROJECT_TABS;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return EMPTY_PROJECT_TABS;
+  }
+  if (!parsed || !parsed.byProject)
+    return EMPTY_PROJECT_TABS;
+  const byProject = {};
+  for (const [projectKey, list] of Object.entries(parsed.byProject)) {
+    if (!projectKey)
+      continue;
+    const normalized = normalizeList(list, max);
+    if (normalized)
+      byProject[projectKey] = normalized;
+  }
+  return { byProject };
+};
+var serializeProjectTabs = (state) => JSON.stringify(state);
+
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window3 } from "herdr";
+
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
 var CARD_BORDER = 1;
@@ -138,111 +265,6 @@ var withControlNames = (rows, title) => {
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared, shared } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
-var PROJECT_TABS_MAX = 12;
-var EMPTY_PROJECT_TABS = { byProject: {} };
-var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
-var entryTabKey = (entry) => sessionTabKey(entry);
-var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
-var evictionIndex = (entries, mru, keepKey) => {
-  const rank = new Map(mru.map((key, index) => [key, index]));
-  let victim = -1;
-  let worstRank = -1;
-  for (let i = 0;i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (!entry || !isClosableEntry(entry))
-      continue;
-    const key = entryTabKey(entry);
-    if (key === keepKey)
-      continue;
-    const mruIndex = rank.get(key);
-    if (mruIndex === undefined)
-      return i;
-    if (mruIndex > worstRank) {
-      worstRank = mruIndex;
-      victim = i;
-    }
-  }
-  return victim;
-};
-var capEntries = (entries, mru, keepKey, max) => {
-  const limit = Math.max(1, max);
-  const kept = [...entries];
-  while (kept.length > limit) {
-    const index = evictionIndex(kept, mru, keepKey);
-    if (index === -1)
-      break;
-    kept.splice(index, 1);
-  }
-  const valid = new Set(kept.map(entryTabKey));
-  return { entries: kept, mru: mru.filter((k) => valid.has(k)) };
-};
-var isTopLevelSession = (entry) => entry.topLevel;
-var orderTopsFirst = (entries) => [
-  ...entries.filter(isTopLevelSession),
-  ...entries.filter((entry) => !isTopLevelSession(entry))
-];
-var normalizeList = (raw, max) => {
-  if (!raw || !Array.isArray(raw.entries))
-    return null;
-  const seen = new Set;
-  const entries = [];
-  for (const item of raw.entries) {
-    if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
-      continue;
-    }
-    const entry = {
-      kind: "session",
-      environmentId: String(item.environmentId),
-      sessionId: String(item.sessionId),
-      title: String(item.title ?? ""),
-      topLevel: item.topLevel,
-      running: item.running
-    };
-    const key = entryTabKey(entry);
-    if (seen.has(key))
-      continue;
-    seen.add(key);
-    entries.push(entry);
-  }
-  if (entries.length === 0)
-    return null;
-  const ordered = orderTopsFirst(entries);
-  const rawMru = Array.isArray(raw.mru) ? raw.mru.map(String) : [];
-  const mru = [...new Set(rawMru.filter((k) => seen.has(k)))];
-  const storedActive = String(raw.activeKey ?? "");
-  const activeKey = seen.has(storedActive) ? storedActive : mru[0] ?? null;
-  const capped = capEntries(ordered, mru, activeKey ?? "", max);
-  const keptKeys = new Set(capped.entries.map(entryTabKey));
-  return {
-    entries: capped.entries,
-    activeKey: activeKey && keptKeys.has(activeKey) ? activeKey : capped.mru[0] ?? null,
-    mru: capped.mru
-  };
-};
-var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
-  if (!raw)
-    return EMPTY_PROJECT_TABS;
-  let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return EMPTY_PROJECT_TABS;
-  }
-  if (!parsed || !parsed.byProject)
-    return EMPTY_PROJECT_TABS;
-  const byProject = {};
-  for (const [projectKey, list] of Object.entries(parsed.byProject)) {
-    if (!projectKey)
-      continue;
-    const normalized = normalizeList(list, max);
-    if (normalized)
-      byProject[projectKey] = normalized;
-  }
-  return { byProject };
-};
-var serializeProjectTabs = (state) => JSON.stringify(state);
-
 // apps/vibest-herdr-app-layout/src/shared/view-state-slots.ts
 var text = (stored) => String(stored ?? "");
 var json = (stored, empty) => {
@@ -279,6 +301,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -318,26 +345,17 @@ var openMenu = (spec) => {
   openOverlay({ ...spec, props: { ...spec.props, menu } });
 };
 
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+// packages/state/src/panel-state.ts
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -404,19 +422,6 @@ var clearPanelFocus = () => {
   setShared2(FOCUS_KEY, "");
 };
 
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 import { checking, panes, shared as shared6 } from "herdr";
 
@@ -468,6 +473,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -570,7 +576,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -705,6 +711,11 @@ var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME
 var projectPageKey = () => startRequest()?.key ?? projectHomeKey();
 var feed = new SharedVibestState;
 
+// packages/state/src/project-space.ts
+var TAB_PREFIX = "vibest-";
+var local = (id) => id.slice(id.indexOf("/") + 1);
+var isProjectSpace = (id) => local(id).startsWith(TAB_PREFIX);
+
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 import { hc, notify, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces2 } from "herdr";
 
@@ -730,9 +741,6 @@ var STATIC_HARNESS_ICONS = new Map([
 ]);
 
 // apps/vibest-herdr-app-layout/src/shared/project-space.ts
-var TAB_PREFIX = "vibest-";
-var local = (id) => id.slice(id.indexOf("/") + 1);
-var isProjectSpace = (id) => local(id).startsWith(TAB_PREFIX);
 var viewBelowHub = (pageKey, spaces) => {
   if (pageKey !== null)
     return "project";
@@ -909,7 +917,7 @@ var themeColors = () => {
   return colors;
 };
 
-// apps/vibest-herdr-app-layout/src/shared/thread-title.ts
+// packages/state/src/thread-title.ts
 var leading = (s) => s.replace(/^[^\p{L}\p{N}]+/u, "").trim();
 var looksLikePath = (s) => /^[~/]|^[A-Za-z]:\\/.test(s) || s.includes("@");
 var threadTitle = (tab, tabPanes) => {
@@ -923,22 +931,27 @@ var threadTitle = (tab, tabPanes) => {
   return lead?.program?.agent ? lead.program.name : `Terminal ${tab.index}`;
 };
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/space-tabs-state.ts
+// packages/state/src/space-tabs.ts
 var spaceTabsState = (spaces, panes) => {
   const space = spaces.find((s) => s.active && !isProjectSpace(s.id));
   if (!space)
     return { spaceId: null, tabs: [] };
-  const tabs = space.tabs.map((tab) => ({
-    key: `space-tab:${tab.id}`,
-    tabId: tab.id,
-    title: threadTitle(tab, panes.filter((p) => p.tab === tab.id)),
-    status: tab.status,
-    active: tab.active
-  }));
   return {
     spaceId: space.id,
-    tabs: withControlNames(tabs, (tab) => tab.title)
+    tabs: space.tabs.map((tab) => ({
+      key: `space-tab:${tab.id}`,
+      tabId: tab.id,
+      title: threadTitle(tab, panes.filter((p) => p.tab === tab.id)),
+      status: tab.status,
+      active: tab.active
+    }))
   };
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/named-tabs.ts
+var namedTabs = (...shown) => {
+  const { spaceId, tabs } = spaceTabsState(...shown);
+  return { spaceId, tabs: withControlNames(tabs, (tab) => tab.title) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/view.ts
@@ -985,7 +998,7 @@ class SpaceTabs extends View {
       followView();
     }
     const tree = liveLayout();
-    const state = spaceTabsState(spaces4(), panes3());
+    const state = namedTabs(spaces4(), panes3());
     const active = state.tabs.findIndex((tab) => tab.active);
     if (active !== this.selectedIndex) {
       this.selectedIndex = active;

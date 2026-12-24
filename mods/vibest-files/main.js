@@ -7,6 +7,342 @@ var cap = (items, max) => ({
   more: Math.max(0, items.length - max)
 });
 
+// packages/schema/src/project-folder.ts
+var ProjectFolder = {
+  projects: "projects",
+  notes: "notes.md",
+  preferences: "preferences.md",
+  memory: "memory",
+  memoryIndex: "MEMORY.md",
+  artifacts: "artifacts",
+  sessions: "sessions",
+  codemode: "codemode"
+};
+
+// packages/state/src/file-meta.ts
+var libraryRoots = [
+  ProjectFolder.notes,
+  ProjectFolder.preferences,
+  ProjectFolder.artifacts,
+  ProjectFolder.memory
+];
+var treeRoot = (file, repo) => file?.project ? {
+  key: JSON.stringify(["project", file.project.directory, file.on]),
+  cwd: file.project.directory,
+  on: file.on,
+  project: file.project
+} : repo();
+var IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
+var SHELL_NAMES = new Set([".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"]);
+var CONFIG_NAMES = new Set(["dockerfile", "makefile", ".env"]);
+var EXT_VISUALS = new Map([
+  ["ts", { kind: "badge", badge: "TS", color: "ansi4" }],
+  ["tsx", { kind: "badge", badge: "TS", color: "ansi4" }],
+  ["mts", { kind: "badge", badge: "TS", color: "ansi4" }],
+  ["cts", { kind: "badge", badge: "TS", color: "ansi4" }],
+  ["js", { kind: "badge", badge: "JS", color: "ansi3" }],
+  ["jsx", { kind: "badge", badge: "JS", color: "ansi3" }],
+  ["mjs", { kind: "badge", badge: "JS", color: "ansi3" }],
+  ["cjs", { kind: "badge", badge: "JS", color: "ansi3" }],
+  ["py", { kind: "badge", badge: "PY", color: "ansi4" }],
+  ["pyi", { kind: "badge", badge: "PY", color: "ansi4" }],
+  ["rs", { kind: "badge", badge: "RS", color: "ansi1" }],
+  ["go", { kind: "badge", badge: "GO", color: "ansi6" }],
+  ["json", { kind: "badge", badge: "{}", color: "ansi3" }],
+  ["jsonc", { kind: "badge", badge: "{}", color: "ansi3" }],
+  ["json5", { kind: "badge", badge: "{}", color: "ansi3" }],
+  ["md", { kind: "badge", badge: "MD", color: "ansi5" }],
+  ["markdown", { kind: "badge", badge: "MD", color: "ansi5" }],
+  ["mdx", { kind: "badge", badge: "MD", color: "ansi5" }],
+  ["sh", { kind: "badge", badge: "$_", color: "ansi2" }],
+  ["zsh", { kind: "badge", badge: "$_", color: "ansi2" }],
+  ["bash", { kind: "badge", badge: "$_", color: "ansi2" }],
+  ["fish", { kind: "badge", badge: "$_", color: "ansi2" }],
+  ["toml", { kind: "badge", badge: "CFG", color: "ansi6" }],
+  ["yaml", { kind: "badge", badge: "CFG", color: "ansi6" }],
+  ["yml", { kind: "badge", badge: "CFG", color: "ansi6" }],
+  ["ini", { kind: "badge", badge: "CFG", color: "ansi6" }],
+  ["conf", { kind: "badge", badge: "CFG", color: "ansi6" }],
+  ["env", { kind: "badge", badge: "CFG", color: "ansi6" }],
+  ["css", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["scss", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["sass", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["less", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["html", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["htm", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["vue", { kind: "badge", badge: "UI", color: "ansi5" }],
+  ["svelte", { kind: "badge", badge: "UI", color: "ansi5" }]
+]);
+var IMAGE_VISUAL = { kind: "image", badge: null, color: "ansi5" };
+var FALLBACK_VISUAL = { kind: "file", badge: null, color: "muted" };
+var extensionOf = (nameOrPath) => {
+  const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
+  const dot = base.lastIndexOf(".");
+  return dot > 0 ? base.slice(dot + 1) : "";
+};
+var isImageFile = (path) => IMAGE_EXTS.has(extensionOf(path));
+var fileVisual = (nameOrPath) => {
+  const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
+  if (SHELL_NAMES.has(base))
+    return { kind: "badge", badge: "$_", color: "ansi2" };
+  if (CONFIG_NAMES.has(base) || base.startsWith(".env."))
+    return { kind: "badge", badge: "CFG", color: "ansi6" };
+  const ext = extensionOf(base);
+  if (IMAGE_EXTS.has(ext))
+    return IMAGE_VISUAL;
+  return EXT_VISUALS.get(ext) ?? FALLBACK_VISUAL;
+};
+var trimTrailingSlash = (value) => value.length > 1 ? value.replace(/\/+$/, "") : value;
+var relativeFilePath = (file, cwd) => {
+  const directory = file.project?.directory ?? cwd;
+  if (!directory)
+    return null;
+  const prefix = directory.endsWith("/") ? directory : directory + "/";
+  return file.path.startsWith(prefix) ? file.path.slice(prefix.length) : null;
+};
+var fileBreadcrumb = (filePath, rootCwd) => {
+  const cleanFile = trimTrailingSlash(filePath);
+  if (!cleanFile)
+    return [];
+  const cleanRoot = rootCwd ? trimTrailingSlash(rootCwd) : "";
+  if (cleanRoot && (cleanFile === cleanRoot || cleanFile.startsWith(`${cleanRoot}/`))) {
+    const rootLabel = cleanRoot.split("/").filter(Boolean).pop() ?? cleanRoot;
+    const rel = cleanFile === cleanRoot ? "" : cleanFile.slice(cleanRoot.length + 1);
+    const parts = rel ? rel.split("/").filter(Boolean) : [];
+    const segments = [{ label: rootLabel, relPath: "", isFile: false }];
+    for (let i = 0;i < parts.length; i++) {
+      segments.push({
+        label: parts[i] ?? "",
+        relPath: parts.slice(0, i + 1).join("/"),
+        isFile: i === parts.length - 1
+      });
+    }
+    return segments;
+  }
+  const parts = cleanFile.split("/").filter(Boolean);
+  const shown = parts.slice(-3);
+  return shown.map((label, i) => ({
+    label,
+    relPath: "",
+    isFile: i === shown.length - 1
+  }));
+};
+var breadcrumbMenus = (file, cwd) => {
+  const root = file.project?.directory ?? cwd;
+  const parts = fileBreadcrumb(file.path, root);
+  const paths = file.path.split("/");
+  return parts.map(({ label, isFile }, i) => {
+    const path = paths.slice(0, paths.length - parts.length + i + 1).join("/");
+    return {
+      label: i === 0 && file.project ? file.project.label : label,
+      path,
+      isFile,
+      directory: isFile ? path.slice(0, path.lastIndexOf("/")) || "/" : path
+    };
+  });
+};
+var MARK_PRIORITY = new Map([
+  ["U", 4],
+  ["D", 3],
+  ["M", 2],
+  ["A", 1]
+]);
+var markRank = (mark) => mark ? MARK_PRIORITY.get(mark) ?? 0 : 0;
+var dirtyFolderMarks = (marks, rootCwd) => {
+  const out = {};
+  if (!rootCwd)
+    return out;
+  const cleanRoot = trimTrailingSlash(rootCwd);
+  const prefix = `${cleanRoot}/`;
+  for (const [fullPath, mark] of Object.entries(marks)) {
+    if (!fullPath.startsWith(prefix))
+      continue;
+    const parts = fullPath.slice(prefix.length).split("/").filter(Boolean);
+    for (let i = 1;i < parts.length; i++) {
+      const folder = parts.slice(0, i).join("/");
+      if (markRank(mark) > markRank(out[folder]))
+        out[folder] = mark;
+    }
+  }
+  return out;
+};
+var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo", ".next", ".cache", ".DS_Store"]);
+var isMutedTreeEntry = (name) => MUTED_ENTRIES.has(name);
+var subsequenceSpan = (haystack, needle) => {
+  let first = -1;
+  let cursor = 0;
+  for (let i = 0;i < needle.length; i++) {
+    const found = haystack.indexOf(needle[i] ?? "", cursor);
+    if (found < 0)
+      return -1;
+    if (first < 0)
+      first = found;
+    cursor = found + 1;
+  }
+  return cursor - first;
+};
+var filterRepoFiles = (paths, query, limit = 80) => {
+  const q = query.trim().toLowerCase();
+  if (q === "")
+    return paths.slice(0, limit);
+  const ranked = [];
+  for (const path of paths) {
+    const lower = path.toLowerCase();
+    const slash = lower.lastIndexOf("/");
+    const name = slash >= 0 ? lower.slice(slash + 1) : lower;
+    if (name.startsWith(q)) {
+      ranked.push({ path, tier: 0, secondary: name.length, tie: path.length });
+      continue;
+    }
+    const nameAt = name.indexOf(q);
+    if (nameAt >= 0) {
+      ranked.push({ path, tier: 1, secondary: nameAt, tie: name.length });
+      continue;
+    }
+    const pathAt = lower.indexOf(q);
+    if (pathAt >= 0) {
+      ranked.push({ path, tier: 2, secondary: pathAt, tie: path.length });
+      continue;
+    }
+    const span = subsequenceSpan(lower, q);
+    if (span >= 0) {
+      ranked.push({ path, tier: 3, secondary: span, tie: path.length });
+    }
+  }
+  ranked.sort((a, b) => a.tier - b.tier || a.secondary - b.secondary || a.tie - b.tie || a.path.length - b.path.length || a.path.localeCompare(b.path));
+  return ranked.slice(0, limit).map((item) => item.path);
+};
+
+// packages/state/src/file-tree.ts
+var PER_FOLDER = 500;
+var TOTAL = 5000;
+var REPO_FILES_LIMIT = 4000;
+var folderEntries = (listing) => {
+  const fields = listing.split("\x00");
+  const out = [];
+  for (let i = 0;i + 1 < fields.length; i += 2)
+    out.push({ name: fields[i + 1], dir: fields[i] === "d" });
+  return out;
+};
+var fileMarks = (top, status) => {
+  const marks = {};
+  const { shown, more } = cap(status.split("\x00").filter(Boolean), TOTAL);
+  for (const entry of shown) {
+    const xy = entry.slice(0, 2);
+    marks[`${top.trim()}/${entry.slice(3)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
+  }
+  return { marks, more };
+};
+var listed = (files) => {
+  const { shown, more } = cap(files, REPO_FILES_LIMIT);
+  return { files: shown, more };
+};
+var trackedFiles = (listing) => listed(listing.split("\x00").filter(Boolean));
+var foundFiles = (listing) => listed(listing.split(`
+`).map((line) => line.trim()).filter(Boolean));
+
+// packages/state/src/markdown.ts
+var markdownDocument = (text) => {
+  const header = /^---[ \t]*\r?\n([\s\S]*?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
+  const body = header ? text.slice(header[0].length) : text;
+  const title = /^title:[ \t]*(.+)$/im.exec(header?.[1] ?? "")?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(body)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+  return { body, title: title || heading };
+};
+
+// packages/state/src/panel-file.ts
+var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+var fileName = (path) => path.split("/").pop() || path;
+
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+var closeTab = (open, tab) => {
+  const at = open.indexOf(tab);
+  if (at < 0 || open.length < 2 || tab === PINNED_TAB)
+    return { open, next: null };
+  const rest = open.filter((other) => other !== tab);
+  return { open: rest, next: rest[Math.min(at, rest.length - 1)] ?? null };
+};
+
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var projectPanel = (panels, key) => {
+  const saved = panels[key];
+  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+};
+var patchPanel = (panels, key, patch) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key), ...patch }
+});
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
+var visibleFile = (state) => {
+  const doc = visibleDoc(state);
+  return doc?.pull ? null : doc;
+};
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var openItem = (state, item, keep = false) => {
+  if (isPanelTab(item))
+    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
+  const { files, preview } = state;
+  const existing = files.find((file) => sameFile(file, item));
+  if (existing)
+    return {
+      ...state,
+      active: item,
+      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      preview: keep && sameFile(item, preview) ? null : preview
+    };
+  return {
+    ...state,
+    active: item,
+    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
+    preview: keep ? preview : item
+  };
+};
+var closeItem = (state, item) => {
+  if (isPanelTab(item)) {
+    const { open, next } = closeTab(state.open, item);
+    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
+  }
+  const at = state.files.findIndex((file) => sameFile(file, item));
+  const files = state.files.filter((file) => !sameFile(file, item));
+  const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
+  if (!sameFile(item, visibleDoc(state)))
+    return rest;
+  const next = files[Math.min(at, files.length - 1)];
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/index.ts
 import { Editor, h_flex as h_flex4, h_resizable, Input, InputState, resizable_panel, v_flex as v_flex3 } from "gpui-base";
 import {
@@ -24,6 +360,7 @@ var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
 var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
 var environmentPlace = (state, environmentId) => {
   if (environmentId === state.localEnvironmentId)
@@ -31,13 +368,119 @@ var environmentPlace = (state, environmentId) => {
   const environment = state.environments.find((each) => each.environmentId === environmentId);
   if (!environment)
     return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
   return {
     environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
+    label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
     machine: hcMachine(environment)
   };
 };
+
+// packages/state/src/project-tabs.ts
+var PROJECT_TABS_MAX = 12;
+var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
+var EMPTY_PROJECT_TABS = { byProject: {} };
+var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
+var entryTabKey = (entry) => sessionTabKey(entry);
+var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
+var projectTabList = (state, projectKey) => state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
+var evictionIndex = (entries, mru, keepKey) => {
+  const rank = new Map(mru.map((key, index) => [key, index]));
+  let victim = -1;
+  let worstRank = -1;
+  for (let i = 0;i < entries.length; i += 1) {
+    const entry = entries[i];
+    if (!entry || !isClosableEntry(entry))
+      continue;
+    const key = entryTabKey(entry);
+    if (key === keepKey)
+      continue;
+    const mruIndex = rank.get(key);
+    if (mruIndex === undefined)
+      return i;
+    if (mruIndex > worstRank) {
+      worstRank = mruIndex;
+      victim = i;
+    }
+  }
+  return victim;
+};
+var capEntries = (entries, mru, keepKey, max) => {
+  const limit = Math.max(1, max);
+  const kept = [...entries];
+  while (kept.length > limit) {
+    const index = evictionIndex(kept, mru, keepKey);
+    if (index === -1)
+      break;
+    kept.splice(index, 1);
+  }
+  const valid = new Set(kept.map(entryTabKey));
+  return { entries: kept, mru: mru.filter((k) => valid.has(k)) };
+};
+var isTopLevelSession = (entry) => entry.topLevel;
+var orderTopsFirst = (entries) => [
+  ...entries.filter(isTopLevelSession),
+  ...entries.filter((entry) => !isTopLevelSession(entry))
+];
+var normalizeList = (raw, max) => {
+  if (!raw || !Array.isArray(raw.entries))
+    return null;
+  const seen = new Set;
+  const entries = [];
+  for (const item of raw.entries) {
+    if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
+      continue;
+    }
+    const entry = {
+      kind: "session",
+      environmentId: String(item.environmentId),
+      sessionId: String(item.sessionId),
+      title: String(item.title ?? ""),
+      topLevel: item.topLevel,
+      running: item.running
+    };
+    const key = entryTabKey(entry);
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    entries.push(entry);
+  }
+  if (entries.length === 0)
+    return null;
+  const ordered = orderTopsFirst(entries);
+  const rawMru = Array.isArray(raw.mru) ? raw.mru.map(String) : [];
+  const mru = [...new Set(rawMru.filter((k) => seen.has(k)))];
+  const storedActive = String(raw.activeKey ?? "");
+  const activeKey = seen.has(storedActive) ? storedActive : mru[0] ?? null;
+  const capped = capEntries(ordered, mru, activeKey ?? "", max);
+  const keptKeys = new Set(capped.entries.map(entryTabKey));
+  return {
+    entries: capped.entries,
+    activeKey: activeKey && keptKeys.has(activeKey) ? activeKey : capped.mru[0] ?? null,
+    mru: capped.mru
+  };
+};
+var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
+  if (!raw)
+    return EMPTY_PROJECT_TABS;
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return EMPTY_PROJECT_TABS;
+  }
+  if (!parsed || !parsed.byProject)
+    return EMPTY_PROJECT_TABS;
+  const byProject = {};
+  for (const [projectKey, list] of Object.entries(parsed.byProject)) {
+    if (!projectKey)
+      continue;
+    const normalized = normalizeList(list, max);
+    if (normalized)
+      byProject[projectKey] = normalized;
+  }
+  return { byProject };
+};
+var serializeProjectTabs = (state) => JSON.stringify(state);
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window3 } from "herdr";
@@ -172,113 +615,6 @@ var controlName = (action, target, environment) => {
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared, shared } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
-var PROJECT_TABS_MAX = 12;
-var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
-var EMPTY_PROJECT_TABS = { byProject: {} };
-var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
-var entryTabKey = (entry) => sessionTabKey(entry);
-var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
-var projectTabList = (state, projectKey) => state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
-var evictionIndex = (entries, mru, keepKey) => {
-  const rank = new Map(mru.map((key, index) => [key, index]));
-  let victim = -1;
-  let worstRank = -1;
-  for (let i = 0;i < entries.length; i += 1) {
-    const entry = entries[i];
-    if (!entry || !isClosableEntry(entry))
-      continue;
-    const key = entryTabKey(entry);
-    if (key === keepKey)
-      continue;
-    const mruIndex = rank.get(key);
-    if (mruIndex === undefined)
-      return i;
-    if (mruIndex > worstRank) {
-      worstRank = mruIndex;
-      victim = i;
-    }
-  }
-  return victim;
-};
-var capEntries = (entries, mru, keepKey, max) => {
-  const limit = Math.max(1, max);
-  const kept = [...entries];
-  while (kept.length > limit) {
-    const index = evictionIndex(kept, mru, keepKey);
-    if (index === -1)
-      break;
-    kept.splice(index, 1);
-  }
-  const valid = new Set(kept.map(entryTabKey));
-  return { entries: kept, mru: mru.filter((k) => valid.has(k)) };
-};
-var isTopLevelSession = (entry) => entry.topLevel;
-var orderTopsFirst = (entries) => [
-  ...entries.filter(isTopLevelSession),
-  ...entries.filter((entry) => !isTopLevelSession(entry))
-];
-var normalizeList = (raw, max) => {
-  if (!raw || !Array.isArray(raw.entries))
-    return null;
-  const seen = new Set;
-  const entries = [];
-  for (const item of raw.entries) {
-    if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
-      continue;
-    }
-    const entry = {
-      kind: "session",
-      environmentId: String(item.environmentId),
-      sessionId: String(item.sessionId),
-      title: String(item.title ?? ""),
-      topLevel: item.topLevel,
-      running: item.running
-    };
-    const key = entryTabKey(entry);
-    if (seen.has(key))
-      continue;
-    seen.add(key);
-    entries.push(entry);
-  }
-  if (entries.length === 0)
-    return null;
-  const ordered = orderTopsFirst(entries);
-  const rawMru = Array.isArray(raw.mru) ? raw.mru.map(String) : [];
-  const mru = [...new Set(rawMru.filter((k) => seen.has(k)))];
-  const storedActive = String(raw.activeKey ?? "");
-  const activeKey = seen.has(storedActive) ? storedActive : mru[0] ?? null;
-  const capped = capEntries(ordered, mru, activeKey ?? "", max);
-  const keptKeys = new Set(capped.entries.map(entryTabKey));
-  return {
-    entries: capped.entries,
-    activeKey: activeKey && keptKeys.has(activeKey) ? activeKey : capped.mru[0] ?? null,
-    mru: capped.mru
-  };
-};
-var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
-  if (!raw)
-    return EMPTY_PROJECT_TABS;
-  let parsed = null;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return EMPTY_PROJECT_TABS;
-  }
-  if (!parsed || !parsed.byProject)
-    return EMPTY_PROJECT_TABS;
-  const byProject = {};
-  for (const [projectKey, list] of Object.entries(parsed.byProject)) {
-    if (!projectKey)
-      continue;
-    const normalized = normalizeList(list, max);
-    if (normalized)
-      byProject[projectKey] = normalized;
-  }
-  return { byProject };
-};
-var serializeProjectTabs = (state) => JSON.stringify(state);
-
 // apps/vibest-herdr-app-layout/src/shared/view-state-slots.ts
 var text = (stored) => String(stored ?? "");
 var json = (stored, empty) => {
@@ -315,6 +651,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -352,39 +693,6 @@ var openMenu = (spec) => {
   const menu = `${Date.now()}:${Math.random()}`;
   setShared(OPEN_MENU_KEY, menu);
   openOverlay({ ...spec, props: { ...spec.props, menu } });
-};
-
-// apps/vibest-herdr-app-layout/src/shared/file-view.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
-var fileName = (path) => path.split("/").pop() || path;
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-var closeTab = (open, tab) => {
-  const at = open.indexOf(tab);
-  if (at < 0 || open.length < 2 || tab === PINNED_TAB)
-    return { open, next: null };
-  const rest = open.filter((other) => other !== tab);
-  return { open: rest, next: rest[Math.min(at, rest.length - 1)] ?? null };
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -484,66 +792,6 @@ var clearPanelFocus = () => {
 };
 var markPanelClosedNow = () => {
   setShared2(CLOSED_AT_KEY, String(Date.now()));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
-};
-var patchPanel = (panels, key, patch) => ({
-  ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
-});
-var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var visibleFile = (state) => {
-  const doc = visibleDoc(state);
-  return doc?.pull ? null : doc;
-};
-var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
-var openItem = (state, item, keep = false) => {
-  if (isPanelTab(item))
-    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
-  const { files, preview } = state;
-  const existing = files.find((file) => sameFile(file, item));
-  if (existing)
-    return {
-      ...state,
-      active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
-      preview: keep && sameFile(item, preview) ? null : preview
-    };
-  return {
-    ...state,
-    active: item,
-    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
-    preview: keep ? preview : item
-  };
-};
-var closeItem = (state, item) => {
-  if (isPanelTab(item)) {
-    const { open, next } = closeTab(state.open, item);
-    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
-  }
-  const at = state.files.findIndex((file) => sameFile(file, item));
-  const files = state.files.filter((file) => !sameFile(file, item));
-  const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleDoc(state)))
-    return rest;
-  const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 
 // packages/state/src/project-groups.ts
@@ -763,6 +1011,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -773,18 +1022,6 @@ var SYNC_KEY = SIGNAL.projectTabsSync;
 var readProjectTabs = () => viewState.projectTabs.get();
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
-
-// packages/schema/src/project-folder.ts
-var ProjectFolder = {
-  projects: "projects",
-  notes: "notes.md",
-  preferences: "preferences.md",
-  memory: "memory",
-  memoryIndex: "MEMORY.md",
-  artifacts: "artifacts",
-  sessions: "sessions",
-  codemode: "codemode"
-};
 
 // packages/state/src/turn-replies.ts
 var TURN_ENDED = new Set([
@@ -880,7 +1117,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -1164,200 +1401,6 @@ var consumeFilesAction = () => {
 import { h_flex as h_flex2 } from "gpui-base";
 import { svg as svg3 } from "gpui-kit";
 
-// apps/vibest-herdr-app-layout/src/shared/file-meta.ts
-var libraryRoots = [
-  ProjectFolder.notes,
-  ProjectFolder.preferences,
-  ProjectFolder.artifacts,
-  ProjectFolder.memory
-];
-var treeRoot = (file, repo) => file?.project ? {
-  key: JSON.stringify(["project", file.project.directory, file.on]),
-  cwd: file.project.directory,
-  on: file.on,
-  project: file.project
-} : repo();
-var IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
-var SHELL_NAMES = new Set([".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"]);
-var CONFIG_NAMES = new Set(["dockerfile", "makefile", ".env"]);
-var EXT_VISUALS = new Map([
-  ["ts", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["tsx", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["mts", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["cts", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["js", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["jsx", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["mjs", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["cjs", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["py", { kind: "badge", badge: "PY", color: "ansi4" }],
-  ["pyi", { kind: "badge", badge: "PY", color: "ansi4" }],
-  ["rs", { kind: "badge", badge: "RS", color: "ansi1" }],
-  ["go", { kind: "badge", badge: "GO", color: "ansi6" }],
-  ["json", { kind: "badge", badge: "{}", color: "ansi3" }],
-  ["jsonc", { kind: "badge", badge: "{}", color: "ansi3" }],
-  ["json5", { kind: "badge", badge: "{}", color: "ansi3" }],
-  ["md", { kind: "badge", badge: "MD", color: "ansi5" }],
-  ["markdown", { kind: "badge", badge: "MD", color: "ansi5" }],
-  ["mdx", { kind: "badge", badge: "MD", color: "ansi5" }],
-  ["sh", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["zsh", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["bash", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["fish", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["toml", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["yaml", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["yml", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["ini", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["conf", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["env", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["css", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["scss", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["sass", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["less", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["html", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["htm", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["vue", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["svelte", { kind: "badge", badge: "UI", color: "ansi5" }]
-]);
-var IMAGE_VISUAL = { kind: "image", badge: null, color: "ansi5" };
-var FALLBACK_VISUAL = { kind: "file", badge: null, color: "muted" };
-var extensionOf = (nameOrPath) => {
-  const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
-  const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(dot + 1) : "";
-};
-var isImageFile = (path) => IMAGE_EXTS.has(extensionOf(path));
-var fileVisual = (nameOrPath) => {
-  const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
-  if (SHELL_NAMES.has(base))
-    return { kind: "badge", badge: "$_", color: "ansi2" };
-  if (CONFIG_NAMES.has(base) || base.startsWith(".env."))
-    return { kind: "badge", badge: "CFG", color: "ansi6" };
-  const ext = extensionOf(base);
-  if (IMAGE_EXTS.has(ext))
-    return IMAGE_VISUAL;
-  return EXT_VISUALS.get(ext) ?? FALLBACK_VISUAL;
-};
-var trimTrailingSlash = (value) => value.length > 1 ? value.replace(/\/+$/, "") : value;
-var relativeFilePath = (file, cwd) => {
-  const directory = file.project?.directory ?? cwd;
-  if (!directory)
-    return null;
-  const prefix = directory.endsWith("/") ? directory : directory + "/";
-  return file.path.startsWith(prefix) ? file.path.slice(prefix.length) : null;
-};
-var fileBreadcrumb = (filePath, rootCwd) => {
-  const cleanFile = trimTrailingSlash(filePath);
-  if (!cleanFile)
-    return [];
-  const cleanRoot = rootCwd ? trimTrailingSlash(rootCwd) : "";
-  if (cleanRoot && (cleanFile === cleanRoot || cleanFile.startsWith(`${cleanRoot}/`))) {
-    const rootLabel = cleanRoot.split("/").filter(Boolean).pop() ?? cleanRoot;
-    const rel = cleanFile === cleanRoot ? "" : cleanFile.slice(cleanRoot.length + 1);
-    const parts = rel ? rel.split("/").filter(Boolean) : [];
-    const segments = [{ label: rootLabel, relPath: "", isFile: false }];
-    for (let i = 0;i < parts.length; i++) {
-      segments.push({
-        label: parts[i] ?? "",
-        relPath: parts.slice(0, i + 1).join("/"),
-        isFile: i === parts.length - 1
-      });
-    }
-    return segments;
-  }
-  const parts = cleanFile.split("/").filter(Boolean);
-  const shown = parts.slice(-3);
-  return shown.map((label, i) => ({
-    label,
-    relPath: "",
-    isFile: i === shown.length - 1
-  }));
-};
-var breadcrumbMenus = (file, cwd) => {
-  const root = file.project?.directory ?? cwd;
-  const parts = fileBreadcrumb(file.path, root);
-  const paths = file.path.split("/");
-  return parts.map(({ label, isFile }, i) => {
-    const path = paths.slice(0, paths.length - parts.length + i + 1).join("/");
-    return {
-      label: i === 0 && file.project ? file.project.label : label,
-      path,
-      isFile,
-      directory: isFile ? path.slice(0, path.lastIndexOf("/")) || "/" : path
-    };
-  });
-};
-var MARK_PRIORITY = new Map([
-  ["U", 4],
-  ["D", 3],
-  ["M", 2],
-  ["A", 1]
-]);
-var markRank = (mark) => mark ? MARK_PRIORITY.get(mark) ?? 0 : 0;
-var dirtyFolderMarks = (marks, rootCwd) => {
-  const out = {};
-  if (!rootCwd)
-    return out;
-  const cleanRoot = trimTrailingSlash(rootCwd);
-  const prefix = `${cleanRoot}/`;
-  for (const [fullPath, mark] of Object.entries(marks)) {
-    if (!fullPath.startsWith(prefix))
-      continue;
-    const parts = fullPath.slice(prefix.length).split("/").filter(Boolean);
-    for (let i = 1;i < parts.length; i++) {
-      const folder = parts.slice(0, i).join("/");
-      if (markRank(mark) > markRank(out[folder]))
-        out[folder] = mark;
-    }
-  }
-  return out;
-};
-var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo", ".next", ".cache", ".DS_Store"]);
-var isMutedTreeEntry = (name) => MUTED_ENTRIES.has(name);
-var subsequenceSpan = (haystack, needle) => {
-  let first = -1;
-  let cursor = 0;
-  for (let i = 0;i < needle.length; i++) {
-    const found = haystack.indexOf(needle[i] ?? "", cursor);
-    if (found < 0)
-      return -1;
-    if (first < 0)
-      first = found;
-    cursor = found + 1;
-  }
-  return cursor - first;
-};
-var filterRepoFiles = (paths, query, limit = 80) => {
-  const q = query.trim().toLowerCase();
-  if (q === "")
-    return paths.slice(0, limit);
-  const ranked = [];
-  for (const path of paths) {
-    const lower = path.toLowerCase();
-    const slash = lower.lastIndexOf("/");
-    const name = slash >= 0 ? lower.slice(slash + 1) : lower;
-    if (name.startsWith(q)) {
-      ranked.push({ path, tier: 0, secondary: name.length, tie: path.length });
-      continue;
-    }
-    const nameAt = name.indexOf(q);
-    if (nameAt >= 0) {
-      ranked.push({ path, tier: 1, secondary: nameAt, tie: name.length });
-      continue;
-    }
-    const pathAt = lower.indexOf(q);
-    if (pathAt >= 0) {
-      ranked.push({ path, tier: 2, secondary: pathAt, tie: path.length });
-      continue;
-    }
-    const span = subsequenceSpan(lower, q);
-    if (span >= 0) {
-      ranked.push({ path, tier: 3, secondary: span, tie: path.length });
-    }
-  }
-  ranked.sort((a, b) => a.tier - b.tier || a.secondary - b.secondary || a.tie - b.tie || a.path.length - b.path.length || a.path.localeCompare(b.path));
-  return ranked.slice(0, limit).map((item) => item.path);
-};
-
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 import { svg as svg2 } from "gpui-kit";
 
@@ -1465,15 +1508,6 @@ var editorState = (path, text, options) => {
   });
 };
 
-// apps/vibest-herdr-app-layout/src/shared/markdown.ts
-var markdownDocument = (text) => {
-  const header = /^---[ \t]*\r?\n([\s\S]*?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
-  const body = header ? text.slice(header[0].length) : text;
-  const title = /^title:[ \t]*(.+)$/im.exec(header?.[1] ?? "")?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
-  const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(body)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
-  return { body, title: title || heading };
-};
-
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme as theme2 } from "herdr";
 var THEME_COLORS = [
@@ -1538,24 +1572,18 @@ import { div as div2, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/tree.ts
 import { exec as exec2 } from "herdr";
-var PER_FOLDER = 500;
-var TOTAL = 5000;
 var LIST = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; if [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0" "$kind" "$name"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
 var directory = async (path, on) => {
   const r = await exec2("sh", ["-c", LIST, "files", path], { on });
   if (r.code !== 0)
     throw new Error(r.stderr || "Cannot list this folder");
-  const fields = r.stdout.split("\x00");
-  const out = [];
-  for (let i = 0;i + 1 < fields.length; i += 2)
-    out.push({ name: fields[i + 1], dir: fields[i] === "d" });
-  return out;
+  return folderEntries(r.stdout);
 };
 var gitMarks = async (cwd, on) => {
-  const marks = {};
+  const none = { marks: {}, more: 0 };
   const top = await exec2("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
   if (top?.code !== 0)
-    return { marks, more: 0 };
+    return none;
   const status = await exec2("git", [
     "--no-optional-locks",
     "-c",
@@ -1566,14 +1594,7 @@ var gitMarks = async (cwd, on) => {
     "--no-renames",
     "--untracked-files=all"
   ], { cwd, on }).catch(() => null);
-  if (status?.code !== 0)
-    return { marks, more: 0 };
-  const { shown, more } = cap(status.stdout.split("\x00").filter(Boolean), TOTAL);
-  for (const entry of shown) {
-    const xy = entry.slice(0, 2);
-    marks[`${top.stdout.trim()}/${entry.slice(3)}`] = xy === "??" || xy.includes("A") ? "A" : xy.includes("U") ? "U" : xy.includes("D") ? "D" : "M";
-  }
-  return { marks, more };
+  return status?.code === 0 ? fileMarks(top.stdout, status.stdout) : none;
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/breadcrumbs.ts
@@ -1625,21 +1646,17 @@ class Breadcrumbs {
   }
 }
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-files/folder.ts
+import { exec as exec3, focused as focused2, panes as panes3, spaces as spaces4, watchFolder } from "herdr";
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/file-index.ts
-var REPO_FILES_LIMIT = 4000;
 var FILES_UNDER = "\\( -name .git -o -name node_modules -o -name dist -o -name build -o -name target -o -name .turbo -o -name .next -o -name .cache \\) -prune -o -type f -print";
 var FIND_FILES = `find . ${FILES_UNDER} | sed "s|^\\./||" | head -n 4001`;
 var FIND_IN_ROOTS = `for root do [ -e "$root" ] || continue; find "$root" ${FILES_UNDER}; done | head -n 4001`;
-var listed = (files) => {
-  const { shown, more } = cap(files, REPO_FILES_LIMIT);
-  return { files: shown, more };
-};
-var lines = (stdout) => stdout.split(`
-`).map((line) => line.trim()).filter(Boolean);
 var fileIndex = async (run, cwd, on, roots) => {
   if (roots) {
     const found = await run("sh", ["-c", FIND_IN_ROOTS, "files", ...roots], { cwd, on }).catch(() => null);
-    return found?.code === 0 ? listed(lines(found.stdout)) : { files: [], more: 0 };
+    return found?.code === 0 ? foundFiles(found.stdout) : { files: [], more: 0 };
   }
   const git = await run("git", [
     "--no-optional-locks",
@@ -1652,13 +1669,12 @@ var fileIndex = async (run, cwd, on, roots) => {
     "-z"
   ], { cwd, on }).catch(() => null);
   if (git?.code === 0)
-    return listed(git.stdout.split("\x00").filter(Boolean));
+    return trackedFiles(git.stdout);
   const found = await run("sh", ["-c", FIND_FILES, "files"], { cwd, on }).catch(() => null);
-  return found?.code === 0 ? listed(lines(found.stdout)) : { files: [], more: 0 };
+  return found?.code === 0 ? foundFiles(found.stdout) : { files: [], more: 0 };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/folder.ts
-import { exec as exec3, focused as focused2, panes as panes3, spaces as spaces4, watchFolder } from "herdr";
 var REFRESH_MS = 1e4;
 var WATCH_MS = 2000;
 

@@ -6,6 +6,7 @@ var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
 var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
 var environmentPlace = (state, environmentId) => {
   if (environmentId === state.localEnvironmentId)
@@ -13,10 +14,9 @@ var environmentPlace = (state, environmentId) => {
   const environment = state.environments.find((each) => each.environmentId === environmentId);
   if (!environment)
     return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
   return {
     environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
+    label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
     machine: hcMachine(environment)
   };
 };
@@ -40,6 +40,17 @@ var PROBLEMS = {
 var harnessProblem = (availability) => PROBLEMS[availability];
 var FIXES = { outdated: "Update", setup: "Set up" };
 var harnessFixLabel = (harness) => harness.fix === undefined ? undefined : FIXES[harness.availability];
+
+// packages/state/src/start.ts
+var usable = (harness) => harnessProblem(harness.availability) === "";
+var chosenHarness = (harnesses, picked) => harnesses.find((h) => h.id === picked && usable(h)) ?? harnesses.find(usable) ?? null;
+var shortPath = (directory, home) => home !== "" && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory;
+var switchDraft = (drafts, from, current, to) => {
+  if (from !== null)
+    drafts.set(from, current);
+  return drafts.get(to) ?? "";
+};
+var firstPrompt = (text) => text.trim();
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-start/index.ts
 import { h_flex as h_flex4, Textarea, TextareaState, v_flex as v_flex3 } from "gpui-base";
@@ -253,7 +264,7 @@ var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group,
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
 import { setShared, shared } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
+// packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TABS = { byProject: {} };
 var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
@@ -394,6 +405,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -460,6 +476,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -648,10 +665,7 @@ import { setShared as setShared3, shared as shared3 } from "herdr";
 var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
 
-// apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
+// packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
 var ALL_TABS = [
   "overview",
@@ -673,7 +687,7 @@ var openTabs = (saved) => {
   return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
 };
 
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
+// packages/state/src/panel-state.ts
 var initial = {
   badges: { agents: 0, issues: 0 },
   open: openTabs([]),
@@ -685,6 +699,9 @@ var initial = {
   filesTreeOpen: true,
   mdSource: false
 };
+
+// apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
+import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 import { checking, panes, shared as shared6 } from "herdr";
@@ -878,7 +895,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -1146,17 +1163,6 @@ var themeColors = () => {
     throw new Error("unreachable: every theme color was filled");
   return colors;
 };
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-start/composer.ts
-var usable = (harness) => harnessProblem(harness.availability) === "";
-var chosenHarness = (harnesses, picked) => harnesses.find((h) => h.id === picked && usable(h)) ?? harnesses.find(usable) ?? null;
-var shortPath = (directory, home) => home !== "" && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory;
-var switchDraft = (drafts, from, current, to) => {
-  if (from !== null)
-    drafts.set(from, current);
-  return drafts.get(to) ?? "";
-};
-var firstPrompt = (text) => text.trim();
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-start/index.ts
 var WIDTH = 720;

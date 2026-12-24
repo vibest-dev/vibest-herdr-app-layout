@@ -1,12 +1,290 @@
+// packages/schema/src/text.ts
+var MARK = "…";
+var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
+var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
+var cap = (items, max) => ({
+  shown: items.slice(0, max),
+  more: Math.max(0, items.length - max)
+});
+
+// packages/state/src/github-pull.ts
+var GITHUB = "github.com/";
+var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
+
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var NOT_CONNECTED = "Not connected to vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
+var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var environmentPlace = (state, environmentId) => {
+  if (environmentId === state.localEnvironmentId)
+    return { environmentId, label: null, machine: null };
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  if (!environment)
+    return { environmentId, label: environmentId, machine: undefined };
+  return {
+    environmentId,
+    label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
+    machine: hcMachine(environment)
+  };
+};
+
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+
+// packages/state/src/worktrees.ts
+var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
+var samePath = (a, b) => trimmed(a) === trimmed(b);
+var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
+var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
+var parseWorktrees = (porcelain) => porcelain.split(`
+
+`).flatMap((block) => {
+  const lines = block.split(`
+`).filter(Boolean);
+  const field = (name) => lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
+  const path = field("worktree");
+  if (path === null || lines.some((line) => line === "bare" || line.startsWith("prunable")))
+    return [];
+  return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
+});
+var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
+var placeIn = (chosen, focus, page) => {
+  const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
+  const member = page ? chosen.group.members.find((m) => m.environmentId === page.environmentId && m.project.project.projectId === page.projectId) : activeProjectMember(chosen.group, session);
+  if (!member || member.machine === undefined)
+    return null;
+  const { directory: root, repositories } = member.project.project;
+  const wanted = session?.session.directory ?? root;
+  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
+  const project = JSON.stringify([member.environmentId, root, member.machine]);
+  return {
+    session: session?.session,
+    projectId: member.project.project.projectId,
+    environmentId: member.environmentId,
+    project,
+    key: JSON.stringify([project, wanted]),
+    root,
+    repositories: repositoriesOf(repositories.map((r) => r.path)),
+    github: githubRepositories(repositories),
+    on: member.machine,
+    wanted,
+    owners
+  };
+};
+
+// packages/state/src/changes.ts
+var branchOptions = (worktrees, owners, repository) => worktrees.map((w) => {
+  const branch = w.branch ?? `detached ${w.head.slice(0, 7)}`;
+  const folder = trimmed(w.path).split("/");
+  const leaf = folder.at(-1);
+  const detachedTitle = leaf === repository ? folder.slice(-2).join("/") : leaf;
+  return {
+    key: w.path,
+    path: w.path,
+    ref: null,
+    name: repository === null ? branch : `${repository} · ${branch}`,
+    title: owners.find((s) => ownsWorktree(s.directory, w.path))?.title || (w.branch === null ? detachedTitle || w.path : null)
+  };
+});
+var repositoryOptions = (list, owners) => {
+  const checkedOut = new Set(list.worktrees.map((w) => w.branch));
+  return [
+    ...branchOptions(list.worktrees, owners, list.label),
+    ...list.branches.filter((branch) => !checkedOut.has(branch)).map((branch) => ({
+      key: `${list.path}#${branch}`,
+      path: list.path,
+      ref: branch,
+      name: list.label === null ? branch : `${list.label} · ${branch}`,
+      title: null
+    }))
+  ];
+};
+var shownBranch = (options, wanted, picked) => options.find((o) => o.key === picked) ?? options.find((o) => wanted !== null && ownsWorktree(wanted, o.path)) ?? options[0] ?? null;
+var nextTarget = (previous, place, picks) => {
+  if (place === null)
+    return null;
+  const picked = picks.get(place.project) ?? null;
+  const key = picked === null ? place.key : JSON.stringify(["picked", place.project, picked]);
+  if (previous?.key !== key)
+    return { key, place, picked };
+  previous.place = place;
+  return previous;
+};
+var fileGroups = (staged, unstaged, commits) => [
+  { kind: "staged", title: "Staged", files: staged },
+  { kind: "unstaged", title: "Unstaged", files: unstaged },
+  ...commits === null ? [] : [
+    {
+      kind: "commits",
+      title: `${commits.count} commit${commits.count === 1 ? "" : "s"} ahead of ${commits.base}`,
+      files: commits.files
+    }
+  ]
+].filter((group) => group.files.length > 0);
+var keptSelection = (groups, previous) => {
+  const holds = (group) => group.files.some((f) => f.path === previous?.path);
+  const home = groups.find((g) => g.kind === previous?.group && holds(g)) ?? groups.find(holds);
+  const first = groups[0];
+  if (previous !== null && home !== undefined)
+    return { group: home.kind, path: previous.path };
+  return first === undefined ? null : { group: first.kind, path: first.files[0].path };
+};
+var countLines = (text) => text ? text.split(`
+`).length - Number(text.endsWith(`
+`)) : 0;
+var WIDE = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u{1100}-\u{115f}\u{2e80}-\u{a4cf}\u{ac00}-\u{d7a3}\u{fe10}-\u{fe19}\u{fe30}-\u{fe6f}\u{ff01}-\u{ff60}\u{ffe0}-\u{ffe6}]/gu;
+var displayColumns = (text) => text.length + (text.match(WIDE) ?? []).filter((glyph) => glyph.length === 1).length;
+var untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd(s.length - 1 - (s.length - 1) % 4 + 4));
+var diffRows = (lines) => {
+  let old = 0;
+  let next = 0;
+  return lines.map((line) => {
+    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
+    if (hunk) {
+      old = Number(hunk[1]);
+      next = Number(hunk[2]);
+      return { kind: "@", text: line };
+    }
+    const text = untab(line.slice(1)) || " ";
+    if (line.startsWith("-"))
+      return { kind: "-", before: old++, text };
+    if (line.startsWith("+"))
+      return { kind: "+", after: next++, text };
+    if (line.startsWith(" "))
+      return { kind: " ", before: old++, after: next++, text };
+    return { kind: "", text: line };
+  });
+};
+var MAX_LINES = 1500;
+var MAX_LINE = 4000;
+var hunkLines = (diff, binary) => {
+  const all = diff.replace(/\n$/, "").split(`
+`);
+  const first = all.findIndex((line) => line.startsWith("@@"));
+  return first < 0 ? [binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
+};
+var newFileLines = (text) => {
+  if (text === null)
+    return ["Cannot preview this file (binary, too large, or unreadable)"];
+  if (text.includes("\x00"))
+    return ["Binary file · no text diff"];
+  const body = text.replace(/\n$/, "").split(`
+`);
+  return [`@@ -0,0 +1,${countLines(text)} @@`, ...body.map((line) => `+${line}`)];
+};
+var shownLines = (lines) => {
+  const { shown, more } = cap(lines, MAX_LINES);
+  return [...shown.map((line) => cut(line, MAX_LINE)), ...more > 0 ? [`… ${more} more lines`] : []];
+};
+
+// packages/state/src/git-refs.ts
+var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
+var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
+var compareBase = (forEachRef) => {
+  const refs = new Map(forEachRef.split(`
+`).filter(Boolean).map((line) => {
+    const [name = "", target = ""] = line.split("\t");
+    return [name, target];
+  }));
+  if (refs.has(BASE_REFS[0]))
+    return shortRef(BASE_REFS[0]);
+  const remoteDefault = refs.get(BASE_REFS[1]);
+  if (remoteDefault)
+    return shortRef(remoteDefault);
+  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/index.ts
 import { ScrollHandle } from "gpui-base";
 import { View } from "gpui-kit";
 import { checking as checking2, exec as exec2, readTextFile as readTextFile2, watchFolder } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/git-read.ts
-import { exec } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/changed-files.ts
+// packages/state/src/changed-files.ts
 var statusOf = (letter) => letter === "A" || letter === "D" || letter === "U" ? letter : "M";
 var statOf = (a, d) => ({ add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
 var newFileStat = (numstat) => {
@@ -34,6 +312,7 @@ var changedFiles = (nameStatus, numstat, untracked) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/git-read.ts
+import { exec } from "herdr";
 var READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
 var git = async (cwd, on, args) => {
   const r = await exec("git", [...READ, ...args], { cwd, on });
@@ -57,21 +336,39 @@ var readChanged = async (path, on, against, untracked) => {
   return changedFiles(names, stats, fresh);
 };
 
-// apps/vibest-herdr-app-layout/src/shared/git-refs.ts
-var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
-var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
-var compareBase = (forEachRef) => {
-  const refs = new Map(forEachRef.split(`
-`).filter(Boolean).map((line) => {
-    const [name = "", target = ""] = line.split("\t");
-    return [name, target];
-  }));
-  if (refs.has(BASE_REFS[0]))
-    return shortRef(BASE_REFS[0]);
-  const remoteDefault = refs.get(BASE_REFS[1]);
-  if (remoteDefault)
-    return shortRef(remoteDefault);
-  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
+// packages/state/src/panel-state.ts
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -106,29 +403,7 @@ var liveLayout = () => {
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
 import { setShared, shared } from "herdr";
 
-// packages/state/src/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var runningInHc = (s) => s.session.terminal?.runtime === "hc";
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
-var environmentPlace = (state, environmentId) => {
-  if (environmentId === state.localEnvironmentId)
-    return { environmentId, label: null, machine: null };
-  const environment = state.environments.find((each) => each.environmentId === environmentId);
-  if (!environment)
-    return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
-  return {
-    environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
-  };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
+// packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
 var EMPTY_PROJECT_TABS = { byProject: {} };
@@ -271,6 +546,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -305,124 +585,6 @@ var SIGNAL = {
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
 var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
-  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
-};
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 import { checking, panes, shared as shared5 } from "herdr";
@@ -558,6 +720,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -754,7 +917,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -1042,53 +1205,6 @@ var themeColors = () => {
 
 // apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
 import { panes as panes2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/github-pull.ts
-var GITHUB = "github.com/";
-var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
-
-// apps/vibest-herdr-app-layout/src/shared/worktrees.ts
-var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
-var samePath = (a, b) => trimmed(a) === trimmed(b);
-var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
-var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
-var parseWorktrees = (porcelain) => porcelain.split(`
-
-`).flatMap((block) => {
-  const lines = block.split(`
-`).filter(Boolean);
-  const field = (name) => lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
-  const path = field("worktree");
-  if (path === null || lines.some((line) => line === "bare" || line.startsWith("prunable")))
-    return [];
-  return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
-});
-var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
-var placeIn = (chosen, focus, page) => {
-  const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
-  const member = page ? chosen.group.members.find((m) => m.environmentId === page.environmentId && m.project.project.projectId === page.projectId) : activeProjectMember(chosen.group, session);
-  if (!member || member.machine === undefined)
-    return null;
-  const { directory: root, repositories } = member.project.project;
-  const wanted = session?.session.directory ?? root;
-  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
-  const project = JSON.stringify([member.environmentId, root, member.machine]);
-  return {
-    session: session?.session,
-    projectId: member.project.project.projectId,
-    environmentId: member.environmentId,
-    project,
-    key: JSON.stringify([project, wanted]),
-    root,
-    repositories: repositoriesOf(repositories.map((r) => r.path)),
-    github: githubRepositories(repositories),
-    on: member.machine,
-    wanted,
-    owners
-  };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
 var worktreePlace = (state) => {
   const { chosen, groups } = panelProject(state);
   if (chosen === null)
@@ -1096,120 +1212,6 @@ var worktreePlace = (state) => {
   const page = pagePlace(() => groups);
   const focus = page ? null : focusedVibestSession(groups, state.sessions, panes2());
   return placeIn(chosen, focus, page);
-};
-
-// packages/schema/src/text.ts
-var MARK = "…";
-var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
-var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
-var cap = (items, max) => ({
-  shown: items.slice(0, max),
-  more: Math.max(0, items.length - max)
-});
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-changes/changes-data.ts
-var branchOptions = (worktrees, owners, repository) => worktrees.map((w) => {
-  const branch = w.branch ?? `detached ${w.head.slice(0, 7)}`;
-  const folder = trimmed(w.path).split("/");
-  const leaf = folder.at(-1);
-  const detachedTitle = leaf === repository ? folder.slice(-2).join("/") : leaf;
-  return {
-    key: w.path,
-    path: w.path,
-    ref: null,
-    name: repository === null ? branch : `${repository} · ${branch}`,
-    title: owners.find((s) => ownsWorktree(s.directory, w.path))?.title || (w.branch === null ? detachedTitle || w.path : null)
-  };
-});
-var repositoryOptions = (list, owners) => {
-  const checkedOut = new Set(list.worktrees.map((w) => w.branch));
-  return [
-    ...branchOptions(list.worktrees, owners, list.label),
-    ...list.branches.filter((branch) => !checkedOut.has(branch)).map((branch) => ({
-      key: `${list.path}#${branch}`,
-      path: list.path,
-      ref: branch,
-      name: list.label === null ? branch : `${list.label} · ${branch}`,
-      title: null
-    }))
-  ];
-};
-var shownBranch = (options, wanted, picked) => options.find((o) => o.key === picked) ?? options.find((o) => wanted !== null && ownsWorktree(wanted, o.path)) ?? options[0] ?? null;
-var nextTarget = (previous, place, picks) => {
-  if (place === null)
-    return null;
-  const picked = picks.get(place.project) ?? null;
-  const key = picked === null ? place.key : JSON.stringify(["picked", place.project, picked]);
-  if (previous?.key !== key)
-    return { key, place, picked };
-  previous.place = place;
-  return previous;
-};
-var fileGroups = (staged, unstaged, commits) => [
-  { kind: "staged", title: "Staged", files: staged },
-  { kind: "unstaged", title: "Unstaged", files: unstaged },
-  ...commits === null ? [] : [
-    {
-      kind: "commits",
-      title: `${commits.count} commit${commits.count === 1 ? "" : "s"} ahead of ${commits.base}`,
-      files: commits.files
-    }
-  ]
-].filter((group) => group.files.length > 0);
-var keptSelection = (groups, previous) => {
-  const holds = (group) => group.files.some((f) => f.path === previous?.path);
-  const home = groups.find((g) => g.kind === previous?.group && holds(g)) ?? groups.find(holds);
-  const first = groups[0];
-  if (previous !== null && home !== undefined)
-    return { group: home.kind, path: previous.path };
-  return first === undefined ? null : { group: first.kind, path: first.files[0].path };
-};
-var countLines = (text) => text ? text.split(`
-`).length - Number(text.endsWith(`
-`)) : 0;
-var WIDE = /[\p{Ideographic}\p{Emoji_Presentation}\p{Extended_Pictographic}\u{1100}-\u{115f}\u{2e80}-\u{a4cf}\u{ac00}-\u{d7a3}\u{fe10}-\u{fe19}\u{fe30}-\u{fe6f}\u{ff01}-\u{ff60}\u{ffe0}-\u{ffe6}]/gu;
-var displayColumns = (text) => text.length + (text.match(WIDE) ?? []).filter((glyph) => glyph.length === 1).length;
-var untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd(s.length - 1 - (s.length - 1) % 4 + 4));
-var diffRows = (lines) => {
-  let old = 0;
-  let next = 0;
-  return lines.map((line) => {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(line);
-    if (hunk) {
-      old = Number(hunk[1]);
-      next = Number(hunk[2]);
-      return { kind: "@", text: line };
-    }
-    const text = untab(line.slice(1)) || " ";
-    if (line.startsWith("-"))
-      return { kind: "-", before: old++, text };
-    if (line.startsWith("+"))
-      return { kind: "+", after: next++, text };
-    if (line.startsWith(" "))
-      return { kind: " ", before: old++, after: next++, text };
-    return { kind: "", text: line };
-  });
-};
-var MAX_LINES = 1500;
-var MAX_LINE = 4000;
-var hunkLines = (diff, binary) => {
-  const all = diff.replace(/\n$/, "").split(`
-`);
-  const first = all.findIndex((line) => line.startsWith("@@"));
-  return first < 0 ? [binary ? "Binary file changed" : "No text diff available"] : all.slice(first);
-};
-var newFileLines = (text) => {
-  if (text === null)
-    return ["Cannot preview this file (binary, too large, or unreadable)"];
-  if (text.includes("\x00"))
-    return ["Binary file · no text diff"];
-  const body = text.replace(/\n$/, "").split(`
-`);
-  return [`@@ -0,0 +1,${countLines(text)} @@`, ...body.map((line) => `+${line}`)];
-};
-var shownLines = (lines) => {
-  const { shown, more } = cap(lines, MAX_LINES);
-  return [...shown.map((line) => cut(line, MAX_LINE)), ...more > 0 ? [`… ${more} more lines`] : []];
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/view.ts

@@ -1,9 +1,4 @@
-// apps/vibest-herdr-app-layout/src/mods/vibest-prs/index.ts
-import { InputState } from "gpui-base";
-import { View } from "gpui-kit";
-import { exec } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/github-pull.ts
+// packages/state/src/github-pull.ts
 var githubPull = (url) => {
   const match = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(url);
   return match ? { repository: match[1].toLowerCase(), number: match[2] } : null;
@@ -15,15 +10,428 @@ var PULL_LABELS = {
   merged: "Merged",
   closed: "Closed"
 };
-var PULL_ICONS = {
-  open: "mods/vibest-agents/pull-request.svg",
-  draft: "mods/vibest-prs/pull-request-draft.svg",
-  merged: "mods/vibest-prs/git-merge.svg",
-  closed: "mods/vibest-prs/pull-request-closed.svg"
-};
 var pullColor = (t, state) => ({ open: t.ansi2, draft: t.muted, merged: t.ansi5, closed: t.ansi1 })[state];
 var GITHUB = "github.com/";
 var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
+
+// packages/state/src/panel-file.ts
+var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var projectPanel = (panels, key) => {
+  const saved = panels[key];
+  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+};
+var patchPanel = (panels, key, patch) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key), ...patch }
+});
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var openItem = (state, item, keep = false) => {
+  if (isPanelTab(item))
+    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
+  const { files, preview } = state;
+  const existing = files.find((file) => sameFile(file, item));
+  if (existing)
+    return {
+      ...state,
+      active: item,
+      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      preview: keep && sameFile(item, preview) ? null : preview
+    };
+  return {
+    ...state,
+    active: item,
+    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
+    preview: keep ? preview : item
+  };
+};
+var withPullStates = (state, states) => {
+  const update = (file) => {
+    const next = file.pull ? states.get(file.path) : undefined;
+    return file.pull && next && next !== file.pull.state ? { ...file, pull: { ...file.pull, state: next } } : file;
+  };
+  const files = state.files.map(update);
+  if (files.every((file, i) => file === state.files[i]))
+    return state;
+  return {
+    ...state,
+    files,
+    preview: state.preview && update(state.preview),
+    active: isPanelTab(state.active) ? state.active : update(state.active)
+  };
+};
+
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var NOT_CONNECTED = "Not connected to vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
+var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var environmentPlace = (state, environmentId) => {
+  if (environmentId === state.localEnvironmentId)
+    return { environmentId, label: null, machine: null };
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  if (!environment)
+    return { environmentId, label: environmentId, machine: undefined };
+  return {
+    environmentId,
+    label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
+    machine: hcMachine(environment)
+  };
+};
+var relativeTime = (at, now) => {
+  if (at === null)
+    return "";
+  const minutes = Math.floor(Math.max(0, now - at) / 60000);
+  if (minutes < 1)
+    return "now";
+  if (minutes < 60)
+    return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+};
+
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+
+// packages/state/src/worktrees.ts
+var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
+var samePath = (a, b) => trimmed(a) === trimmed(b);
+var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
+var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
+var parseWorktrees = (porcelain) => porcelain.split(`
+
+`).flatMap((block) => {
+  const lines = block.split(`
+`).filter(Boolean);
+  const field = (name) => lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
+  const path = field("worktree");
+  if (path === null || lines.some((line) => line === "bare" || line.startsWith("prunable")))
+    return [];
+  return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
+});
+var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
+var placeIn = (chosen, focus, page) => {
+  const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
+  const member = page ? chosen.group.members.find((m) => m.environmentId === page.environmentId && m.project.project.projectId === page.projectId) : activeProjectMember(chosen.group, session);
+  if (!member || member.machine === undefined)
+    return null;
+  const { directory: root, repositories } = member.project.project;
+  const wanted = session?.session.directory ?? root;
+  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
+  const project = JSON.stringify([member.environmentId, root, member.machine]);
+  return {
+    session: session?.session,
+    projectId: member.project.project.projectId,
+    environmentId: member.environmentId,
+    project,
+    key: JSON.stringify([project, wanted]),
+    root,
+    repositories: repositoriesOf(repositories.map((r) => r.path)),
+    github: githubRepositories(repositories),
+    on: member.machine,
+    wanted,
+    owners
+  };
+};
+
+// packages/state/src/pulls.ts
+var BLOCKERS = ["checks", "conflicts", "changes"];
+var BLOCKER_LABELS = {
+  checks: "Failing checks",
+  conflicts: "Merge conflicts",
+  changes: "Changes requested"
+};
+var ROW = `fragment Row on PullRequest {
+  number title url state isDraft additions deletions updatedAt headRefName mergeable reviewDecision
+  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+}`;
+var repository = (name, index, fields) => {
+  const [owner, repo] = name.split("/");
+  return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${fields} }`;
+};
+var connection = (state) => `${state.toLowerCase()}: pullRequests(first: 100, states: ${state}, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...Row } }`;
+var listQuery = (names) => `query { ${names.map((name, i) => repository(name, i, ["OPEN", "MERGED", "CLOSED"].map(connection).join(" "))).join(" ")} } ${ROW}`;
+var pullState = (state, draft) => state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : draft ? "draft" : "open";
+var blockers = (pull) => {
+  const checks = pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
+  return [
+    ...checks === "FAILURE" || checks === "ERROR" ? ["checks"] : [],
+    ...pull.mergeable === "CONFLICTING" ? ["conflicts"] : [],
+    ...pull.reviewDecision === "CHANGES_REQUESTED" ? ["changes"] : []
+  ];
+};
+var reply = (json) => {
+  const parsed = JSON.parse(json);
+  if (parsed.errors?.length)
+    throw new Error(parsed.errors[0].message);
+  return parsed.data;
+};
+var CONNECTIONS = ["open", "merged", "closed"];
+var pullRows = (json, repos, owners) => {
+  const data = reply(json);
+  const page = (index, c) => data[`r${index}`][c];
+  const sum = (c) => ({
+    loaded: repos.reduce((n, _, i) => n + page(i, c).nodes.length, 0),
+    total: repos.reduce((n, _, i) => n + page(i, c).totalCount, 0)
+  });
+  const rows = repos.flatMap(({ name, worktrees }, index) => {
+    const agent = (branch) => {
+      const tree = worktrees.find((w) => w.branch === branch);
+      return tree && owners.find((owner) => ownsWorktree(owner.directory, tree.path))?.title || null;
+    };
+    const { open, merged, closed } = data[`r${index}`];
+    return [...open.nodes, ...merged.nodes, ...closed.nodes].map((pull) => ({
+      url: pull.url,
+      repository: name,
+      number: pull.number,
+      title: pull.title,
+      state: pullState(pull.state, pull.isDraft),
+      additions: pull.additions,
+      deletions: pull.deletions,
+      updatedAt: Date.parse(pull.updatedAt),
+      blockers: blockers(pull),
+      agent: agent(pull.headRefName)
+    }));
+  });
+  return { rows, totals: { open: sum("open"), merged: sum("merged"), closed: sum("closed") } };
+};
+var filtering = ({ query, states, blockers, agents }) => query.trim() !== "" || states.size + blockers.size + agents.size > 0;
+var connectionOf = (state) => state === "draft" ? "open" : state;
+var truncated = ({ loaded, total }) => loaded < total;
+var groupCount = (state, shown, totals, filtered) => {
+  const page = totals[connectionOf(state)];
+  if (filtered || !truncated(page))
+    return String(shown);
+  return state === "open" || state === "draft" ? `${shown}+` : `${shown} of ${page.total}`;
+};
+var searchedNote = (totals) => {
+  const cut = CONNECTIONS.flatMap((c) => truncated(totals[c]) ? [`${totals[c].loaded} ${c}`] : []);
+  return cut.length ? `Only the newest ${cut.join(", ")} pull requests were searched.` : "";
+};
+var toggleFold = (folds, searching, state) => {
+  const set = searching ? folds.search : folds.expanded;
+  if (!set.delete(state))
+    set.add(state);
+};
+var keepAvailable = (selected, available) => {
+  for (const value of selected)
+    if (!available.includes(value))
+      selected.delete(value);
+};
+var matches = (row, { query, states, blockers, agents }) => {
+  const text = query.trim().toLowerCase().replace(/^#/, "");
+  return (!text || row.title.toLowerCase().includes(text) || String(row.number).startsWith(text)) && (!states.size || states.has(row.state)) && (!blockers.size || row.blockers.some((b) => blockers.has(b))) && (!agents.size || row.agent !== null && agents.has(row.agent));
+};
+var pullGroups = (list, filter, folds) => {
+  const shown = list.rows.filter((row) => matches(row, filter)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const searching = filter.query.trim() !== "";
+  const filtered = filtering(filter);
+  return PULL_STATES.flatMap((state) => {
+    const rows = shown.filter((row) => row.state === state);
+    const folded = searching ? folds.search.has(state) : !folds.expanded.has(state);
+    return rows.length ? [{ state, rows, count: groupCount(state, rows.length, list.totals, filtered), folded }] : [];
+  });
+};
+var shownOf = (shown, total, noun) => shown < total ? `Showing the first ${shown} of ${total} ${noun}.` : "";
+var pullAgents = (rows) => [...new Set(rows.flatMap((row) => row.agent === null ? [] : [row.agent]))].sort();
+var checkState = (node) => {
+  const value = node.__typename === "CheckRun" ? node.conclusion : node.state;
+  if (value === "SUCCESS" || value === "NEUTRAL" || value === "SKIPPED")
+    return "pass";
+  if (!value || value === "PENDING" || value === "EXPECTED")
+    return "pending";
+  return "fail";
+};
+var detailQuery = (name, number) => `query { ${repository(name, 0, `pullRequest(number: ${number}) {
+      number title url state isDraft body author { login } headRefName baseRefName additions deletions
+      files(first: 100) { totalCount nodes { path additions deletions } }
+      commits(first: 100) { totalCount nodes { commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } } }
+      tip: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes {
+        __typename ... on CheckRun { name conclusion } ... on StatusContext { context state }
+      } } } } } }
+      reviews(first: 100) { totalCount nodes { author { login } state body submittedAt } }
+    }`)} }`;
+var REVIEW_LABELS = new Map([
+  ["APPROVED", "Approved"],
+  ["CHANGES_REQUESTED", "Requested changes"],
+  ["COMMENTED", "Commented"],
+  ["DISMISSED", "Dismissed"],
+  ["PENDING", "Pending"]
+]);
+var pullDetail = (json) => {
+  const pull = reply(json).r0.pullRequest;
+  if (!pull)
+    throw new Error("Pull request not found");
+  const contexts = pull.tip.nodes[0]?.commit.statusCheckRollup?.contexts;
+  const checks = (contexts?.nodes ?? []).map((node) => ({
+    name: (node.__typename === "CheckRun" ? node.name : node.context) ?? "",
+    state: checkState(node)
+  }));
+  return {
+    number: pull.number,
+    title: pull.title,
+    url: pull.url,
+    state: pullState(pull.state, pull.isDraft),
+    body: pull.body,
+    author: pull.author?.login ?? null,
+    head: pull.headRefName,
+    base: pull.baseRefName,
+    additions: pull.additions,
+    deletions: pull.deletions,
+    files: pull.files.nodes,
+    fileCount: pull.files.totalCount,
+    commitCount: pull.commits.totalCount,
+    commits: pull.commits.nodes.map(({ commit }) => ({
+      oid: commit.abbreviatedOid,
+      headline: commit.messageHeadline,
+      at: Date.parse(commit.committedDate),
+      author: commit.author?.user?.login ?? commit.author?.name ?? null
+    })),
+    checks,
+    checkCount: contexts?.totalCount ?? 0,
+    passed: checks.filter((check) => check.state === "pass").length,
+    reviewCount: pull.reviews.totalCount,
+    reviews: pull.reviews.nodes.map((review) => ({
+      author: review.author?.login ?? null,
+      state: REVIEW_LABELS.get(review.state) ?? review.state,
+      body: review.body,
+      at: review.submittedAt === null ? null : Date.parse(review.submittedAt)
+    }))
+  };
+};
+var OFFLINE = "Offline";
+var install = (machine) => `Install the GitHub CLI on ${machine ?? "this machine"}`;
+var ghNotStarted = (error, machine) => /no such file|not found|not installed|enoent/i.test(error) ? install(machine) : OFFLINE;
+var ghFailed = (code, stderr, machine) => {
+  if (code === 127)
+    return install(machine);
+  return code === 4 || /gh auth login|HTTP 401|bad credentials/i.test(stderr) ? `Run gh auth login on ${machine ?? "this machine"}` : OFFLINE;
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-prs/index.ts
+import { InputState } from "gpui-base";
+import { View } from "gpui-kit";
+import { exec } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
 import { setShared, shared } from "herdr";
@@ -93,40 +501,7 @@ var updatePanelFocus = (current, mod, focused) => {
 var keepsPanelFocus = (mode) => panelVisibility(mode)[RIGHT_PANEL];
 var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 
-// packages/state/src/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var runningInHc = (s) => s.session.terminal?.runtime === "hc";
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
-var environmentPlace = (state, environmentId) => {
-  if (environmentId === state.localEnvironmentId)
-    return { environmentId, label: null, machine: null };
-  const environment = state.environments.find((each) => each.environmentId === environmentId);
-  if (!environment)
-    return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
-  return {
-    environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
-  };
-};
-var relativeTime = (at, now) => {
-  if (at === null)
-    return "";
-  const minutes = Math.floor(Math.max(0, now - at) / 60000);
-  if (minutes < 1)
-    return "now";
-  if (minutes < 60)
-    return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
+// packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
 var EMPTY_PROJECT_TABS = { byProject: {} };
@@ -269,6 +644,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -318,89 +698,6 @@ var clearPanelFocus = () => {
   setShared(FOCUS_KEY, "");
 };
 
-// apps/vibest-herdr-app-layout/src/shared/file-view.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
-};
-var patchPanel = (panels, key, patch) => ({
-  ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
-});
-var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
-var openItem = (state, item, keep = false) => {
-  if (isPanelTab(item))
-    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
-  const { files, preview } = state;
-  const existing = files.find((file) => sameFile(file, item));
-  if (existing)
-    return {
-      ...state,
-      active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
-      preview: keep && sameFile(item, preview) ? null : preview
-    };
-  return {
-    ...state,
-    active: item,
-    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
-    preview: keep ? preview : item
-  };
-};
-var withPullStates = (state, states) => {
-  const update = (file) => {
-    const next = file.pull ? states.get(file.path) : undefined;
-    return file.pull && next && next !== file.pull.state ? { ...file, pull: { ...file.pull, state: next } } : file;
-  };
-  const files = state.files.map(update);
-  if (files.every((file, i) => file === state.files[i]))
-    return state;
-  return {
-    ...state,
-    files,
-    preview: state.preview && update(state.preview),
-    active: isPanelTab(state.active) ? state.active : update(state.active)
-  };
-};
-
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
 import { run, setShared as setShared5, shared as shared6, window as window2 } from "herdr";
 
@@ -411,89 +708,6 @@ var liveLayout = () => {
   if (!raw)
     return;
   return JSON.parse(JSON.stringify(raw));
-};
-
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
-  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
@@ -630,6 +844,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -735,7 +950,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -991,49 +1206,6 @@ var themeColors = () => {
 
 // apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
 import { panes as panes2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/worktrees.ts
-var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
-var samePath = (a, b) => trimmed(a) === trimmed(b);
-var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
-var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
-var parseWorktrees = (porcelain) => porcelain.split(`
-
-`).flatMap((block) => {
-  const lines = block.split(`
-`).filter(Boolean);
-  const field = (name) => lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
-  const path = field("worktree");
-  if (path === null || lines.some((line) => line === "bare" || line.startsWith("prunable")))
-    return [];
-  return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
-});
-var repositoriesOf = (paths) => paths.map((path) => ({ path, label: paths.length > 1 ? trimmed(path).split("/").at(-1) ?? path : null }));
-var placeIn = (chosen, focus, page) => {
-  const session = focus?.group.key === chosen.group.key ? focus.session : chosen.top;
-  const member = page ? chosen.group.members.find((m) => m.environmentId === page.environmentId && m.project.project.projectId === page.projectId) : activeProjectMember(chosen.group, session);
-  if (!member || member.machine === undefined)
-    return null;
-  const { directory: root, repositories } = member.project.project;
-  const wanted = session?.session.directory ?? root;
-  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
-  const project = JSON.stringify([member.environmentId, root, member.machine]);
-  return {
-    session: session?.session,
-    projectId: member.project.project.projectId,
-    environmentId: member.environmentId,
-    project,
-    key: JSON.stringify([project, wanted]),
-    root,
-    repositories: repositoriesOf(repositories.map((r) => r.path)),
-    github: githubRepositories(repositories),
-    on: member.machine,
-    wanted,
-    owners
-  };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/worktree-place.ts
 var worktreePlace = (state) => {
   const { chosen, groups } = panelProject(state);
   if (chosen === null)
@@ -1041,172 +1213,6 @@ var worktreePlace = (state) => {
   const page = pagePlace(() => groups);
   const focus = page ? null : focusedVibestSession(groups, state.sessions, panes2());
   return placeIn(chosen, focus, page);
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-prs/prs-data.ts
-var BLOCKERS = ["checks", "conflicts", "changes"];
-var BLOCKER_LABELS = {
-  checks: "Failing checks",
-  conflicts: "Merge conflicts",
-  changes: "Changes requested"
-};
-var ROW = `fragment Row on PullRequest {
-  number title url state isDraft additions deletions updatedAt headRefName mergeable reviewDecision
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-}`;
-var repository = (name, index, fields) => {
-  const [owner, repo] = name.split("/");
-  return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${fields} }`;
-};
-var connection = (state) => `${state.toLowerCase()}: pullRequests(first: 100, states: ${state}, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...Row } }`;
-var listQuery = (names) => `query { ${names.map((name, i) => repository(name, i, ["OPEN", "MERGED", "CLOSED"].map(connection).join(" "))).join(" ")} } ${ROW}`;
-var pullState = (state, draft) => state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : draft ? "draft" : "open";
-var blockers = (pull) => {
-  const checks = pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
-  return [
-    ...checks === "FAILURE" || checks === "ERROR" ? ["checks"] : [],
-    ...pull.mergeable === "CONFLICTING" ? ["conflicts"] : [],
-    ...pull.reviewDecision === "CHANGES_REQUESTED" ? ["changes"] : []
-  ];
-};
-var reply = (json) => {
-  const parsed = JSON.parse(json);
-  if (parsed.errors?.length)
-    throw new Error(parsed.errors[0].message);
-  return parsed.data;
-};
-var CONNECTIONS = ["open", "merged", "closed"];
-var pullRows = (json, repos, owners) => {
-  const data = reply(json);
-  const page = (index, c) => data[`r${index}`][c];
-  const sum = (c) => ({
-    loaded: repos.reduce((n, _, i) => n + page(i, c).nodes.length, 0),
-    total: repos.reduce((n, _, i) => n + page(i, c).totalCount, 0)
-  });
-  const rows = repos.flatMap(({ name, worktrees }, index) => {
-    const agent = (branch) => {
-      const tree = worktrees.find((w) => w.branch === branch);
-      return tree && owners.find((owner) => ownsWorktree(owner.directory, tree.path))?.title || null;
-    };
-    const { open, merged, closed } = data[`r${index}`];
-    return [...open.nodes, ...merged.nodes, ...closed.nodes].map((pull) => ({
-      url: pull.url,
-      repository: name,
-      number: pull.number,
-      title: pull.title,
-      state: pullState(pull.state, pull.isDraft),
-      additions: pull.additions,
-      deletions: pull.deletions,
-      updatedAt: Date.parse(pull.updatedAt),
-      blockers: blockers(pull),
-      agent: agent(pull.headRefName)
-    }));
-  });
-  return { rows, totals: { open: sum("open"), merged: sum("merged"), closed: sum("closed") } };
-};
-var filtering = ({ query, states, blockers, agents }) => query.trim() !== "" || states.size + blockers.size + agents.size > 0;
-var connectionOf = (state) => state === "draft" ? "open" : state;
-var truncated = ({ loaded, total }) => loaded < total;
-var groupCount = (state, shown, totals, filtered) => {
-  const page = totals[connectionOf(state)];
-  if (filtered || !truncated(page))
-    return String(shown);
-  return state === "open" || state === "draft" ? `${shown}+` : `${shown} of ${page.total}`;
-};
-var searchedNote = (totals) => {
-  const cut = CONNECTIONS.flatMap((c) => truncated(totals[c]) ? [`${totals[c].loaded} ${c}`] : []);
-  return cut.length ? `Only the newest ${cut.join(", ")} pull requests were searched.` : "";
-};
-var toggleFold = (folds, searching, state) => {
-  const set = searching ? folds.search : folds.expanded;
-  if (!set.delete(state))
-    set.add(state);
-};
-var keepAvailable = (selected, available) => {
-  for (const value of selected)
-    if (!available.includes(value))
-      selected.delete(value);
-};
-var matches = (row, { query, states, blockers, agents }) => {
-  const text = query.trim().toLowerCase().replace(/^#/, "");
-  return (!text || row.title.toLowerCase().includes(text) || String(row.number).startsWith(text)) && (!states.size || states.has(row.state)) && (!blockers.size || row.blockers.some((b) => blockers.has(b))) && (!agents.size || row.agent !== null && agents.has(row.agent));
-};
-var pullGroups = (list, filter, folds) => {
-  const shown = list.rows.filter((row) => matches(row, filter)).sort((a, b) => b.updatedAt - a.updatedAt);
-  const searching = filter.query.trim() !== "";
-  const filtered = filtering(filter);
-  return PULL_STATES.flatMap((state) => {
-    const rows = shown.filter((row) => row.state === state);
-    const folded = searching ? folds.search.has(state) : !folds.expanded.has(state);
-    return rows.length ? [{ state, rows, count: groupCount(state, rows.length, list.totals, filtered), folded }] : [];
-  });
-};
-var shownOf = (shown, total, noun) => shown < total ? `Showing the first ${shown} of ${total} ${noun}.` : "";
-var pullAgents = (rows) => [...new Set(rows.flatMap((row) => row.agent === null ? [] : [row.agent]))].sort();
-var checkState = (node) => {
-  const value = node.__typename === "CheckRun" ? node.conclusion : node.state;
-  if (value === "SUCCESS" || value === "NEUTRAL" || value === "SKIPPED")
-    return "pass";
-  if (!value || value === "PENDING" || value === "EXPECTED")
-    return "pending";
-  return "fail";
-};
-var detailQuery = (name, number) => `query { ${repository(name, 0, `pullRequest(number: ${number}) {
-      number title url state isDraft body author { login } headRefName baseRefName additions deletions
-      files(first: 100) { totalCount nodes { path additions deletions } }
-      commits(first: 100) { totalCount nodes { commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } } }
-      tip: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes {
-        __typename ... on CheckRun { name conclusion } ... on StatusContext { context state }
-      } } } } } }
-      reviews(first: 100) { totalCount nodes { author { login } state body submittedAt } }
-    }`)} }`;
-var REVIEW_LABELS = new Map([
-  ["APPROVED", "Approved"],
-  ["CHANGES_REQUESTED", "Requested changes"],
-  ["COMMENTED", "Commented"],
-  ["DISMISSED", "Dismissed"],
-  ["PENDING", "Pending"]
-]);
-var pullDetail = (json) => {
-  const pull = reply(json).r0.pullRequest;
-  if (!pull)
-    throw new Error("Pull request not found");
-  const contexts = pull.tip.nodes[0]?.commit.statusCheckRollup?.contexts;
-  const checks = (contexts?.nodes ?? []).map((node) => ({
-    name: (node.__typename === "CheckRun" ? node.name : node.context) ?? "",
-    state: checkState(node)
-  }));
-  return {
-    number: pull.number,
-    title: pull.title,
-    url: pull.url,
-    state: pullState(pull.state, pull.isDraft),
-    body: pull.body,
-    author: pull.author?.login ?? null,
-    head: pull.headRefName,
-    base: pull.baseRefName,
-    additions: pull.additions,
-    deletions: pull.deletions,
-    files: pull.files.nodes,
-    fileCount: pull.files.totalCount,
-    commitCount: pull.commits.totalCount,
-    commits: pull.commits.nodes.map(({ commit }) => ({
-      oid: commit.abbreviatedOid,
-      headline: commit.messageHeadline,
-      at: Date.parse(commit.committedDate),
-      author: commit.author?.user?.login ?? commit.author?.name ?? null
-    })),
-    checks,
-    checkCount: contexts?.totalCount ?? 0,
-    passed: checks.filter((check) => check.state === "pass").length,
-    reviewCount: pull.reviews.totalCount,
-    reviews: pull.reviews.nodes.map((review) => ({
-      author: review.author?.login ?? null,
-      state: REVIEW_LABELS.get(review.state) ?? review.state,
-      body: review.body,
-      at: review.submittedAt === null ? null : Date.parse(review.submittedAt)
-    }))
-  };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/github.ts
@@ -1220,27 +1226,17 @@ class GitHub {
     this.run = run;
   }
   async exec(place, command, args, cwd = place.cwd) {
-    const machine = place.on ?? "this machine";
     try {
-      const result = await this.run(command, args, { cwd, on: place.on, timeout: TIMEOUT });
-      if (command === "gh" && result.code === 127)
-        throw new GitHubNotice(`Install the GitHub CLI on ${machine}`);
-      return result;
+      return await this.run(command, args, { cwd, on: place.on, timeout: TIMEOUT });
     } catch (error) {
-      if (error instanceof GitHubNotice)
-        throw error;
-      if (command === "gh" && /no such file|not found|not installed|enoent/i.test(String(error)))
-        throw new GitHubNotice(`Install the GitHub CLI on ${machine}`);
-      throw new GitHubNotice("Offline");
+      throw new GitHubNotice(ghNotStarted(String(error), place.on));
     }
   }
   async graphql(place, query) {
     const result = await this.exec(place, "gh", ["api", "graphql", "--hostname", "github.com", "-f", `query=${query}`]);
     if (result.code === 0)
       return result.stdout;
-    if (result.code === 4 || /gh auth login|HTTP 401|bad credentials/i.test(result.stderr))
-      throw new GitHubNotice(`Run gh auth login on ${place.on ?? "this machine"}`);
-    throw new GitHubNotice("Offline");
+    throw new GitHubNotice(ghFailed(result.code, result.stderr, place.on));
   }
   async list(place) {
     const repos = await Promise.all(place.repositories.map(async ({ path, name }) => {
@@ -1348,6 +1344,14 @@ import { div as div3, svg as svg4 } from "gpui-kit";
 import { h_flex as h_flex2, v_flex } from "gpui-base";
 import { div as div2, svg as svg3 } from "gpui-kit";
 var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
+
+// apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
+var PULL_ICONS = {
+  open: "mods/vibest-agents/pull-request.svg",
+  draft: "mods/vibest-prs/pull-request-draft.svg",
+  merged: "mods/vibest-prs/git-merge.svg",
+  closed: "mods/vibest-prs/pull-request-closed.svg"
+};
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/view.ts
 var pullIcon = (t, state) => svg4(PULL_ICONS[state]).size(INLINE_ICON).flex_none().text_color(pullColor(t, state));

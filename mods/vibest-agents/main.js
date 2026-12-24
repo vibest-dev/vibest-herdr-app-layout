@@ -1,3 +1,387 @@
+// packages/schema/src/project-folder.ts
+var ProjectFolder = {
+  projects: "projects",
+  notes: "notes.md",
+  preferences: "preferences.md",
+  memory: "memory",
+  memoryIndex: "MEMORY.md",
+  artifacts: "artifacts",
+  sessions: "sessions",
+  codemode: "codemode"
+};
+var projectNotesPath = (directory) => `${directory.endsWith("/") ? directory.slice(0, -1) : directory}/${ProjectFolder.notes}`;
+
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
+var NOT_CONNECTED = "Not connected to vibest";
+var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var shownStatus = (s) => s.status === "unknown" && s.session.state === "running" ? "working" : s.status;
+var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
+var loginCommand = (environments, environment) => `vibest environment login ${sharesName(environments, environment) ? environment.environmentId : environment.name}`;
+var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var environmentDown = (state, environmentId) => {
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  return environment && environment.status !== "connected" ? environment.why ?? `${environment.name} is ${environment.status.replaceAll("_", " ")}` : null;
+};
+var isDisconnected = (state, environmentId) => environmentDown(state, environmentId) !== null;
+var environmentPlace = (state, environmentId) => {
+  if (environmentId === state.localEnvironmentId)
+    return { environmentId, label: null, machine: null };
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  if (!environment)
+    return { environmentId, label: environmentId, machine: undefined };
+  return {
+    environmentId,
+    label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
+    machine: hcMachine(environment)
+  };
+};
+var RANK = { blocked: 5, error: 4, done: 3, working: 2, idle: 1, unknown: 0 };
+var loudest = (statuses) => statuses.reduce((best, status) => status !== "unknown" && RANK[status] > RANK[best] ? status : best, "idle");
+var STATUS_LABEL = {
+  idle: null,
+  working: "Working",
+  blocked: "Needs you",
+  done: "Done",
+  error: "Error",
+  unknown: null
+};
+var statusLabel = (status) => STATUS_LABEL[status] ?? "Idle";
+var STATUS_TONE = {
+  idle: "idle",
+  working: "working",
+  blocked: "blocked",
+  done: "done",
+  error: "blocked",
+  unknown: "unknown"
+};
+var BUSY = {
+  idle: false,
+  working: true,
+  blocked: true,
+  done: false,
+  error: false,
+  unknown: false
+};
+var isBusy = (status) => BUSY[status];
+var relativeTime = (at, now) => {
+  if (at === null)
+    return "";
+  const minutes = Math.floor(Math.max(0, now - at) / 60000);
+  if (minutes < 1)
+    return "now";
+  if (minutes < 60)
+    return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+};
+
+// packages/state/src/project-status.ts
+var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
+
+// packages/state/src/project-focus.ts
+var mergeIssues = (own, updates) => {
+  const newer = updates.filter((update) => own.every((each) => each.issueId !== update.issueId || each.updatedAt < update.updatedAt));
+  return newer.length === 0 ? own : [...own.filter((each) => !newer.some((update) => update.issueId === each.issueId)), ...newer];
+};
+var URGENCY = {
+  idle: 0,
+  working: 1,
+  blocked: 2,
+  done: 0,
+  error: 2,
+  unknown: 0
+};
+var urgency = (card) => URGENCY[shownStatus(card.session)];
+var byUrgencyThenRecent = (a, b) => urgency(b) - urgency(a) || (b.session.session.activeAt ?? 0) - (a.session.session.activeAt ?? 0);
+var projectRows = (group) => (group?.sessions ?? []).map((session) => ({ session, depth: 0 }));
+var agentCards = (rows, issues) => {
+  const names = new Map(rows.map((row) => [sessionKey(row.session.session), row.session.session.title]));
+  const cards = rows.map(({ session }) => ({
+    session,
+    startedBy: session.parent === null ? null : names.get(sessionKey({ environmentId: session.session.environmentId, sessionId: session.parent })) ?? null,
+    role: session.session.agent === "" || session.session.agent.toLowerCase() === session.session.title.toLowerCase() ? null : session.session.agent,
+    issues: issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session)))
+  }));
+  const active = cards.filter((card) => isBusy(shownStatus(card.session)));
+  const finished = cards.filter((card) => !active.includes(card));
+  return { active: active.sort(byUrgencyThenRecent), finished: finished.sort(byUrgencyThenRecent) };
+};
+var issueRef = (card) => card.issues.map((issue) => `I-${issue.number}`).join(" ");
+var waitsForYou = (status) => status === "blocked" || status === "error";
+var headlineOf = (status, needsYou, toReview, working) => {
+  if (waitsForYou(status))
+    return `${needsYou} waiting for you`;
+  if (toReview > 0)
+    return `Nothing is waiting for you. ${toReview} to review`;
+  return working > 0 ? `Nothing needs you. ${working} working` : "Nothing needs you";
+};
+var agentItem = (card, title) => ({
+  id: sessionKey(card.session.session),
+  kind: "session",
+  title,
+  detail: issueRef(card),
+  session: card.session
+});
+var focusOfStatus = {
+  idle: null,
+  working: "working",
+  blocked: "stuck",
+  done: null,
+  error: "stuck",
+  unknown: null
+};
+var focusOf = (cards, issues, attention) => {
+  const all = [...cards.active, ...cards.finished];
+  const open = attention.filter((ask) => ask.resolvedAt === null);
+  const status = projectStatus(all.map((card) => card.session), open.length);
+  const asks = (card, ask) => ask.sessionId !== null && sameSession({ environmentId: ask.environmentId, sessionId: ask.sessionId }, card.session.session);
+  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && !open.some((ask) => asks(card, ask));
+  const asked = open.map((ask) => {
+    const session = all.find((card) => asks(card, ask))?.session ?? null;
+    return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
+  });
+  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [agentItem(card, `${card.session.session.title} is waiting for you`)] : []);
+  const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
+    {
+      id: issue.issueId,
+      title: `I-${issue.number} ${issue.title}`,
+      detail: "In review",
+      kind: "issue",
+      session: all.find((card) => card.issues.includes(issue))?.session ?? null
+    }
+  ] : []);
+  const working = all.flatMap((card) => quiet(card, "working") ? [agentItem(card, card.session.session.title)] : []);
+  const needsYou = [...asked, ...stuck];
+  const toReview = inReview;
+  return {
+    status,
+    needsYou,
+    toReview,
+    working,
+    headline: headlineOf(status, needsYou.length, toReview.length, working.length)
+  };
+};
+var ISSUE_ORDER = [
+  "in_review",
+  "blocked",
+  "in_progress",
+  "todo",
+  "backlog",
+  "done",
+  "canceled"
+];
+var ISSUE_LABELS = {
+  backlog: "Backlog",
+  todo: "Todo",
+  in_progress: "In progress",
+  in_review: "In review",
+  blocked: "Blocked",
+  done: "Done",
+  canceled: "Canceled"
+};
+var issueLabel = (status) => ISSUE_LABELS[status];
+var isClosedIssue = (status) => status === "done" || status === "canceled";
+var openIssueCount = (issues) => issues.filter((issue) => !isClosedIssue(issue.status)).length;
+var firstBranch = (branch) => {
+  const [first = "", ...rest] = branch.split(",").map((b) => b.trim());
+  return rest.length > 0 ? `${first} +${rest.length}` : first;
+};
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var pendingEnvironments = (state, lists) => {
+  if (state.note !== "" || state.localEnvironmentId === null)
+    return null;
+  const pending = new Set([state.localEnvironmentId, ...state.environments.map((e) => e.environmentId)]);
+  for (const list of lists)
+    pending.delete(list.environmentId);
+  return pending;
+};
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// packages/state/src/panel-data.ts
+var loadedBundle = (bundle, snap, now) => ({
+  ...bundle,
+  loading: false,
+  issues: snap.issues,
+  info: snap.info,
+  notes: snap.notes,
+  loadFailed: false,
+  loadedAt: now
+});
+var withIssueUpdates = (bundle, updates) => {
+  const issues = mergeIssues(bundle.issues, updates);
+  return issues === bundle.issues ? bundle : { ...bundle, issues };
+};
+var withFeedIssues = (bundle, projectId, updates) => bundle === null || projectId === undefined ? bundle : withIssueUpdates(bundle, updates.filter((issue) => issue.projectId === projectId && issue.environmentId === bundle.environmentId));
+var steadyAgents = (rows, issues) => {
+  const { active, finished } = agentCards(rows, issues);
+  return [...active, ...finished].sort(({ session: { session: a } }, { session: { session: b } }) => b.createdAt - a.createdAt || a.sessionId.localeCompare(b.sessionId));
+};
+var artifactFile = (folder, rel, machine, label) => ({
+  project: { directory: folder.directory, label },
+  path: `${folder.artifacts}/${rel}`,
+  on: machine
+});
+var failedBundle = (bundle) => ({
+  ...bundle,
+  loading: false,
+  loadFailed: true
+});
+var mayRead = (state, lists, member) => {
+  const { environmentId } = member;
+  const pending = pendingEnvironments(state, lists);
+  const unreachable = state.environments.some((e) => e.environmentId === environmentId && e.status !== "connected" && e.status !== "connecting");
+  return pending !== null && (unreachable || !pending.has(environmentId)) && state.projects.some((p) => p.project.projectId === member.project.project.projectId && p.environmentId === environmentId);
+};
+var NO_PROJECT = "No vibest project selected.";
+var LOADING = "Loading…";
+var ISSUES_NOT_LOADED = "Couldn't load issues";
+var overviewUnknown = (member, bundle) => {
+  if (member === null)
+    return NO_PROJECT;
+  return bundle === null || bundle.loadedAt === 0 && !bundle.loadFailed ? LOADING : "";
+};
+var issueTone = (status) => `issue_${status}`;
+var isHttpUrl = (ref) => /^https?:\/\//i.test(ref.trim());
+var artifactRelPath = (ref) => {
+  const trimmed = ref.trim();
+  if (trimmed === "" || isHttpUrl(trimmed))
+    return null;
+  const normalized = trimmed.replace(/^\.\//, "");
+  const artifacts = `${ProjectFolder.artifacts}/`;
+  if (!normalized.startsWith(artifacts))
+    return null;
+  const rel = normalized.slice(artifacts.length);
+  return rel === "" ? null : rel;
+};
+var focusCardTarget = (item) => item.session?.address ? item.session : item.kind === "issue" ? "issues" : null;
+var environmentNote = (environments, m) => m.status === "needs_login" ? `${m.name} needs a login: run ${loginCommand(environments, m)}` : [m.name, m.status.replaceAll("_", " "), m.why ?? ""].filter((part) => part !== "").join(" · ");
+var projectOfflineEnvironments = (group, environments) => {
+  if (!group)
+    return [];
+  return environments.filter((m) => m.status !== "connected" && group.members.some((member) => member.environmentId === m.environmentId));
+};
+
+// packages/state/src/panel-file.ts
+var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+var fileName = (path) => path.split("/").pop() || path;
+
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => tab !== PINNED_TAB)
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+var closeTab = (open, tab) => {
+  const at = open.indexOf(tab);
+  if (at < 0 || open.length < 2 || tab === PINNED_TAB)
+    return { open, next: null };
+  const rest = open.filter((other) => other !== tab);
+  return { open: rest, next: rest[Math.min(at, rest.length - 1)] ?? null };
+};
+
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var projectPanel = (panels, key) => {
+  const saved = panels[key];
+  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+};
+var patchPanel = (panels, key, patch) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key), ...patch }
+});
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var openItem = (state, item, keep = false) => {
+  if (isPanelTab(item))
+    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
+  const { files, preview } = state;
+  const existing = files.find((file) => sameFile(file, item));
+  if (existing)
+    return {
+      ...state,
+      active: item,
+      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      preview: keep && sameFile(item, preview) ? null : preview
+    };
+  return {
+    ...state,
+    active: item,
+    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
+    preview: keep ? preview : item
+  };
+};
+var closeItem = (state, item) => {
+  if (isPanelTab(item)) {
+    const { open, next } = closeTab(state.open, item);
+    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
+  }
+  const at = state.files.findIndex((file) => sameFile(file, item));
+  const files = state.files.filter((file) => !sameFile(file, item));
+  const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
+  if (!sameFile(item, visibleDoc(state)))
+    return rest;
+  const next = files[Math.min(at, files.length - 1)];
+  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/index.ts
 import { View } from "gpui-kit";
 import { checking as checking2, nextCommand, panes as panes3 } from "herdr";
@@ -70,76 +454,7 @@ var updatePanelFocus = (current, mod, focused) => {
 var keepsPanelFocus = (mode) => panelVisibility(mode)[RIGHT_PANEL];
 var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 
-// packages/state/src/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
-var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var shownStatus = (s) => s.status === "unknown" && s.session.state === "running" ? "working" : s.status;
-var runningInHc = (s) => s.session.terminal?.runtime === "hc";
-var loginCommand = (environmentId) => `vibest environment login ${environmentId}`;
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
-var environmentDown = (state, environmentId) => {
-  const environment = state.environments.find((each) => each.environmentId === environmentId);
-  return environment && environment.status !== "connected" ? environment.why ?? `${environment.name} is ${environment.status.replaceAll("_", " ")}` : null;
-};
-var isDisconnected = (state, environmentId) => environmentDown(state, environmentId) !== null;
-var environmentPlace = (state, environmentId) => {
-  if (environmentId === state.localEnvironmentId)
-    return { environmentId, label: null, machine: null };
-  const environment = state.environments.find((each) => each.environmentId === environmentId);
-  if (!environment)
-    return { environmentId, label: environmentId, machine: undefined };
-  const duplicate = state.environments.some((each) => each.environmentId !== environmentId && each.name === environment.name);
-  return {
-    environmentId,
-    label: duplicate ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
-  };
-};
-var RANK = { blocked: 5, error: 4, done: 3, working: 2, idle: 1, unknown: 0 };
-var loudest = (statuses) => statuses.reduce((best, status) => status !== "unknown" && RANK[status] > RANK[best] ? status : best, "idle");
-var STATUS_LABEL = {
-  idle: null,
-  working: "Working",
-  blocked: "Needs you",
-  done: "Done",
-  error: "Error",
-  unknown: null
-};
-var statusLabel = (status) => STATUS_LABEL[status] ?? "Idle";
-var STATUS_TONE = {
-  idle: "idle",
-  working: "working",
-  blocked: "blocked",
-  done: "done",
-  error: "blocked",
-  unknown: "unknown"
-};
-var BUSY = {
-  idle: false,
-  working: true,
-  blocked: true,
-  done: false,
-  error: false,
-  unknown: false
-};
-var isBusy = (status) => BUSY[status];
-var relativeTime = (at, now) => {
-  if (at === null)
-    return "";
-  const minutes = Math.floor(Math.max(0, now - at) / 60000);
-  if (minutes < 1)
-    return "now";
-  if (minutes < 60)
-    return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-tabs.ts
+// packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
 var EMPTY_PROJECT_TABS = { byProject: {} };
@@ -282,6 +597,11 @@ var VIEW = {
   hubCounts: jsonSlot("vibest.hub-counts", noCounts),
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
+  vibestdVersion: {
+    key: "vibest.vibestd-version",
+    parse: text,
+    serialize: (value) => value
+  },
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -332,95 +652,6 @@ var clearPanelFocus = () => {
 };
 var markPanelClosedNow = () => {
   setShared(CLOSED_AT_KEY, String(Date.now()));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/file-view.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
-var fileName = (path) => path.split("/").pop() || path;
-
-// apps/vibest-herdr-app-layout/src/shared/panel-tab-list.ts
-var PINNED_TAB = "overview";
-var ALL_TABS = [
-  "overview",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-var closeTab = (open, tab) => {
-  const at = open.indexOf(tab);
-  if (at < 0 || open.length < 2 || tab === PINNED_TAB)
-    return { open, next: null };
-  const rest = open.filter((other) => other !== tab);
-  return { open: rest, next: rest[Math.min(at, rest.length - 1)] ?? null };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-state.ts
-var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
-};
-var patchPanel = (panels, key, patch) => ({
-  ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
-});
-var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
-var openItem = (state, item, keep = false) => {
-  if (isPanelTab(item))
-    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
-  const { files, preview } = state;
-  const existing = files.find((file) => sameFile(file, item));
-  if (existing)
-    return {
-      ...state,
-      active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
-      preview: keep && sameFile(item, preview) ? null : preview
-    };
-  return {
-    ...state,
-    active: item,
-    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
-    preview: keep ? preview : item
-  };
-};
-var closeItem = (state, item) => {
-  if (isPanelTab(item)) {
-    const { open, next } = closeTab(state.open, item);
-    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
-  }
-  const at = state.files.findIndex((file) => sameFile(file, item));
-  const files = state.files.filter((file) => !sameFile(file, item));
-  const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleDoc(state)))
-    return rest;
-  const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -655,6 +886,7 @@ var viewState = {
   hubCounts: kept(VIEW.hubCounts),
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
@@ -668,58 +900,6 @@ var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestS
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
-
-// packages/schema/src/project-folder.ts
-var ProjectFolder = {
-  projects: "projects",
-  notes: "notes.md",
-  preferences: "preferences.md",
-  memory: "memory",
-  memoryIndex: "MEMORY.md",
-  artifacts: "artifacts",
-  sessions: "sessions",
-  codemode: "codemode"
-};
-var projectNotesPath = (directory) => `${directory.endsWith("/") ? directory.slice(0, -1) : directory}/${ProjectFolder.notes}`;
-
-// packages/state/src/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// packages/state/src/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var pendingEnvironments = (state, lists) => {
-  if (state.note !== "" || state.localEnvironmentId === null)
-    return null;
-  const pending = new Set([state.localEnvironmentId, ...state.environments.map((e) => e.environmentId)]);
-  for (const list of lists)
-    pending.delete(list.environmentId);
-  return pending;
-};
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/http-client.ts
@@ -872,7 +1052,7 @@ var HEADERS = [
     grammar: "path",
     forwarded: true,
     tcp: false,
-    description: "The caller's folder as raw UTF-8 bytes, not percent-encoded"
+    description: "The caller's folder, an absolute path as raw UTF-8 bytes, not percent-encoded; a user's call without vibest-project-id is about the project registered for it"
   },
   {
     name: ENVIRONMENT_ID_HEADER,
@@ -1204,78 +1384,7 @@ var themeColors = () => {
   return colors;
 };
 
-// apps/vibest-herdr-app-layout/src/shared/git-read.ts
-import { exec } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/changed-files.ts
-var statusOf = (letter) => letter === "A" || letter === "D" || letter === "U" ? letter : "M";
-var statOf = (a, d) => ({ add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
-var newFileStat = (numstat) => {
-  const [a = "", d = ""] = numstat.split("\t");
-  return statOf(a, d);
-};
-var changedFiles = (nameStatus, numstat, untracked) => {
-  const stats = new Map;
-  for (const entry of numstat.split("\x00")) {
-    const [a = "", d = "", ...parts] = entry.split("\t");
-    if (parts.length > 0)
-      stats.set(parts.join("\t"), statOf(a, d));
-  }
-  const fields = nameStatus.split("\x00");
-  const files = [];
-  for (let i = 0;i + 1 < fields.length; i += 2) {
-    const path = fields[i + 1];
-    const stat = stats.get(path) ?? { add: 0, del: 0, binary: false };
-    files.push({ path, status: statusOf(fields[i].charAt(0)), ...stat, fresh: false });
-  }
-  for (const { path, stat } of untracked) {
-    files.push({ path, status: "A", ...stat, fresh: true });
-  }
-  return files.sort((a, b) => a.path.localeCompare(b.path));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/git-read.ts
-var READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
-var git = async (cwd, on, args) => {
-  const r = await exec("git", [...READ, ...args], { cwd, on });
-  if (r.code !== 0)
-    throw new Error(r.stderr);
-  return r.stdout;
-};
-var readChanged = async (path, on, against, untracked) => {
-  const [names, stats, others] = await Promise.all([
-    git(path, on, ["diff", ...against, "--name-status", "-z", "--no-renames", "--"]),
-    git(path, on, ["diff", ...against, "--numstat", "-z", "--no-renames", "--"]),
-    untracked ? git(path, on, ["ls-files", "--others", "--exclude-standard", "-z"]) : ""
-  ]);
-  const fresh = await Promise.all(others.split("\x00").filter(Boolean).map(async (file) => {
-    const stat = await exec("git", [...READ, "diff", "--no-index", "--numstat", "--", "/dev/null", file], {
-      cwd: path,
-      on
-    });
-    return { path: file, stat: newFileStat(stat.stdout) };
-  }));
-  return changedFiles(names, stats, fresh);
-};
-
-// apps/vibest-herdr-app-layout/src/shared/git-refs.ts
-var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
-var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
-var compareBase = (forEachRef) => {
-  const refs = new Map(forEachRef.split(`
-`).filter(Boolean).map((line) => {
-    const [name = "", target = ""] = line.split("\t");
-    return [name, target];
-  }));
-  if (refs.has(BASE_REFS[0]))
-    return shortRef(BASE_REFS[0]);
-  const remoteDefault = refs.get(BASE_REFS[1]);
-  if (remoteDefault)
-    return shortRef(remoteDefault);
-  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/context-data.ts
+// packages/state/src/branch.ts
 var parseStatus = (porcelain) => {
   const lines = porcelain.split(`
 `).filter(Boolean);
@@ -1308,6 +1417,75 @@ var syncLabel = (c) => {
   const upstream = c.upstream !== null ? arrows || "synced" : c.branch !== null ? "no upstream" : "";
   const base = c.base === null || c.commits === 0 ? "" : `${c.commits} ahead of ${c.base}`;
   return [upstream, base].filter(Boolean).join(" · ");
+};
+
+// packages/state/src/git-refs.ts
+var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
+var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
+var compareBase = (forEachRef) => {
+  const refs = new Map(forEachRef.split(`
+`).filter(Boolean).map((line) => {
+    const [name = "", target = ""] = line.split("\t");
+    return [name, target];
+  }));
+  if (refs.has(BASE_REFS[0]))
+    return shortRef(BASE_REFS[0]);
+  const remoteDefault = refs.get(BASE_REFS[1]);
+  if (remoteDefault)
+    return shortRef(remoteDefault);
+  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
+};
+
+// packages/state/src/changed-files.ts
+var statusOf = (letter) => letter === "A" || letter === "D" || letter === "U" ? letter : "M";
+var statOf = (a, d) => ({ add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
+var newFileStat = (numstat) => {
+  const [a = "", d = ""] = numstat.split("\t");
+  return statOf(a, d);
+};
+var changedFiles = (nameStatus, numstat, untracked) => {
+  const stats = new Map;
+  for (const entry of numstat.split("\x00")) {
+    const [a = "", d = "", ...parts] = entry.split("\t");
+    if (parts.length > 0)
+      stats.set(parts.join("\t"), statOf(a, d));
+  }
+  const fields = nameStatus.split("\x00");
+  const files = [];
+  for (let i = 0;i + 1 < fields.length; i += 2) {
+    const path = fields[i + 1];
+    const stat = stats.get(path) ?? { add: 0, del: 0, binary: false };
+    files.push({ path, status: statusOf(fields[i].charAt(0)), ...stat, fresh: false });
+  }
+  for (const { path, stat } of untracked) {
+    files.push({ path, status: "A", ...stat, fresh: true });
+  }
+  return files.sort((a, b) => a.path.localeCompare(b.path));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/git-read.ts
+import { exec } from "herdr";
+var READ = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false"];
+var git = async (cwd, on, args) => {
+  const r = await exec("git", [...READ, ...args], { cwd, on });
+  if (r.code !== 0)
+    throw new Error(r.stderr);
+  return r.stdout;
+};
+var readChanged = async (path, on, against, untracked) => {
+  const [names, stats, others] = await Promise.all([
+    git(path, on, ["diff", ...against, "--name-status", "-z", "--no-renames", "--"]),
+    git(path, on, ["diff", ...against, "--numstat", "-z", "--no-renames", "--"]),
+    untracked ? git(path, on, ["ls-files", "--others", "--exclude-standard", "-z"]) : ""
+  ]);
+  const fresh = await Promise.all(others.split("\x00").filter(Boolean).map(async (file) => {
+    const stat = await exec("git", [...READ, "diff", "--no-index", "--numstat", "--", "/dev/null", file], {
+      cwd: path,
+      on
+    });
+    return { path: file, stat: newFileStat(stat.stdout) };
+  }));
+  return changedFiles(names, stats, fresh);
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/context.ts
@@ -1359,259 +1537,13 @@ class WorkContextState {
   }
 }
 
-// packages/state/src/project-status.ts
-var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
-
-// packages/state/src/project-focus.ts
-var mergeIssues = (own, updates) => {
-  const newer = updates.filter((update) => own.every((each) => each.issueId !== update.issueId || each.updatedAt < update.updatedAt));
-  return newer.length === 0 ? own : [...own.filter((each) => !newer.some((update) => update.issueId === each.issueId)), ...newer];
-};
-var URGENCY = {
-  idle: 0,
-  working: 1,
-  blocked: 2,
-  done: 0,
-  error: 2,
-  unknown: 0
-};
-var urgency = (card) => URGENCY[shownStatus(card.session)];
-var byUrgencyThenRecent = (a, b) => urgency(b) - urgency(a) || (b.session.session.activeAt ?? 0) - (a.session.session.activeAt ?? 0);
-var projectRows = (group) => (group?.sessions ?? []).map((session) => ({ session, depth: 0 }));
-var agentCards = (rows, issues) => {
-  const names = new Map(rows.map((row) => [sessionKey(row.session.session), row.session.session.title]));
-  const cards = rows.map(({ session }) => ({
-    session,
-    startedBy: session.parent === null ? null : names.get(sessionKey({ environmentId: session.session.environmentId, sessionId: session.parent })) ?? null,
-    role: session.session.agent === "" || session.session.agent.toLowerCase() === session.session.title.toLowerCase() ? null : session.session.agent,
-    issues: issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session)))
-  }));
-  const active = cards.filter((card) => isBusy(shownStatus(card.session)));
-  const finished = cards.filter((card) => !active.includes(card));
-  return { active: active.sort(byUrgencyThenRecent), finished: finished.sort(byUrgencyThenRecent) };
-};
-var issueRef = (card) => card.issues.map((issue) => `I-${issue.number}`).join(" ");
-var waitsForYou = (status) => status === "blocked" || status === "error";
-var headlineOf = (status, needsYou, toReview, working) => {
-  if (waitsForYou(status))
-    return `${needsYou} waiting for you`;
-  if (toReview > 0)
-    return `Nothing is waiting for you. ${toReview} to review`;
-  return working > 0 ? `Nothing needs you. ${working} working` : "Nothing needs you";
-};
-var agentItem = (card, title) => ({
-  id: sessionKey(card.session.session),
-  kind: "session",
-  title,
-  detail: issueRef(card),
-  session: card.session
-});
-var focusOfStatus = {
-  idle: null,
-  working: "working",
-  blocked: "stuck",
-  done: null,
-  error: "stuck",
-  unknown: null
-};
-var focusOf = (cards, issues, attention) => {
-  const all = [...cards.active, ...cards.finished];
-  const open = attention.filter((ask) => ask.resolvedAt === null);
-  const status = projectStatus(all.map((card) => card.session), open.length);
-  const asks = (card, ask) => ask.sessionId !== null && sameSession({ environmentId: ask.environmentId, sessionId: ask.sessionId }, card.session.session);
-  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && !open.some((ask) => asks(card, ask));
-  const asked = open.map((ask) => {
-    const session = all.find((card) => asks(card, ask))?.session ?? null;
-    return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
-  });
-  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [agentItem(card, `${card.session.session.title} is waiting for you`)] : []);
-  const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
-    {
-      id: issue.issueId,
-      title: `I-${issue.number} ${issue.title}`,
-      detail: "In review",
-      kind: "issue",
-      session: all.find((card) => card.issues.includes(issue))?.session ?? null
-    }
-  ] : []);
-  const working = all.flatMap((card) => quiet(card, "working") ? [agentItem(card, card.session.session.title)] : []);
-  const needsYou = [...asked, ...stuck];
-  const toReview = inReview;
-  return {
-    status,
-    needsYou,
-    toReview,
-    working,
-    headline: headlineOf(status, needsYou.length, toReview.length, working.length)
-  };
-};
-var ISSUE_ORDER = [
-  "in_review",
-  "blocked",
-  "in_progress",
-  "todo",
-  "backlog",
-  "done",
-  "canceled"
-];
-var ISSUE_LABELS = {
-  backlog: "Backlog",
-  todo: "Todo",
-  in_progress: "In progress",
-  in_review: "In review",
-  blocked: "Blocked",
-  done: "Done",
-  canceled: "Canceled"
-};
-var issueLabel = (status) => ISSUE_LABELS[status];
-var isClosedIssue = (status) => status === "done" || status === "canceled";
-var openIssueCount = (issues) => issues.filter((issue) => !isClosedIssue(issue.status)).length;
-var firstBranch = (branch) => {
-  const [first = "", ...rest] = branch.split(",").map((b) => b.trim());
-  return rest.length > 0 ? `${first} +${rest.length}` : first;
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-state.ts
-import { InputState, ScrollHandle } from "gpui-base";
-import { notify, readTextFile as readTextFile2 } from "herdr";
-
-// packages/schema/src/text.ts
-var MARK = "…";
-var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
-var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
-var cap = (items, max) => ({
-  shown: items.slice(0, max),
-  more: Math.max(0, items.length - max)
-});
-
-// apps/vibest-herdr-app-layout/src/shared/file-editor.ts
-import { EditorState, TextView, v_flex } from "gpui-base";
-import { theme as theme2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/text-size.ts
-import { settings } from "herdr";
-var SECTION = 13;
-var BODY = 14;
-var META = 12;
-
-// apps/vibest-herdr-app-layout/src/shared/file-editor.ts
-var markdownView = (id, text, color, size) => v_flex().id(`${id}-scroll`).size_full().min_h(0).overflow_y_scrollbar().px(20).py(16).text_size(size).text_color(color).child(TextView.markdown(id, text).selectable(true));
-var isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
-var LANG = new Map([
-  ["ts", "js"],
-  ["tsx", "js"],
-  ["mts", "js"],
-  ["cts", "js"],
-  ["jsx", "js"],
-  ["mjs", "js"],
-  ["cjs", "js"],
-  ["toml", "yaml"],
-  ["yml", "yaml"],
-  ["jsonc", "json"],
-  ["svelte", "html"],
-  ["vue", "html"],
-  ["md", "markdown"],
-  ["markdown", "markdown"],
-  ["mdx", "markdown"],
-  ["zsh", "bash"],
-  ["sh", "bash"]
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/control-name.ts
-var controlName = (action, target, environment) => {
-  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
-  return environment ? `${name} on ${environment}` : name;
-};
-var withControlNames = (rows, title) => {
-  const totals = new Map;
-  const seen = new Map;
-  const names = rows.map(title);
-  for (const name of names)
-    totals.set(name, (totals.get(name) ?? 0) + 1);
-  return rows.map((row, index) => {
-    const name = names[index];
-    const ordinal = (seen.get(name) ?? 0) + 1;
-    seen.set(name, ordinal);
-    return { ...row, controlName: totals.get(name) === 1 ? name : `${name} (${ordinal})` };
-  });
-};
-var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
-var sessionName = (session, label) => {
-  const title = session.title === session.sessionId ? "Untitled session" : session.title;
-  return controlName(title, undefined, placeLabel(session.environmentId, label));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/github-pull.ts
+// packages/state/src/github-pull.ts
 var githubPull = (url) => {
   const match = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(url);
   return match ? { repository: match[1].toLowerCase(), number: match[2] } : null;
 };
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/panel-data.ts
-var loadedBundle = (bundle, snap, now) => ({
-  ...bundle,
-  loading: false,
-  issues: snap.issues,
-  info: snap.info,
-  notes: snap.notes,
-  loadFailed: false,
-  loadedAt: now
-});
-var withIssueUpdates = (bundle, updates) => {
-  const issues = mergeIssues(bundle.issues, updates);
-  return issues === bundle.issues ? bundle : { ...bundle, issues };
-};
-var withFeedIssues = (bundle, projectId, updates) => bundle === null || projectId === undefined ? bundle : withIssueUpdates(bundle, updates.filter((issue) => issue.projectId === projectId && issue.environmentId === bundle.environmentId));
-var steadyAgents = (rows, issues) => {
-  const { active, finished } = agentCards(rows, issues);
-  return [...active, ...finished].sort(({ session: { session: a } }, { session: { session: b } }) => b.createdAt - a.createdAt || a.sessionId.localeCompare(b.sessionId));
-};
-var artifactFile = (folder, rel, machine, label) => ({
-  project: { directory: folder.directory, label },
-  path: `${folder.artifacts}/${rel}`,
-  on: machine
-});
-var failedBundle = (bundle) => ({
-  ...bundle,
-  loading: false,
-  loadFailed: true
-});
-var mayRead = (state, lists, member) => {
-  const { environmentId } = member;
-  const pending = pendingEnvironments(state, lists);
-  const unreachable = state.environments.some((e) => e.environmentId === environmentId && e.status !== "connected" && e.status !== "connecting");
-  return pending !== null && (unreachable || !pending.has(environmentId)) && state.projects.some((p) => p.project.projectId === member.project.project.projectId && p.environmentId === environmentId);
-};
-var NO_PROJECT = "No vibest project selected.";
-var LOADING = "Loading…";
-var ISSUES_NOT_LOADED = "Couldn't load issues";
-var overviewUnknown = (member, bundle) => {
-  if (member === null)
-    return NO_PROJECT;
-  return bundle === null || bundle.loadedAt === 0 && !bundle.loadFailed ? LOADING : "";
-};
-var issueTone = (status) => `issue_${status}`;
-var isHttpUrl = (ref) => /^https?:\/\//i.test(ref.trim());
-var artifactRelPath = (ref) => {
-  const trimmed = ref.trim();
-  if (trimmed === "" || isHttpUrl(trimmed))
-    return null;
-  const normalized = trimmed.replace(/^\.\//, "");
-  const artifacts = `${ProjectFolder.artifacts}/`;
-  if (!normalized.startsWith(artifacts))
-    return null;
-  const rel = normalized.slice(artifacts.length);
-  return rel === "" ? null : rel;
-};
-var focusCardTarget = (item) => item.session?.address ? item.session : item.kind === "issue" ? "issues" : null;
-var environmentNote = (m) => m.status === "needs_login" ? `${m.name} needs a login: run ${loginCommand(m.environmentId)}` : [m.name, m.status.replaceAll("_", " "), m.why ?? ""].filter((part) => part !== "").join(" · ");
-var projectOfflineEnvironments = (group, environments) => {
-  if (!group)
-    return [];
-  return environments.filter((m) => m.status !== "connected" && group.members.some((member) => member.environmentId === m.environmentId));
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-data.ts
+// packages/state/src/issues.ts
 var artifactHeading = (text) => /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(text)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim() ?? "";
 var issueRow = (issue, links, mark) => {
   const title = mark(issue.title);
@@ -1620,7 +1552,7 @@ var issueRow = (issue, links, mark) => {
     const rel = artifactRelPath(ref);
     if (rel !== null) {
       chips.push({
-        controlName: controlName("Open artifact", rel),
+        name: `Open artifact ${rel}`,
         label: mark(links.headings.get(rel) || rel.split("/").pop() || rel),
         target: { type: "file", rel }
       });
@@ -1628,7 +1560,7 @@ var issueRow = (issue, links, mark) => {
       const number = githubPull(ref)?.number;
       const label = number ? "#" + number : ref;
       chips.push({
-        controlName: controlName(number ? "Open pull request" : "Open link", label),
+        name: `${number ? "Open pull request" : "Open link"} ${label}`,
         label: mark(label),
         target: { type: number ? "pr" : "url", url: ref }
       });
@@ -1647,9 +1579,9 @@ var issueRow = (issue, links, mark) => {
       subtitle = state;
     const name = session?.session.title || past?.title;
     const note = session || !past ? undefined : past.state === "archived" ? "This session is archived." : "This session is stopped. Send it a message with vibest send to resume it.";
-    const subject = sessionName({ ...ref, title: name || ref.sessionId });
+    const subject = name && name !== ref.sessionId ? name : "Untitled session";
     chips.push({
-      controlName: controlName(note ? "Session details" : "Open session", subject),
+      name: `${note ? "Session details" : "Open session"} ${subject}`,
       label: mark(name ? state + " · " + name : "Session"),
       target: { type: "session", session },
       note
@@ -1658,12 +1590,11 @@ var issueRow = (issue, links, mark) => {
   if (statuses.length)
     subtitle = statusLabel(loudest(statuses));
   const target = chips.find((c) => c.target.type === "file") ?? chips.find((c) => c.target.type === "pr") ?? chips.find((c) => c.target.type === "session" && c.target.session?.address);
-  const named = withControlNames(chips, (chip) => controlName(chip.controlName, `for I-${issue.number}`));
   return {
     issue,
     title,
     subtitle,
-    chips: named.map((chip) => chip.note ? { ...chip, controlName: `${chip.controlName}. ${chip.note}` } : chip),
+    chips,
     target: target?.target
   };
 };
@@ -1771,6 +1702,52 @@ var issueResults = (issues, links, filter) => {
   }
   return { groups, hits };
 };
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-state.ts
+import { InputState, ScrollHandle } from "gpui-base";
+import { notify, readTextFile as readTextFile2 } from "herdr";
+
+// packages/schema/src/text.ts
+var MARK = "…";
+var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
+var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
+var cap = (items, max) => ({
+  shown: items.slice(0, max),
+  more: Math.max(0, items.length - max)
+});
+
+// apps/vibest-herdr-app-layout/src/shared/file-editor.ts
+import { EditorState, TextView, v_flex } from "gpui-base";
+import { theme as theme2 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/text-size.ts
+import { settings } from "herdr";
+var SECTION = 13;
+var BODY = 14;
+var META = 12;
+
+// apps/vibest-herdr-app-layout/src/shared/file-editor.ts
+var markdownView = (id, text, color, size) => v_flex().id(`${id}-scroll`).size_full().min_h(0).overflow_y_scrollbar().px(20).py(16).text_size(size).text_color(color).child(TextView.markdown(id, text).selectable(true));
+var isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
+var LANG = new Map([
+  ["ts", "js"],
+  ["tsx", "js"],
+  ["mts", "js"],
+  ["cts", "js"],
+  ["jsx", "js"],
+  ["mjs", "js"],
+  ["cjs", "js"],
+  ["toml", "yaml"],
+  ["yml", "yaml"],
+  ["jsonc", "json"],
+  ["svelte", "html"],
+  ["vue", "html"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ["mdx", "markdown"],
+  ["zsh", "bash"],
+  ["sh", "bash"]
+]);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-state.ts
 class IssueState {
@@ -1901,22 +1878,7 @@ class IssueState {
   }
 }
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
-import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
-import { div as div2, svg as svg5 } from "gpui-kit";
-import { exec as exec2, readTextFile as readTextFile3 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/controls.ts
-import { Button, Tab } from "gpui-base";
-var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
-var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
-var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
-
-// apps/vibest-herdr-app-layout/src/shared/file-badge.ts
-import { h_flex as h_flex2 } from "gpui-base";
-import { svg as svg3 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/file-meta.ts
+// packages/state/src/file-meta.ts
 var libraryRoots = [
   ProjectFolder.notes,
   ProjectFolder.preferences,
@@ -1989,6 +1951,106 @@ var MARK_PRIORITY = new Map([
   ["A", 1]
 ]);
 var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo", ".next", ".cache", ".DS_Store"]);
+
+// packages/state/src/library.ts
+var libraryEntries = (output) => output.split(`
+`).flatMap((line) => {
+  const match = /^([df]) (\d+) (\d+) (.+)$/.exec(line);
+  return match ? [{ path: match[4], dir: match[1] === "d", size: Number(match[2]), modified: Number(match[3]) * 1000 }] : [];
+});
+var recentFiles = (entries) => cap(entries.filter((e) => !e.dir).sort((a, b) => b.modified - a.modified), 5).shown;
+var folderKey = (path) => `library:${path}`;
+var sortBy = (sort, column) => ({
+  column,
+  descending: sort.column === column ? !sort.descending : column !== "name"
+});
+var libraryRows = (entries, expanded, { column, descending }) => {
+  const children = new Map;
+  for (const entry of entries) {
+    const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+    const list = children.get(parent) ?? [];
+    list.push(entry);
+    children.set(parent, list);
+  }
+  const rows = [];
+  const visit = (path) => {
+    const list = children.get(path) ?? [];
+    list.sort((a, b) => {
+      if (a.dir !== b.dir)
+        return a.dir ? -1 : 1;
+      const delta = column === "name" || column === "size" && a.dir ? 0 : a[column] - b[column];
+      return (descending ? -1 : 1) * (delta || a.path.localeCompare(b.path));
+    });
+    for (const entry of list) {
+      rows.push(entry);
+      if (entry.dir && expanded.has(folderKey(entry.path)))
+        visit(entry.path);
+    }
+  };
+  visit("");
+  return rows;
+};
+var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var modifiedDate = (time) => {
+  const date = new Date(time);
+  return `${months[date.getMonth()]} ${date.getDate()}`;
+};
+var fileSize = (bytes) => {
+  if (bytes < 1024)
+    return `${bytes} B`;
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${["B", "KB", "MB", "GB"][unit]}`;
+};
+
+// packages/state/src/markdown.ts
+var markdownDocument = (text) => {
+  const header = /^---[ \t]*\r?\n([\s\S]*?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
+  const body = header ? text.slice(header[0].length) : text;
+  const title = /^title:[ \t]*(.+)$/im.exec(header?.[1] ?? "")?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(body)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+  return { body, title: title || heading };
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
+import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
+import { div as div2, svg as svg5 } from "gpui-kit";
+import { exec as exec2, readTextFile as readTextFile3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/controls.ts
+import { Button, Tab } from "gpui-base";
+
+// apps/vibest-herdr-app-layout/src/shared/control-name.ts
+var controlName = (action, target, environment) => {
+  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
+  return environment ? `${name} on ${environment}` : name;
+};
+var withControlNames = (rows, title) => {
+  const totals = new Map;
+  const seen = new Map;
+  const names = rows.map(title);
+  for (const name of names)
+    totals.set(name, (totals.get(name) ?? 0) + 1);
+  return rows.map((row, index) => {
+    const name = names[index];
+    const ordinal = (seen.get(name) ?? 0) + 1;
+    seen.set(name, ordinal);
+    return { ...row, controlName: totals.get(name) === 1 ? name : `${name} (${ordinal})` };
+  });
+};
+var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
+var sessionName = (session, label) => {
+  const title = session.title === session.sessionId ? "Untitled session" : session.title;
+  return controlName(title, undefined, placeLabel(session.environmentId, label));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/controls.ts
+var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
+var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
+var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
+
+// apps/vibest-herdr-app-layout/src/shared/file-badge.ts
+import { h_flex as h_flex2 } from "gpui-base";
+import { svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 import { svg as svg2 } from "gpui-kit";
@@ -2089,16 +2151,13 @@ var fileBadge = (t, nameOrPath, compact = false) => {
   return h_flex2().w(compact ? 26 : 28).h(compact ? 18 : 20).flex_none().items_center().justify_center().child(svg3("mods/files/file.svg").size(INLINE_ICON).flex_none().text_color(color));
 };
 
-// apps/vibest-herdr-app-layout/src/shared/markdown.ts
-var markdownDocument = (text) => {
-  const header = /^---[ \t]*\r?\n([\s\S]*?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
-  const body = header ? text.slice(header[0].length) : text;
-  const title = /^title:[ \t]*(.+)$/im.exec(header?.[1] ?? "")?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
-  const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(body)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
-  return { body, title: title || heading };
-};
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/panel-parts.ts
+import { svg as svg4 } from "gpui-kit";
+var statusIcon = (t, status, size = CHROME_ICON) => svg4(`mods/vibest-agents/status-${status}.svg`).size(size).flex_none().text_color(t[issueTone(status)] ?? t.muted);
+var paneText = (t, text) => readable("panel-note", text).p(PANEL_INSET).text_size(BODY).text_color(t.muted);
+var noProject = (t) => paneText(t, NO_PROJECT);
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library-data.ts
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
 var listLibrary = `set -e
 [ -e "$1" ] || exit 0
 cd "$1"
@@ -2112,62 +2171,6 @@ for path do
     fi
   fi
 done`;
-var libraryEntries = (output) => output.split(`
-`).flatMap((line) => {
-  const match = /^([df]) (\d+) (\d+) (.+)$/.exec(line);
-  return match ? [{ path: match[4], dir: match[1] === "d", size: Number(match[2]), modified: Number(match[3]) * 1000 }] : [];
-});
-var recentFiles = (entries) => cap(entries.filter((e) => !e.dir).sort((a, b) => b.modified - a.modified), 5).shown;
-var folderKey = (path) => `library:${path}`;
-var sortBy = (sort, column) => ({
-  column,
-  descending: sort.column === column ? !sort.descending : column !== "name"
-});
-var libraryRows = (entries, expanded, { column, descending }) => {
-  const children = new Map;
-  for (const entry of entries) {
-    const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
-    const list = children.get(parent) ?? [];
-    list.push(entry);
-    children.set(parent, list);
-  }
-  const rows = [];
-  const visit = (path) => {
-    const list = children.get(path) ?? [];
-    list.sort((a, b) => {
-      if (a.dir !== b.dir)
-        return a.dir ? -1 : 1;
-      const delta = column === "name" || column === "size" && a.dir ? 0 : a[column] - b[column];
-      return (descending ? -1 : 1) * (delta || a.path.localeCompare(b.path));
-    });
-    for (const entry of list) {
-      rows.push(entry);
-      if (entry.dir && expanded.has(folderKey(entry.path)))
-        visit(entry.path);
-    }
-  };
-  visit("");
-  return rows;
-};
-var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-var modifiedDate = (time) => {
-  const date = new Date(time);
-  return `${months[date.getMonth()]} ${date.getDate()}`;
-};
-var fileSize = (bytes) => {
-  if (bytes < 1024)
-    return `${bytes} B`;
-  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
-  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${["B", "KB", "MB", "GB"][unit]}`;
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/panel-parts.ts
-import { svg as svg4 } from "gpui-kit";
-var statusIcon = (t, status, size = CHROME_ICON) => svg4(`mods/vibest-agents/status-${status}.svg`).size(size).flex_none().text_color(t[issueTone(status)] ?? t.muted);
-var paneText = (t, text) => readable("panel-note", text).p(PANEL_INSET).text_size(BODY).text_color(t.muted);
-var noProject = (t) => paneText(t, NO_PROJECT);
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
 var thumbnails = async (where, entries) => {
   const previews = new Map;
   await Promise.all(recentFiles(entries).map(async (entry) => {
@@ -2344,12 +2347,15 @@ var agentsBody = (t, shown, bundle, state, now) => {
   const group = shown?.group;
   const rows = shown ? groupAgents(shown.group, shown.top) : [];
   const offline = projectOfflineEnvironments(group, state.environments);
-  return v_flex4().id("agents-list").role("list").flex_1().min_h(0).p(PANEL_INSET).gap(CARD_STACK_GAP).overflow_y_scrollbar().when(rows.length === 0, (el) => el.child(readable("agents-empty", group ? "No agents under this conversation." : "No vibest projects yet.").text_size(BODY).text_color(t.muted))).children(steadyAgents(rows, bundle?.issues ?? []).map((item) => agentCard(t, item, now, group))).children(offline.map((m) => div4().id(`offline-${m.environmentId}`).px(CARD_INSET_X).text_size(META).text_color(t.dim).truncate().child(environmentNote(m))));
+  return v_flex4().id("agents-list").role("list").flex_1().min_h(0).p(PANEL_INSET).gap(CARD_STACK_GAP).overflow_y_scrollbar().when(rows.length === 0, (el) => el.child(readable("agents-empty", group ? "No agents under this conversation." : "No vibest projects yet.").text_size(BODY).text_color(t.muted))).children(steadyAgents(rows, bundle?.issues ?? []).map((item) => agentCard(t, item, now, group))).children(offline.map((m) => div4().id(`offline-${m.environmentId}`).px(CARD_INSET_X).text_size(META).text_color(t.dim).truncate().child(environmentNote(state.environments, m))));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issues-panel.ts
 import { h_flex as h_flex6, Input as Input2, v_flex as v_flex6 } from "gpui-base";
 import { div as div6, svg as svg8 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-chips.ts
+var namedChips = ({ issue, chips }) => withControlNames(chips, (chip) => controlName(chip.name, `for I-${issue.number}`)).map((chip) => chip.note ? { ...chip, controlName: `${chip.controlName}. ${chip.note}` } : chip);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-menu.ts
 import { Checkbox, Input, Popover, v_flex as v_flex5 } from "gpui-base";
@@ -2445,7 +2451,7 @@ var issueCard = (t, row, ui) => {
   const issueName = `I-${issue.number}`;
   const name = controlName(issueName, issue.title);
   const label = v_flex6().flex_1().min_w(0).justify_center().text_size(BODY).when(closed, (el) => el.text_color(t.muted)).child((target ? div6() : button("title", name).role("label").tab_stop(false)).when(closed, (el) => el.line_through()).child(highlighted(t, title, state.match))).when(!!subtitle, (el) => el.child(readable("subtitle", subtitle).text_size(META).text_color(t.muted).truncate()));
-  const links = h_flex6().min_w(0).flex_wrap().gap(INLINE_GAP_TIGHT).when(!board, (el) => el.max_w_3_5().justify_end()).children(chips.map((link, i) => chip(t, "issue-chip-" + issue.issueId + "-" + i, link, ui)));
+  const links = h_flex6().min_w(0).flex_wrap().gap(INLINE_GAP_TIGHT).when(!board, (el) => el.max_w_3_5().justify_end()).children(namedChips(row).map((link, i) => chip(t, "issue-chip-" + issue.issueId + "-" + i, link, ui)));
   const body = h_flex6().items_center().gap(INLINE_GAP_TIGHT).child(issueStatus(t, state, issue)).child(editing ? div6().flex_1().min_w(0).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(Input2.new(state.rename).accessibility_label(controlName("Rename", issueName)).h(HEADING_HEIGHT).text_size(BODY).text_color(t.foreground)) : label).when(!editing && !board && chips.length > 0, (el) => el.child(links));
   const id = "issue-" + issue.issueId;
   const rowControl = target && !editing ? button(id, name).flex_col().items_stretch().cursor_pointer().on_click((_, cx) => open(target, ui, cx)) : v_flex6().id(id).role("group");
