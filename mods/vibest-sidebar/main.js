@@ -101,7 +101,19 @@ var NOT_CONNECTED = "Not connected to vibest";
 var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var shownStatus = (s) => s.status === "unknown" && s.session.state === "running" ? "working" : s.status;
+var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
+var shownStatus = ({ session, status }) => {
+  const live = status === "unknown" && session.state === "running" ? "working" : status;
+  if (session.needs === undefined)
+    return live;
+  if (session.needs === "answer")
+    return "blocked";
+  if (live === "working" || live === "blocked" || live === "error")
+    return live;
+  if (session.needs === "look")
+    return failureOf(session) === null ? "done" : "error";
+  return live === "done" ? "idle" : live;
+};
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 var runningAgents = (sessions, parent) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.session.parentSessionId === parent.sessionId).flatMap((s) => [...runningAgents(sessions, s.session), ...runningInHc(s) ? [s] : []]);
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
@@ -1234,6 +1246,7 @@ var ROUTES = routes({
   "session.get": ["GET", "/api/session/:sessionId"],
   "session.launch": ["POST", "/api/session/launch"],
   "session.list": ["GET", "/api/session"],
+  "session.markSeen": ["POST", "/api/session/:sessionId/mark-seen"],
   "session.status": ["GET", "/api/session/status"],
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]

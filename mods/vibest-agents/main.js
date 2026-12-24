@@ -18,7 +18,19 @@ var NOT_CONNECTED = "Not connected to vibest";
 var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
-var shownStatus = (s) => s.status === "unknown" && s.session.state === "running" ? "working" : s.status;
+var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
+var shownStatus = ({ session, status }) => {
+  const live = status === "unknown" && session.state === "running" ? "working" : status;
+  if (session.needs === undefined)
+    return live;
+  if (session.needs === "answer")
+    return "blocked";
+  if (live === "working" || live === "blocked" || live === "error")
+    return live;
+  if (session.needs === "look")
+    return failureOf(session) === null ? "done" : "error";
+  return live === "done" ? "idle" : live;
+};
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
 var loginCommand = (environments, environment) => `vibest environment login ${sharesName(environments, environment) ? environment.environmentId : environment.name}`;
@@ -127,6 +139,14 @@ var agentItem = (card, title) => ({
   detail: issueRef(card),
   session: card.session
 });
+var stuckItem = (card) => {
+  const { title } = card.session.session;
+  const reason = shownStatus(card.session) === "error" ? failureOf(card.session.session) : null;
+  if (reason === null)
+    return agentItem(card, `${title} is waiting for you`);
+  const item = agentItem(card, `${title} stopped with an error`);
+  return { ...item, detail: [reason, item.detail].filter((part) => part !== "").join(" · ") };
+};
 var focusOfStatus = {
   idle: null,
   working: "working",
@@ -145,7 +165,7 @@ var focusOf = (cards, issues, attention) => {
     const session = all.find((card) => asks(card, ask))?.session ?? null;
     return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
   });
-  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [agentItem(card, `${card.session.session.title} is waiting for you`)] : []);
+  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [stuckItem(card)] : []);
   const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
     {
       id: issue.issueId,
@@ -1116,6 +1136,7 @@ var ROUTES = routes({
   "session.get": ["GET", "/api/session/:sessionId"],
   "session.launch": ["POST", "/api/session/launch"],
   "session.list": ["GET", "/api/session"],
+  "session.markSeen": ["POST", "/api/session/:sessionId/mark-seen"],
   "session.status": ["GET", "/api/session/status"],
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]

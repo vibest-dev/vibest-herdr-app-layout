@@ -1631,6 +1631,7 @@ var ROUTES = routes({
   "session.get": ["GET", "/api/session/:sessionId"],
   "session.launch": ["POST", "/api/session/launch"],
   "session.list": ["GET", "/api/session"],
+  "session.markSeen": ["POST", "/api/session/:sessionId/mark-seen"],
   "session.status": ["GET", "/api/session/status"],
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]
@@ -1971,6 +1972,9 @@ var call = async (id, ...args) => {
     throw refusalFrom(status, text.startsWith("{") ? JSON.parse(text) : text === "" ? null : { message: text });
   const reply = text === "" ? null : JSON.parse(text);
   return reply;
+};
+var markSeen = async ({ sessionId, environmentId }) => {
+  await call("session.markSeen", { params: { sessionId }, environmentId });
 };
 var everyPage = async (page, cursor) => {
   const current = await page(cursor);
@@ -2785,6 +2789,7 @@ class Topbar extends View {
   selectedIndex = -1;
   feed;
   owner = null;
+  markedSeen = null;
   init(_props, cx) {
     this.hovered = null;
     this.scroll = ScrollHandle.new();
@@ -2891,6 +2896,13 @@ class Topbar extends View {
       this.shown = { projectKey: synced.focused.group.key, session: synced.focused.session.session, spaceId };
     else if (this.shown?.spaceId !== spaceId)
       this.shown = null;
+    const lookedAt = page === null && window4()?.active ? synced.focused?.session.session : undefined;
+    const unseen = lookedAt?.needs === "look" ? sessionKey(lookedAt) : null;
+    if (unseen !== this.markedSeen) {
+      this.markedSeen = unseen;
+      if (lookedAt && unseen !== null)
+        markSeen(lookedAt).catch(() => {});
+    }
     const state = topbarState({
       layout: tree,
       state: live,

@@ -313,6 +313,7 @@ var ROUTES = routes({
   "session.get": ["GET", "/api/session/:sessionId"],
   "session.launch": ["POST", "/api/session/launch"],
   "session.list": ["GET", "/api/session"],
+  "session.markSeen": ["POST", "/api/session/:sessionId/mark-seen"],
   "session.status": ["GET", "/api/session/status"],
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]
@@ -574,7 +575,7 @@ var viewState = {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-footer/layout-version.ts
-var LAYOUT_VERSION = "0.0.5";
+var LAYOUT_VERSION = "0.0.6";
 
 // packages/schema/src/semver.ts
 var SEMVER = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
