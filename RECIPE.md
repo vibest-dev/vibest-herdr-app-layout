@@ -55,7 +55,7 @@ What the mods reach:
 - **"Not connected to vibest"** beside Projects means that the server does not run. `vibest server start` starts it.
 - The PRs tab is there only for repositories on GitHub, and needs `gh`, signed in.
 - Herdr's list of keys shows its global key even where this layout has its own; the layout's key wins.
-- Written for the Herdr app 0.1.21 and Vibest 0.0.5.
+- Written for the Herdr app 0.1.21 and Vibest 0.0.6.
 
 ## Done when
 
