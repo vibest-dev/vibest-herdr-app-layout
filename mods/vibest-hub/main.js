@@ -1425,10 +1425,6 @@ var attentionTarget = (group, item) => {
   return { session, environmentId: item.environmentId, fresh: true };
 };
 var chosenAttention = (keys, selected) => selected !== null && keys.includes(selected) ? selected : keys[0] ?? null;
-var lastReplyId = (replies, ref) => {
-  const mine = replies.filter((r) => sameSession(r, ref));
-  return mine.length === 0 ? null : mine[mine.length - 1].reply.id;
-};
 var issueUpdate = (updates, item) => updates.find((u) => u.environmentId === item.environmentId && u.issueId === item.issueId) ?? null;
 
 // packages/state/src/automations.ts
@@ -1481,14 +1477,19 @@ var ago = (at, now) => {
   const text = relativeTime(at, now);
   return text === "now" ? text : `${text} ago`;
 };
+var timeLeft = (at, now) => {
+  const minutes = Math.floor((at - now) / 60000);
+  if (minutes < 1)
+    return "<1m";
+  const hours = Math.floor(minutes / 60);
+  const parts = hours < 24 ? [`${hours}h`, `${minutes % 60}m`] : [`${Math.floor(hours / 24)}d`, `${hours % 24}h`];
+  return parts.filter((part) => !part.startsWith("0")).join(" ");
+};
 var nextRun = (automation, now) => {
   const at = automation.retryAt ?? automation.nextDueAt;
   if (automation.status !== "active" || at === undefined)
     return "—";
-  if (at <= now)
-    return "now";
-  const left = relativeTime(now, at);
-  return left === "now" ? "in <1m" : `in ${left}`;
+  return at <= now ? "now" : `in ${timeLeft(at, now)}`;
 };
 var isOver = ({ status, trigger, nextDueAt }, now) => status === "done" || status === "paused" && trigger.type === "at" && (nextDueAt ?? 0) <= now;
 var latest = (automation) => automation.lastRunAt ?? automation.updatedAt;
@@ -2560,7 +2561,7 @@ var resolveAttention = async (projectId, environmentId, attentionId) => {
   await call("attention.resolve", { payload: { attentionId }, projectId, environmentId });
 };
 var attentionUi = async (projectId, environmentId, attentionId) => call("experimental.attention.ui", { params: { attentionId }, projectId, environmentId });
-var sessionResult = async ({ sessionId, environmentId }) => call("session.get", { params: { sessionId }, environmentId });
+var linkedSession = async ({ sessionId, environmentId }) => (await call("session.get", { params: { sessionId }, environmentId }))?.session;
 var issueOf = async (projectId, environmentId, issueId) => (await call("issue.get", { params: { issueId }, projectId, environmentId }))?.issue ?? null;
 var stepAutomation = async (step, { automationId, environmentId }) => {
   const request = { params: { automationId }, environmentId };
@@ -3124,6 +3125,7 @@ var layout2 = (surface, data) => {
   const root = draw("root");
   return showsImage(root) ? null : root;
 };
+var hasForm = (state, tree) => state === "loading" || tree !== null;
 var fieldsOf = (node) => node === null ? [] : node.kind === "field" ? [node] : node.kind === "card" ? fieldsOf(node.child) : node.kind === "column" || node.kind === "row" ? node.children.flatMap(fieldsOf) : [];
 var chosen = (choice, value) => {
   const on = choice.options.filter((option) => option.on).map((option) => option.value);
@@ -3232,7 +3234,6 @@ var PAGE_TOP = 2;
 var PAGE_X = 16;
 var LIST_WIDTH = 320;
 var LIST_TITLE_MAX = 40;
-var REPLY_MAX = 240;
 var CODE_MAX = 420;
 var askKey = (item) => `${item.environmentId}:${item.attentionId}`;
 var autoKey = (automation) => `${automation.environmentId}:${automation.automationId}`;
@@ -3352,30 +3353,20 @@ class Hub extends View {
     if (item.sessionId === null || checking2())
       return null;
     const key = askKey(item);
-    const replyId = lastReplyId(this.feed.replies, {
-      sessionId: item.sessionId,
-      environmentId: item.environmentId
-    });
-    const known = this.asked?.key === key ? this.asked : null;
-    if (known?.replyId === replyId)
-      return known.context;
+    if (this.asked?.key === key)
+      return this.asked.context;
     if (disconnected)
-      return known?.context ?? null;
-    const asked = { key, replyId, context: known === null ? "loading" : known.context };
+      return null;
+    const asked = { key, context: "loading" };
     this.asked = asked;
     this.cx.spawn(async (task) => {
-      const found = await sessionResult({ sessionId: item.sessionId, environmentId: item.environmentId }).then((result) => result === null ? null : {
-        title: result.session.title,
-        harness: result.session.harness,
-        task: result.session.task,
-        reply: result.reply?.text ?? null
-      }, () => null);
+      const found = await linkedSession({ sessionId: item.sessionId, environmentId: item.environmentId }).then((session) => session === undefined ? null : { title: session.title, harness: session.harness, task: session.task }, () => null);
       if (this.asked !== asked)
         return;
       asked.context = found;
       task.notify();
     });
-    return asked.context;
+    return "loading";
   }
   issueOfItem(item, disconnected) {
     if (item.issueId === null || checking2())
@@ -3438,26 +3429,30 @@ class Hub extends View {
   part(t, label, body) {
     return v_flex4().gap(INLINE_GAP).child(div6().text_size(META).font_semibold().text_color(t.dim).child(label)).child(body);
   }
-  askerPart(t, item, context, open, prose) {
+  askerPart(t, item, context, open, withForm, prose) {
     if (context === null)
       return null;
     if (context === "loading")
       return div6().text_size(META).text_color(t.dim).child("Loading the session…");
-    return v_flex4().gap(SECTION_GAP).child(this.part(t, "Asked by", h_flex6().gap(INLINE_GAP).items_center().child(div6().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(`${harnessVisual(context.harness, []).label} · ${context.title}`)).when(open !== null, (el) => el.child(open)))).when(context.task !== "", (el) => el.child(this.part(t, "Working on", prose(`attention-task-${item.attentionId}`, context.task)))).when(context.reply !== null && context.reply !== "", (el) => el.child(this.part(t, "Last message", v_flex4().id(`attention-reply-${item.attentionId}`).max_h(REPLY_MAX).overflow_y_scroll().child(prose(`attention-reply-text-${item.attentionId}`, context.reply)))));
+    const asked = v_flex4().gap(SECTION_GAP).child(this.part(t, "Asked by", h_flex6().gap(INLINE_GAP).items_center().child(div6().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(`${harnessVisual(context.harness, []).label} · ${context.title}`)).when(open !== null, (el) => el.child(open))));
+    if (withForm)
+      return asked;
+    return asked.when(context.task !== "", (el) => el.child(this.part(t, "Working on", prose(`attention-task-${item.attentionId}`, context.task))));
   }
   askDetail(t, state, group, item) {
     const machine = environmentName(environmentPlace(state, item.environmentId), "This machine");
     const disconnected = isDisconnected(state, item.environmentId);
-    const context = this.contextOf(item, disconnected);
     const issue = this.issueOfItem(item, disconnected);
     const issueLine = issue === null || issue === "loading" ? null : `I-${issue.number} · ${issue.title} · ${issue.status.replaceAll("_", " ")}`;
     const shown = disconnected ? null : this.uiOf(item);
     const tree = shown?.state === "drawn" ? layout2(shown.surface, shown.data) : null;
+    const withForm = hasForm(shown?.state ?? null, tree);
+    const context = this.contextOf(item, disconnected);
     const sending = this.busy.has(askKey(item));
     const prose = (id, text) => div6().text_size(BODY).text_color(t.foreground).child(TextView2.markdown(id, text).raw_html(false).selectable(true));
     const target = group === null ? null : attentionTarget(group, item);
     const open = group === null || target === null || disconnected && target.session === null ? null : actionPill(t, `attention-open-${item.attentionId}`, controlName("Open session for", item.summary), "Open session", false, false, (cx) => openSessionOrStart(group, target, cx));
-    const asker = this.askerPart(t, item, context, open, prose);
+    const asker = this.askerPart(t, item, context, open, withForm, prose);
     const answer = shown?.state === "drawn" && tree !== null ? drawnUi(t, item, shown, tree, { sending, answer: (message, cx) => this.answer(item, message, cx) }) : shown?.state === "loading" ? div6().text_size(META).text_color(t.dim).child("Loading the form…") : h_flex6().gap(INLINE_GAP).items_center().child(div6().flex_1().text_size(BODY).text_color(t.muted).child(disconnected ? `${machine} is disconnected. Answer when it is back.` : "No form for this one. Answer in the session, in your own words.")).when(open !== null && context === null, (el) => el.child(open));
     return raisedSurface(t, v_flex4().flex_1().min_w(0)).p(CARD_INSET_X * 2).gap(SECTION_GAP * 2).child(v_flex4().gap(INLINE_GAP).child(h_flex6().gap(INLINE_GAP).items_center().text_size(META).text_color(t.dim).when(group !== null, (el) => el.child(this.tiles.tile(group, null, t.background))).child(`${group?.label ?? "Unknown project"} · ${machine} · ${ago(item.updatedAt, Date.now())}`)).child(div6().text_size(SECTION).font_semibold().text_color(disconnected ? t.dim : t.foreground).child(item.summary))).when(issueLine !== null, (el) => el.child(this.part(t, "Issue", div6().text_size(BODY).text_color(t.foreground).child(issueLine)))).when(asker !== null, (el) => el.child(asker)).child(this.part(t, "Your answer", answer));
   }

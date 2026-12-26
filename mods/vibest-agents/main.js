@@ -402,6 +402,93 @@ var closeItem = (state, item) => {
   return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+var hasRepositories = (member) => member === null || member.project.project.repositories.length > 0;
+var MAX_DEPTH = 3;
+var agentTree = (sessions, parent, depth = 0) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.parent === parent.sessionId).flatMap((s) => [{ session: s, depth: Math.min(depth, MAX_DEPTH) }, ...agentTree(sessions, s.session, depth + 1)]);
+var groupAgents = (group, top) => top ? agentTree(group.sessions, top.session) : [];
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/index.ts
 import { View } from "gpui-kit";
 import { checking as checking2, nextCommand, panes as panes3 } from "herdr";
@@ -685,92 +772,6 @@ var liveLayout = () => {
     return;
   return JSON.parse(JSON.stringify(raw));
 };
-
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
-  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
-};
-var MAX_DEPTH = 3;
-var agentTree = (sessions, parent, depth = 0) => sessions.filter((s) => s.session.environmentId === parent.environmentId && s.parent === parent.sessionId).flatMap((s) => [{ session: s, depth: Math.min(depth, MAX_DEPTH) }, ...agentTree(sessions, s.session, depth + 1)]);
-var groupAgents = (group, top) => top ? agentTree(group.sessions, top.session) : [];
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 import { checking, panes, shared as shared5 } from "herdr";
@@ -1441,7 +1442,7 @@ var syncLabel = (c) => {
 };
 
 // packages/state/src/git-refs.ts
-var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
+var BASE_REFS = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
 var compareBase = (forEachRef) => {
   const refs = new Map(forEachRef.split(`
@@ -1449,12 +1450,8 @@ var compareBase = (forEachRef) => {
     const [name = "", target = ""] = line.split("\t");
     return [name, target];
   }));
-  if (refs.has(BASE_REFS[0]))
-    return shortRef(BASE_REFS[0]);
-  const remoteDefault = refs.get(BASE_REFS[1]);
-  if (remoteDefault)
-    return shortRef(remoteDefault);
-  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
+  const base = refs.get(BASE_REFS[0]) || BASE_REFS.slice(1).find((ref) => refs.has(ref));
+  return base ? shortRef(base) : null;
 };
 
 // packages/state/src/changed-files.ts
@@ -1529,7 +1526,7 @@ class WorkContextState {
   at = 0;
   loading = false;
   follow(where, cx) {
-    const moved = where?.directory !== this.where?.directory || where?.on !== this.where?.on;
+    const moved = where?.directory !== this.where?.directory || where?.on !== this.where?.on || where?.git !== this.where?.git;
     if (moved) {
       this.where = where;
       this.context = null;
@@ -1537,7 +1534,7 @@ class WorkContextState {
       this.at = 0;
     }
     const shown = this.where;
-    if (shown === null || this.loading || Date.now() - this.at < REFRESH_MS)
+    if (shown === null || !shown.git || this.loading || Date.now() - this.at < REFRESH_MS)
       return;
     this.loading = true;
     this.at = Date.now();
@@ -2590,7 +2587,7 @@ var contextSection = (t, member, work, disconnected) => {
   const directory = work.where?.directory ?? root;
   const c = work.context;
   const pending = disconnected || member.machine === undefined ? "Folder unavailable" : work.failed ? "Not a git checkout" : "Loading…";
-  return raisedSurface(t, v_flex8().flex_none().p(CARD_PART_GAP)).child(detailRow(t, "machine", member.machine === null ? "monitor" : "server", member.label ?? "This machine", dimText(t, ""), null)).child(detailRow(t, "folder", "folder", shortFolder(directory, root), dimText(t, directory === root ? "" : "worktree"), null)).child(detailRow(t, "branch", "git-branch", c ? branchLabel(c) : pending, dimText(t, c ? syncLabel(c) : ""), null)).when(c !== null, (el) => el.child(detailRow(t, "changes", "git-compare", changesLabel(c), lineCounts(t, c.add, c.del), () => showPanelTab("changes"))));
+  return raisedSurface(t, v_flex8().flex_none().p(CARD_PART_GAP)).child(detailRow(t, "machine", member.machine === null ? "monitor" : "server", member.label ?? "This machine", dimText(t, ""), null)).child(detailRow(t, "folder", "folder", shortFolder(directory, root), dimText(t, directory === root ? "" : "worktree"), null)).when(hasRepositories(member), (el) => el.child(detailRow(t, "branch", "git-branch", c ? branchLabel(c) : pending, dimText(t, c ? syncLabel(c) : ""), null))).when(c !== null, (el) => el.child(detailRow(t, "changes", "git-compare", changesLabel(c), lineCounts(t, c.add, c.del), () => showPanelTab("changes"))));
 };
 var overviewBody = (t, shown, member, bundle, state, attention, work) => {
   const unknown = overviewUnknown(member, bundle);
@@ -2773,7 +2770,7 @@ class Agents extends View {
       const focus = focusedVibestSession(groups, sessions, panes3());
       const session = focus !== null && focus.group.key === chosen?.group.key ? focus.session : chosen?.top ?? null;
       const directory = session !== null && session.session.environmentId === member?.environmentId ? session.session.directory : member?.project.project.directory;
-      this.work.follow(member && member.machine !== undefined && directory ? { directory, on: member.machine } : null, this.cx);
+      this.work.follow(member && member.machine !== undefined && directory ? { directory, on: member.machine, git: hasRepositories(member) } : null, this.cx);
     }
     this.library.follow(tab === "library" ? bundle?.info?.directory : undefined, member?.machine, this.cx);
     const ui = {

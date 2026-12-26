@@ -263,7 +263,7 @@ var shownLines = (lines) => {
 };
 
 // packages/state/src/git-refs.ts
-var BASE_REFS = ["refs/heads/main", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"];
+var BASE_REFS = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/heads/main"];
 var shortRef = (ref) => ref.replace(/^refs\/(heads|remotes)\//, "");
 var compareBase = (forEachRef) => {
   const refs = new Map(forEachRef.split(`
@@ -271,12 +271,8 @@ var compareBase = (forEachRef) => {
     const [name = "", target = ""] = line.split("\t");
     return [name, target];
   }));
-  if (refs.has(BASE_REFS[0]))
-    return shortRef(BASE_REFS[0]);
-  const remoteDefault = refs.get(BASE_REFS[1]);
-  if (remoteDefault)
-    return shortRef(remoteDefault);
-  return refs.has(BASE_REFS[2]) ? shortRef(BASE_REFS[2]) : null;
+  const base = refs.get(BASE_REFS[0]) || BASE_REFS.slice(1).find((ref) => refs.has(ref));
+  return base ? shortRef(base) : null;
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/index.ts

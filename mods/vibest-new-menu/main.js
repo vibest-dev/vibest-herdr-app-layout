@@ -39,6 +39,91 @@ var PROBLEMS = {
 };
 var harnessProblem = (availability) => PROBLEMS[availability];
 
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+var hasRepositories = (member) => member === null || member.project.project.repositories.length > 0;
+var memberAt = (groups, machine, folder) => groups.flatMap((g) => g.members).filter((m) => m.machine === machine && `${folder}/`.startsWith(`${m.project.project.directory}/`)).sort((a, b) => b.project.project.directory.length - a.project.project.directory.length)[0] ?? null;
+
 // packages/state/src/start.ts
 var harnessRows = (harnesses) => {
   let shortcut = 0;
@@ -478,89 +563,6 @@ var clearPanelFocus = () => {
   if (!isPanelFocused())
     return;
   setShared2(FOCUS_KEY, "");
-};
-
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
-  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
-  }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
-};
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
@@ -1297,14 +1299,16 @@ var MENU_FRAME = 14;
 var HEADING = 24;
 var SEPARATOR = 9;
 var MACHINE_BAR = 34;
-var SPACE_ACTIONS = 3;
+var SPACE_ACTIONS = 1;
+var WORKTREE_ACTIONS = 2;
 var listHeight = (rowCount) => Math.max(1, rowCount) * MENU_ROW_H;
 var menuHeight = (rowCount, hasMachinePicker) => {
   const base = MENU_FRAME + HEADING + (hasMachinePicker ? MACHINE_BAR + SEPARATOR : 0);
   return Math.min(MENU_MAX_HEIGHT, base + listHeight(rowCount));
 };
-var spaceMenuHeight = (rowCount) => {
-  const base = MENU_FRAME + MENU_ROW_H + HEADING + SEPARATOR + SPACE_ACTIONS * MENU_ROW_H;
+var spaceMenuHeight = (rowCount, git) => {
+  const actions = SPACE_ACTIONS + (git ? WORKTREE_ACTIONS : 0);
+  const base = MENU_FRAME + MENU_ROW_H + HEADING + SEPARATOR + actions * MENU_ROW_H;
   return Math.min(MENU_MAX_HEIGHT, base + listHeight(rowCount));
 };
 
@@ -1500,7 +1504,9 @@ class VibestNewMenu extends View {
     const rows = spaceAgentRows(this.known, this.error !== "");
     const installed = rows.filter((r) => r.enabled);
     const statusLine = this.error || (this.loading && rows.length === 0 ? "Checking installed agents…" : "");
-    const height = spaceMenuHeight(rows.length + (statusLine ? 1 : 0));
+    const folder = panes3().find((p) => p.focused)?.cwd || space?.folder || "";
+    const git = hasRepositories(memberAt(projectGroups2(this.feed.state), space?.machine ?? null, folder));
+    const height = spaceMenuHeight(rows.length + (statusLine ? 1 : 0), git);
     const items = [
       { id: "new-menu-terminal", trigger: () => this.startSpaceTerminal(spaceId) },
       ...installed.map((row) => ({
@@ -1508,13 +1514,13 @@ class VibestNewMenu extends View {
         trigger: () => this.startSpaceAgent(spaceId, row.label, row.argv)
       })),
       { id: "new-menu-space", trigger: () => this.startNewSpace() },
-      ...hasSpace ? [
+      ...hasSpace && git ? [
         { id: "new-menu-worktree-new", trigger: () => this.openWorktreeDialog("new", spaceId) },
         { id: "new-menu-worktree-open", trigger: () => this.openWorktreeDialog("open", spaceId) }
       ] : []
     ];
     const shortcuts = installed.map((row) => () => this.startSpaceAgent(spaceId, row.label, row.argv));
-    return menuSurface(t, v_flex3().id("vibest-new-menu").min_h(0).w_full().h(height)).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, () => this.startSpaceTerminal(spaceId), shortcuts)).child(this.row(t, "new-menu-terminal", harnessRowIcon("icons/shell.svg", true), "Terminal", () => this.startSpaceTerminal(spaceId), "T")).child(menuHeading(t, "Start an agent")).child(v_flex3().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-agent-${row.key}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startSpaceAgent(spaceId, row.label, row.argv), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div4().px(CONTROL_INSET_X).py(6).text_size(META).text_color(this.error ? t.blocked : t.dim).child(statusLine)))).child(menuSeparator(t, "new-menu-separator")).child(this.row(t, "new-menu-space", div4().w(16).flex_none().text_center().text_color(t.foreground).child("+"), "New space", () => this.startNewSpace())).child(this.row(t, "new-menu-worktree-new", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "New worktree…", () => this.openWorktreeDialog("new", spaceId), "", hasSpace)).child(this.row(t, "new-menu-worktree-open", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "Open worktree…", () => this.openWorktreeDialog("open", spaceId), "", hasSpace));
+    return menuSurface(t, v_flex3().id("vibest-new-menu").min_h(0).w_full().h(height)).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, () => this.startSpaceTerminal(spaceId), shortcuts)).child(this.row(t, "new-menu-terminal", harnessRowIcon("icons/shell.svg", true), "Terminal", () => this.startSpaceTerminal(spaceId), "T")).child(menuHeading(t, "Start an agent")).child(v_flex3().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-agent-${row.key}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startSpaceAgent(spaceId, row.label, row.argv), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div4().px(CONTROL_INSET_X).py(6).text_size(META).text_color(this.error ? t.blocked : t.dim).child(statusLine)))).child(menuSeparator(t, "new-menu-separator")).child(this.row(t, "new-menu-space", div4().w(16).flex_none().text_center().text_color(t.foreground).child("+"), "New space", () => this.startNewSpace())).when(git, (el) => el.child(this.row(t, "new-menu-worktree-new", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "New worktree…", () => this.openWorktreeDialog("new", spaceId), "", hasSpace)).child(this.row(t, "new-menu-worktree-open", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "Open worktree…", () => this.openWorktreeDialog("open", spaceId), "", hasSpace)));
   }
   render() {
     const t = themeColors();
