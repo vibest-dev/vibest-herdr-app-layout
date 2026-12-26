@@ -575,7 +575,7 @@ var viewState = {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-footer/layout-version.ts
-var LAYOUT_VERSION = "0.0.7";
+var LAYOUT_VERSION = "0.0.8";
 
 // packages/schema/src/semver.ts
 var SEMVER = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;

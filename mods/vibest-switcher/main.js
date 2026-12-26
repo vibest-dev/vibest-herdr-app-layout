@@ -19,14 +19,12 @@ var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
 var shownStatus = ({ session, status }) => {
   const live = status === "unknown" && session.state === "running" ? "working" : status;
-  if (session.needs === undefined)
+  if (session.needs === undefined || live === "working" || live === "blocked" || live === "error")
     return live;
-  if (session.needs === "answer")
-    return "blocked";
-  if (live === "working" || live === "blocked" || live === "error")
-    return live;
+  if (session.needs !== null && failureOf(session) !== null)
+    return "error";
   if (session.needs === "look")
-    return failureOf(session) === null ? "done" : "error";
+    return "done";
   return live === "done" ? "idle" : live;
 };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
