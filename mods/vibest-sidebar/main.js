@@ -1,3 +1,1296 @@
+var __create = Object.create;
+var __getProtoOf = Object.getPrototypeOf;
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+function __accessProp(key) {
+  return this[key];
+}
+var __toESMCache_node;
+var __toESMCache_esm;
+var __toESM = (mod, isNodeMode, target) => {
+  var canCache = mod != null && typeof mod === "object";
+  if (canCache) {
+    var cache = isNodeMode ? __toESMCache_node ??= new WeakMap : __toESMCache_esm ??= new WeakMap;
+    var cached = cache.get(mod);
+    if (cached)
+      return cached;
+  }
+  target = mod != null ? __create(__getProtoOf(mod)) : {};
+  const to = isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", { value: mod, enumerable: true }) : target;
+  if (mod && typeof mod === "object" || typeof mod === "function") {
+    for (let key of __getOwnPropNames(mod))
+      if (!__hasOwnProp.call(to, key))
+        __defProp(to, key, {
+          get: __accessProp.bind(mod, key),
+          enumerable: true
+        });
+  }
+  if (canCache)
+    cache.set(mod, to);
+  return to;
+};
+var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+
+// node_modules/.pnpm/cronstrue@3.71.0_patch_hash=bda5bf8a0f21168db31e9bdc8897c5559164d4d7fff837b707f5ed2bbad80e7d/node_modules/cronstrue/dist/cronstrue.js
+var require_cronstrue = __commonJS(function(exports, module) {
+  (function webpackUniversalModuleDefinition(root, factory) {
+    if (typeof exports === "object" && typeof module === "object")
+      module.exports = factory();
+    else if (typeof define === "function" && define.amd)
+      define("cronstrue", [], factory);
+    else if (typeof exports === "object")
+      exports["cronstrue"] = factory();
+    else
+      root["cronstrue"] = factory();
+  })(globalThis, () => {
+    return (() => {
+      "use strict";
+      var __webpack_modules__ = {
+        6949(__unused_webpack_module, exports2, __webpack_require__) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.CronParser = undefined;
+          var rangeValidator_1 = __webpack_require__(9515);
+          var DAYS = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 };
+          var MONTHS = {
+            JAN: 1,
+            FEB: 2,
+            MAR: 3,
+            APR: 4,
+            MAY: 5,
+            JUN: 6,
+            JUL: 7,
+            AUG: 8,
+            SEP: 9,
+            OCT: 10,
+            NOV: 11,
+            DEC: 12
+          };
+          var STEP_RANGE_THROUGH = { 4: "12", 5: "6", 6: "9999" };
+          var CronParser = function() {
+            function CronParser(expression, dayOfWeekStartIndexZero, monthStartIndexZero, logicalAndDayFields) {
+              if (dayOfWeekStartIndexZero === undefined) {
+                dayOfWeekStartIndexZero = true;
+              }
+              if (monthStartIndexZero === undefined) {
+                monthStartIndexZero = false;
+              }
+              if (logicalAndDayFields === undefined) {
+                logicalAndDayFields = false;
+              }
+              this.expression = expression;
+              this.dayOfWeekStartIndexZero = dayOfWeekStartIndexZero;
+              this.monthStartIndexZero = monthStartIndexZero;
+              this.logicalAndDayFields = logicalAndDayFields;
+            }
+            CronParser.prototype.parse = function() {
+              var _a;
+              var parsed;
+              var expression = (_a = this.expression) !== null && _a !== undefined ? _a : "";
+              if (expression === "@reboot") {
+                parsed = ["@reboot", "", "", "", "", "", ""];
+                return parsed;
+              } else if (expression.startsWith("@")) {
+                var special = this.parseSpecial(this.expression);
+                parsed = this.extractParts(special);
+              } else {
+                parsed = this.extractParts(this.expression);
+              }
+              var writtenParts = parsed.slice();
+              var writtenStartsWithStar = function(part) {
+                return part[0] === "*" || part[0] === "?";
+              };
+              this.normalize(parsed);
+              this.validate(parsed);
+              var hasWildcardItem = function(part) {
+                return part.indexOf(",") > -1 && part.split(",").indexOf("*") > -1;
+              };
+              for (var _i = 0, _b = [
+                [3, 5],
+                [5, 3]
+              ];_i < _b.length; _i++) {
+                var _c = _b[_i], part = _c[0], otherPart = _c[1];
+                var coversEveryValue = parsed[part] == "*" || hasWildcardItem(parsed[part]);
+                if (!this.logicalAndDayFields && coversEveryValue && !writtenStartsWithStar(writtenParts[part]) && !writtenStartsWithStar(writtenParts[otherPart])) {
+                  parsed[otherPart] = "*";
+                }
+              }
+              for (var i = 0;i < parsed.length; i++) {
+                if (hasWildcardItem(parsed[i])) {
+                  parsed[i] = "*";
+                }
+              }
+              return parsed;
+            };
+            CronParser.prototype.parseSpecial = function(expression) {
+              var specialExpressions = {
+                "@yearly": "0 0 1 JAN *",
+                "@annually": "0 0 1 JAN *",
+                "@monthly": "0 0 1 * *",
+                "@weekly": "0 0 * * SUN",
+                "@daily": "0 0 * * *",
+                "@midnight": "0 0 * * *",
+                "@hourly": "0 * * * *"
+              };
+              var special = specialExpressions[expression];
+              if (!special) {
+                throw new Error("Unknown special expression.");
+              }
+              return special;
+            };
+            CronParser.prototype.extractParts = function(expression) {
+              if (!this.expression) {
+                throw new Error("cron expression is empty");
+              }
+              var parsed = expression.trim().split(/[ ]+/);
+              for (var i = 0;i < parsed.length; i++) {
+                if (parsed[i].includes(",")) {
+                  var arrayElement = parsed[i].split(",").map(function(item) {
+                    return item.trim();
+                  }).filter(function(item) {
+                    return item !== "";
+                  }).map(function(item) {
+                    return item.replace(/^(\d+)-(\d+)$/, function(range, from, to) {
+                      return Number(from) === Number(to) ? from : range;
+                    });
+                  }).map(function(item) {
+                    return !isNaN(Number(item)) ? Number(item) : item;
+                  }).filter(function(item) {
+                    return item !== null && item !== "";
+                  });
+                  if (arrayElement.length === 0) {
+                    arrayElement.push("*");
+                  }
+                  if (arrayElement.indexOf("*") === -1) {
+                    arrayElement.sort(function(a, b) {
+                      return a !== null && b !== null ? a - b : 0;
+                    });
+                  }
+                  parsed[i] = arrayElement.map(function(item) {
+                    return item !== null ? item.toString() : "";
+                  }).join(",");
+                }
+              }
+              if (parsed.length < 5) {
+                throw new Error("Expression has only ".concat(parsed.length, " part").concat(parsed.length == 1 ? "" : "s", ". At least 5 parts are required."));
+              } else if (parsed.length == 5) {
+                parsed.unshift("");
+                parsed.push("");
+              } else if (parsed.length == 6) {
+                var isYearWithNoSecondsPart = /\d{4}/.test(parsed[5]) || parsed[4] == "?" || parsed[2] == "?";
+                if (isYearWithNoSecondsPart) {
+                  parsed.unshift("");
+                } else {
+                  parsed.push("");
+                }
+              } else if (parsed.length > 7) {
+                throw new Error("Expression has ".concat(parsed.length, " parts; too many!"));
+              }
+              return parsed;
+            };
+            CronParser.prototype.normalize = function(expressionParts) {
+              var _this = this;
+              for (var i = 0;i < expressionParts.length; i++) {
+                expressionParts[i] = expressionParts[i].toUpperCase();
+              }
+              expressionParts[3] = expressionParts[3].replace("?", "*");
+              expressionParts[5] = expressionParts[5].replace("?", "*");
+              expressionParts[2] = expressionParts[2].replace("?", "*");
+              for (var _i = 0, _a = [5, 6];_i < _a.length; _i++) {
+                var i = _a[_i];
+                expressionParts[i] = expressionParts[i].replace(/\/0+(?=\d)/g, "/");
+              }
+              for (var i = 0;i <= 4; i++) {
+                expressionParts[i] = expressionParts[i].replace(/(^|\D)0+(?=\d)/g, "$1");
+              }
+              expressionParts[5] = expressionParts[5].replace(/(^|[^#/\d])0+(?=\d)/g, "$1");
+              var firstValues = {
+                0: ["0"],
+                1: ["0"],
+                2: ["0"],
+                3: ["1"],
+                4: [this.monthStartIndexZero ? "0" : "1", "JAN"],
+                5: [this.dayOfWeekStartIndexZero ? "0" : "1", "SUN"],
+                6: ["1"]
+              };
+              var _loop_1 = function(i) {
+                var items = expressionParts[i].split(",");
+                expressionParts[i] = items.map(function(item) {
+                  var _a = item.split("/"), start = _a[0], step = _a[1];
+                  var startValue = start.replace(/^0+(?=\d)/, "");
+                  return item == "*/1" || items.length > 1 && step == "1" && firstValues[i].indexOf(startValue) > -1 ? "*" : item;
+                }).join(",");
+              };
+              for (var i = 0;i < expressionParts.length; i++) {
+                _loop_1(i);
+              }
+              var firstValueSteps = { 0: "0/", 1: "0/", 2: "0/", 3: "1/", 6: "1/" };
+              if (!this.monthStartIndexZero) {
+                firstValueSteps[4] = "1/";
+              }
+              for (var _b = 0, _c = Object.keys(firstValueSteps).map(Number);_b < _c.length; _b++) {
+                var index = _c[_b];
+                if (expressionParts[index].indexOf(firstValueSteps[index]) == 0) {
+                  expressionParts[index] = expressionParts[index].replace(firstValueSteps[index], "*/");
+                }
+              }
+              if (this.dayOfWeekStartIndexZero) {
+                expressionParts[5] = expressionParts[5].split(",").map(function(item) {
+                  return item.replace(/^0-7(?=\/|$)/, "0-6");
+                }).join(",");
+              }
+              expressionParts[5] = expressionParts[5].replace(/(^\d+)|([^#/\s\d]\d+)/g, function(t) {
+                var dowDigits = t.replace(/\D/, "");
+                var dowDigitsAdjusted = dowDigits;
+                if (_this.dayOfWeekStartIndexZero) {
+                  if (dowDigits == "7") {
+                    dowDigitsAdjusted = "0";
+                  }
+                } else {
+                  dowDigitsAdjusted = (parseInt(dowDigits) - 1).toString();
+                }
+                return t.replace(dowDigits, dowDigitsAdjusted);
+              });
+              expressionParts[5] = expressionParts[5].split(",").map(function(item) {
+                return item == "L" ? "6" : item;
+              }).join(",");
+              var weekdayOffsetRegex = /^(?:\d{1,2}W[+-]\d{1,2}|L-\d{1,2}W)$/;
+              if (expressionParts[3].indexOf("W") > -1 && (expressionParts[3].indexOf(",") > -1 || /[-+]/.test(expressionParts[3])) && !weekdayOffsetRegex.test(expressionParts[3])) {
+                throw new Error("The 'W' character can be specified only when the day-of-month is a single day, not a range or list of days.");
+              }
+              for (var day in DAYS) {
+                expressionParts[5] = expressionParts[5].replace(new RegExp(day, "gi"), DAYS[day].toString());
+              }
+              expressionParts[5] = expressionParts[5].split(",").filter(function(item, index, items) {
+                return item === "" || items.indexOf(item) === index;
+              }).join(",");
+              expressionParts[4] = expressionParts[4].replace(/(^\d{1,2})|([^#/\s\d]\d{1,2})/g, function(t) {
+                var monthDigits = t.replace(/\D/, "");
+                var monthDigitsAdjusted = monthDigits;
+                if (_this.monthStartIndexZero) {
+                  monthDigitsAdjusted = (parseInt(monthDigits) + 1).toString();
+                }
+                return t.replace(monthDigits, monthDigitsAdjusted);
+              });
+              for (var month in MONTHS) {
+                expressionParts[4] = expressionParts[4].replace(new RegExp(month, "gi"), MONTHS[month].toString());
+              }
+              for (var i = 0;i < expressionParts.length; i++) {
+                expressionParts[i] = expressionParts[i].split(",").map(function(item) {
+                  return item.replace(/^(\d+)-\1$/, "$1");
+                }).join(",");
+              }
+              for (var i = 0;i < expressionParts.length; i++) {
+                expressionParts[i] = expressionParts[i].split(",").filter(function(item, index, items) {
+                  return item === "" || items.indexOf(item) === index;
+                }).join(",");
+              }
+              if (expressionParts[0] == "0") {
+                expressionParts[0] = "";
+              }
+              var minutesOrSecondsVary = /\*|\//.test(expressionParts[1]) || /\*|\//.test(expressionParts[0]);
+              if (!/\*|\-|\,|\//.test(expressionParts[2]) && minutesOrSecondsVary) {
+                expressionParts[2] += "-".concat(expressionParts[2]);
+              }
+              if (expressionParts[2].indexOf(",") > -1 && (minutesOrSecondsVary || /^\d+-\d+$/.test(expressionParts[1]))) {
+                expressionParts[2] = expressionParts[2].split(",").map(function(item) {
+                  return /^\d+$/.test(item) ? "".concat(item, "-").concat(item) : item;
+                }).join(",");
+              }
+              var _loop_2 = function(i) {
+                if (expressionParts[i].indexOf(",") != -1) {
+                  expressionParts[i] = expressionParts[i].split(",").filter(function(str) {
+                    return str !== "";
+                  }).join(",") || "*";
+                }
+                if (expressionParts[i] == "*/1") {
+                  expressionParts[i] = "*";
+                }
+                var stepRangeThrough = STEP_RANGE_THROUGH[i];
+                if (stepRangeThrough && expressionParts[i].indexOf("/") > -1 && !/^\*|\-|\,/.test(expressionParts[i])) {
+                  var parts = expressionParts[i].split("/");
+                  expressionParts[i] = "".concat(parts[0], "-").concat(stepRangeThrough, "/").concat(parts[1]);
+                } else if ((stepRangeThrough || i == 3) && expressionParts[i].indexOf(",") > -1) {
+                  var rangeThrough_1 = stepRangeThrough || "31";
+                  expressionParts[i] = expressionParts[i].split(",").map(function(item) {
+                    return /^[1-9]\d*\/1$/.test(item) && parseInt(item) < parseInt(rangeThrough_1) ? item.replace("/", "-".concat(rangeThrough_1, "/")) : item;
+                  }).join(",");
+                }
+              };
+              for (var i = 0;i < expressionParts.length; i++) {
+                _loop_2(i);
+              }
+            };
+            CronParser.prototype.validate = function(parsed) {
+              var standardCronPartCharacters = "0-9,\\-*/";
+              this.validateOnlyExpectedCharactersFound(parsed[0], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[1], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[2], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[3].replace(/^(\d{1,2}W)[+-]\d{1,2}$/, "$1"), "0-9,\\-*/LW");
+              this.validateOnlyExpectedCharactersFound(parsed[4], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[5], "0-9,\\-*/L#");
+              this.validateOnlyExpectedCharactersFound(parsed[6], standardCronPartCharacters);
+              this.validateAnyRanges(parsed);
+            };
+            CronParser.prototype.validateAnyRanges = function(parsed) {
+              parsed.forEach(function(part) {
+                return rangeValidator_1.default.stepRange(part);
+              });
+              rangeValidator_1.default.secondRange(parsed[0]);
+              rangeValidator_1.default.minuteRange(parsed[1]);
+              rangeValidator_1.default.hourRange(parsed[2]);
+              rangeValidator_1.default.dayOfMonthRange(parsed[3]);
+              rangeValidator_1.default.monthRange(parsed[4], this.monthStartIndexZero);
+              rangeValidator_1.default.dayOfWeekRange(parsed[5], this.dayOfWeekStartIndexZero);
+            };
+            CronParser.prototype.validateOnlyExpectedCharactersFound = function(cronPart, allowedCharsExpression) {
+              var invalidChars = cronPart.match(new RegExp("[^".concat(allowedCharsExpression, "]+"), "gi"));
+              if (invalidChars && invalidChars.length) {
+                throw new Error("Expression contains invalid values: '".concat(invalidChars.toString(), "'"));
+              }
+            };
+            return CronParser;
+          }();
+          exports2.CronParser = CronParser;
+        },
+        8333(__unused_webpack_module, exports2, __webpack_require__) {
+          var __assign = this && this.__assign || function() {
+            __assign = Object.assign || function(t) {
+              for (var s, i = 1, n = arguments.length;i < n; i++) {
+                s = arguments[i];
+                for (var p in s)
+                  if (Object.prototype.hasOwnProperty.call(s, p))
+                    t[p] = s[p];
+              }
+              return t;
+            };
+            return __assign.apply(this, arguments);
+          };
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.ExpressionDescriptor = undefined;
+          var stringUtilities_1 = __webpack_require__(1823);
+          var cronParser_1 = __webpack_require__(6949);
+          var en_1 = __webpack_require__(9486);
+          var english = new en_1.en;
+          var ExpressionDescriptor = function() {
+            function ExpressionDescriptor(expression, options) {
+              this.expression = expression;
+              this.options = options;
+              this.expressionParts = [];
+              if (!this.options.locale && ExpressionDescriptor.defaultLocale) {
+                this.options.locale = ExpressionDescriptor.defaultLocale;
+              }
+              if (!ExpressionDescriptor.locales[this.options.locale]) {
+                var fallBackLocale = Object.keys(ExpressionDescriptor.locales)[0];
+                console.warn("Locale '".concat(this.options.locale, "' could not be found; falling back to '").concat(fallBackLocale, "'."));
+                this.options.locale = fallBackLocale;
+              }
+              this.i18n = ExpressionDescriptor.locales[this.options.locale];
+              if (options.use24HourTimeFormat === undefined) {
+                options.use24HourTimeFormat = this.i18n.use24HourTimeFormatByDefault();
+              }
+            }
+            Object.defineProperty(ExpressionDescriptor, "toString", { value: function(expression, _a) {
+              var _b = _a === undefined ? {} : _a, _c = _b.throwExceptionOnParseError, throwExceptionOnParseError = _c === undefined ? true : _c, _d = _b.verbose, verbose = _d === undefined ? false : _d, _e = _b.dayOfWeekStartIndexZero, dayOfWeekStartIndexZero = _e === undefined ? true : _e, _f = _b.monthStartIndexZero, monthStartIndexZero = _f === undefined ? false : _f, { use24HourTimeFormat, trimHoursLeadingZero: _g } = _b, trimHoursLeadingZero = _g === undefined ? false : _g, _h = _b.locale, locale = _h === undefined ? null : _h, _j = _b.logicalAndDayFields, logicalAndDayFields = _j === undefined ? false : _j;
+              var options = {
+                throwExceptionOnParseError,
+                verbose,
+                dayOfWeekStartIndexZero,
+                monthStartIndexZero,
+                use24HourTimeFormat,
+                trimHoursLeadingZero,
+                locale,
+                logicalAndDayFields
+              };
+              return new ExpressionDescriptor(expression, options).getFullDescription();
+            } });
+            ExpressionDescriptor.initialize = function(localesLoader, defaultLocale) {
+              if (defaultLocale === undefined) {
+                defaultLocale = "en";
+              }
+              ExpressionDescriptor.specialCharacters = ["/", "-", ",", "*"];
+              ExpressionDescriptor.defaultLocale = defaultLocale;
+              localesLoader.load(ExpressionDescriptor.locales);
+            };
+            ExpressionDescriptor.prototype.getFullDescription = function() {
+              var _a, _b;
+              var description = "";
+              try {
+                var parser = new cronParser_1.CronParser(this.expression, this.options.dayOfWeekStartIndexZero, this.options.monthStartIndexZero, this.options.logicalAndDayFields);
+                this.expressionParts = parser.parse();
+                if (this.expressionParts[0] === "@reboot") {
+                  return ((_b = (_a = this.i18n).atReboot) === null || _b === undefined ? undefined : _b.call(_a)) || english.atReboot();
+                }
+                var timeSegment = this.getTimeOfDayDescription();
+                var dayOfMonthDesc = this.getDayOfMonthDescription();
+                var monthDesc = this.getMonthDescription();
+                var dayOfWeekDesc = this.getDayOfWeekDescription();
+                var yearDesc = this.getYearDescription();
+                description += timeSegment + dayOfMonthDesc + dayOfWeekDesc + monthDesc + yearDesc;
+                description = this.transformVerbosity(description, !!this.options.verbose);
+                description = description.charAt(0).toLocaleUpperCase() + description.substring(1);
+              } catch (ex) {
+                if (!this.options.throwExceptionOnParseError) {
+                  description = this.i18n.anErrorOccuredWhenGeneratingTheExpressionD();
+                } else {
+                  throw "".concat(ex);
+                }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getTimeOfDayDescription = function() {
+              var secondsExpression = this.expressionParts[0];
+              var minuteExpression = this.expressionParts[1];
+              var hourExpression = this.expressionParts[2];
+              var description = "";
+              if (!stringUtilities_1.StringUtilities.containsAny(minuteExpression, ExpressionDescriptor.specialCharacters) && !stringUtilities_1.StringUtilities.containsAny(hourExpression, ExpressionDescriptor.specialCharacters) && !stringUtilities_1.StringUtilities.containsAny(secondsExpression, ExpressionDescriptor.specialCharacters)) {
+                description += this.i18n.atSpace() + this.formatTime(hourExpression, minuteExpression, secondsExpression);
+              } else if (!secondsExpression && minuteExpression.indexOf("-") > -1 && !(minuteExpression.indexOf(",") > -1) && !(minuteExpression.indexOf("/") > -1) && !stringUtilities_1.StringUtilities.containsAny(hourExpression, ExpressionDescriptor.specialCharacters) && parseInt(minuteExpression.split("-")[0]) <= parseInt(minuteExpression.split("-")[1])) {
+                var minuteParts = minuteExpression.split("-");
+                description += stringUtilities_1.StringUtilities.format(this.i18n.everyMinuteBetweenX0AndX1(), this.formatTime(hourExpression, minuteParts[0], ""), this.formatTime(hourExpression, minuteParts[1], ""));
+              } else if (!secondsExpression && hourExpression.indexOf(",") > -1 && hourExpression.indexOf("-") == -1 && hourExpression.indexOf("/") == -1 && !stringUtilities_1.StringUtilities.containsAny(minuteExpression, ExpressionDescriptor.specialCharacters)) {
+                var hourParts = hourExpression.split(",");
+                description += this.i18n.at();
+                for (var i = 0;i < hourParts.length; i++) {
+                  if (description) {
+                    description += " ";
+                  }
+                  description += this.formatTime(hourParts[i], minuteExpression, "");
+                  if (i < hourParts.length - 2) {
+                    description += ",";
+                  }
+                  if (i == hourParts.length - 2) {
+                    description += this.i18n.spaceAnd();
+                  }
+                }
+              } else {
+                var secondsDescription = this.getSecondsDescription();
+                var minutesDescription = this.getMinutesDescription();
+                var hoursDescription = this.getHoursDescription();
+                description += secondsDescription;
+                if (description && minutesDescription) {
+                  description += ", ";
+                }
+                description += minutesDescription;
+                if (minutesDescription === hoursDescription) {
+                  return description;
+                }
+                if (description && hoursDescription) {
+                  description += ", ";
+                }
+                description += hoursDescription;
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getSecondsDescription = function() {
+              var _this = this;
+              return this.getSegmentDescription(this.expressionParts[0], {
+                all: this.i18n.everySecond(),
+                single: function(s) {
+                  return s;
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.everyX0Seconds(s), s);
+                },
+                range: function() {
+                  return _this.i18n.secondsX0ThroughX1PastTheMinute();
+                },
+                format: function(s) {
+                  var _a, _b;
+                  return parseInt(s) < 20 ? _this.i18n.atX0SecondsPastTheMinute(s) : ((_b = (_a = _this.i18n).atX0SecondsPastTheMinuteGt20) === null || _b === undefined ? undefined : _b.call(_a, s)) || _this.i18n.atX0SecondsPastTheMinute(s);
+                },
+                bounds: { min: 0, max: 59 }
+              });
+            };
+            ExpressionDescriptor.prototype.getMinutesDescription = function() {
+              var _this = this;
+              var secondsExpression = this.expressionParts[0];
+              var minuteExpression = this.expressionParts[1];
+              var hourExpression = this.expressionParts[2];
+              return this.getSegmentDescription(this.expressionParts[1], {
+                all: this.i18n.everyMinute(),
+                single: function(s) {
+                  return s;
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.everyX0Minutes(s), s);
+                },
+                range: function() {
+                  return _this.i18n.minutesX0ThroughX1PastTheHour();
+                },
+                format: function(s) {
+                  var _a, _b, _c, _d;
+                  return minuteExpression == "0" && hourExpression.indexOf("/") == -1 && secondsExpression == "" ? _this.i18n.everyHour() : s == "0" ? ((_b = (_a = _this.i18n).onTheHour) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.atX0MinutesPastTheHour(s) : parseInt(s) < 20 ? _this.i18n.atX0MinutesPastTheHour(s) : ((_d = (_c = _this.i18n).atX0MinutesPastTheHourGt20) === null || _d === undefined ? undefined : _d.call(_c, s)) || _this.i18n.atX0MinutesPastTheHour(s);
+                },
+                bounds: { min: 0, max: 59 }
+              });
+            };
+            ExpressionDescriptor.prototype.getHoursDescription = function() {
+              var _this = this;
+              return this.getSegmentDescription(this.expressionParts[2], {
+                all: this.i18n.everyHour(),
+                single: function(s, form) {
+                  return _this.formatTime(s, form === 2 && _this.expressionParts[1] !== "0" ? "59" : "0", "");
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.everyX0Hours(s), s);
+                },
+                range: function() {
+                  return _this.i18n.betweenX0AndX1();
+                },
+                format: function(s) {
+                  return _this.i18n.atX0(s);
+                },
+                bounds: { min: 0, max: 23 }
+              });
+            };
+            ExpressionDescriptor.prototype.getDayOfWeekDescription = function(dayOfWeekExpression, isFirstClause) {
+              var _this = this;
+              if (dayOfWeekExpression === undefined) {
+                dayOfWeekExpression = this.expressionParts[5];
+              }
+              if (isFirstClause === undefined) {
+                isFirstClause = true;
+              }
+              var daysOfWeekNames = this.i18n.daysOfTheWeek();
+              var description = null;
+              if (dayOfWeekExpression == "*") {
+                description = "";
+              } else {
+                var dayOfWeekItems = dayOfWeekExpression.split(",");
+                var describeSeparately = function(items, otherItems) {
+                  var _a, _b;
+                  return ((_a = _this.getDayOfWeekDescription(items.join(","), isFirstClause)) !== null && _a !== undefined ? _a : "") + "".concat(_this.i18n.spaceAnd(), " ") + ExpressionDescriptor.removeLeadingComma((_b = _this.getDayOfWeekDescription(otherItems.join(","), false)) !== null && _b !== undefined ? _b : "");
+                };
+                var nthOrLastItems = dayOfWeekItems.filter(function(s) {
+                  return /[#L]/.test(s);
+                });
+                var plainItems = dayOfWeekItems.filter(function(s) {
+                  return !/[#L]/.test(s);
+                });
+                if (plainItems.length > 0 && nthOrLastItems.some(function(s) {
+                  return s.indexOf("#") > -1;
+                })) {
+                  return describeSeparately(plainItems, nthOrLastItems);
+                }
+                var lastItems = dayOfWeekItems.filter(function(s) {
+                  return s.indexOf("L") > -1;
+                });
+                var otherItems = dayOfWeekItems.filter(function(s) {
+                  return s.indexOf("L") === -1;
+                });
+                if (lastItems.length > 0 && otherItems.length > 0) {
+                  return describeSeparately(otherItems, lastItems);
+                }
+                var startsWithAnd_1 = this.expressionParts[3] != "*" && !this.options.logicalAndDayFields && dayOfWeekExpression.indexOf(",") == -1;
+                var stepSegments = dayOfWeekExpression.split("/");
+                var hasStep_1 = stepSegments.length > 1 && parseInt(stepSegments[1]) != 1;
+                var andPrefix_1 = this.getAndPrefix();
+                var isListWithStep = dayOfWeekItems.length > 1 && dayOfWeekExpression.indexOf("/") > -1;
+                var andWord_1 = andPrefix_1 ? ExpressionDescriptor.removeLeadingComma(andPrefix_1).trim() : "";
+                var dayWithAnd_1 = ExpressionDescriptor.removeLeadingComma(this.i18n.commaAndOnX0()).replace(/^\s+/, "");
+                var dropsDayAnd_1 = isListWithStep && this.expressionParts[3] != "*" && !this.options.logicalAndDayFields && !!andWord_1 && dayWithAnd_1.indexOf(andWord_1 + " ") == 0;
+                var nthOrLastAndPrefix_1 = isFirstClause && this.expressionParts[3] != "*" && !this.options.logicalAndDayFields ? andPrefix_1 : null;
+                var withNthOrLastAnd_1 = function(format) {
+                  return nthOrLastAndPrefix_1 ? nthOrLastAndPrefix_1 + ExpressionDescriptor.removeLeadingComma(format) : format;
+                };
+                description = this.getSegmentDescription(dayOfWeekExpression, {
+                  all: this.i18n.commaEveryDay(),
+                  single: function(s, form) {
+                    var exp = s;
+                    if (s.indexOf("#") > -1) {
+                      exp = s.substring(0, s.indexOf("#"));
+                    } else if (s.indexOf("L") > -1) {
+                      exp = exp.replace("L", "");
+                    }
+                    var parsedExp = parseInt(exp);
+                    var description = _this.i18n.daysOfTheWeekInCase ? _this.i18n.daysOfTheWeekInCase(form)[parsedExp] : daysOfWeekNames[parsedExp];
+                    if (s.indexOf("#") > -1) {
+                      var dayOfWeekOfMonthNumber = parseInt(s.substring(s.indexOf("#") + 1));
+                      var dayOfWeekNumber = s.substring(0, s.indexOf("#"));
+                      var ordinal = ExpressionDescriptor.ordinals[dayOfWeekOfMonthNumber - 1];
+                      description = _this.i18n[ordinal](dayOfWeekNumber) + " " + description;
+                    }
+                    return description;
+                  },
+                  increment: function(s) {
+                    if (parseInt(s) == 1) {
+                      return "";
+                    }
+                    var format = _this.i18n.commaEveryX0DaysOfTheWeek(s);
+                    return stringUtilities_1.StringUtilities.format(startsWithAnd_1 && andPrefix_1 ? andPrefix_1 + ExpressionDescriptor.removeLeadingComma(format) : format, s);
+                  },
+                  range: function(s) {
+                    var beginFrom = s.substring(0, s.indexOf("-"));
+                    return startsWithAnd_1 && (!hasStep_1 || !andPrefix_1) ? _this.i18n.commaAndX0ThroughX1(beginFrom) : _this.i18n.commaX0ThroughX1(beginFrom);
+                  },
+                  format: function(s) {
+                    var format = null;
+                    if (s.indexOf("#") > -1) {
+                      var dayOfWeekOfMonthNumber = s.substring(s.indexOf("#") + 1);
+                      var dayOfWeek = s.substring(0, s.indexOf("#"));
+                      format = withNthOrLastAnd_1(_this.i18n.commaOnThe(dayOfWeekOfMonthNumber, dayOfWeek).trim() + _this.i18n.spaceX0OfTheMonth());
+                    } else if (s.indexOf("L") > -1) {
+                      format = withNthOrLastAnd_1(_this.i18n.commaOnTheLastX0OfTheMonth(s.split(",")[0].replace("L", "")));
+                    } else {
+                      var domSpecified = _this.expressionParts[3] != "*";
+                      if (!domSpecified) {
+                        format = _this.i18n.commaOnlyOnX0(s);
+                      } else if (_this.options.logicalAndDayFields) {
+                        format = _this.i18n.commaOnlyOnX0(s);
+                      } else if (dropsDayAnd_1) {
+                        format = dayWithAnd_1.substring(andWord_1.length).replace(/^\s+/, "");
+                      } else {
+                        format = _this.i18n.commaAndOnX0();
+                      }
+                    }
+                    return format;
+                  }
+                });
+                var firstItem = dayOfWeekItems[0];
+                if (isListWithStep && andPrefix_1 && description && this.expressionParts[3] != "*" && !this.options.logicalAndDayFields && (firstItem.indexOf("/") > -1 || firstItem.indexOf("-") > -1 || dropsDayAnd_1)) {
+                  description = andPrefix_1 + ExpressionDescriptor.removeLeadingComma(description);
+                }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getMonthDescription = function() {
+              var _this = this;
+              var monthNames = this.i18n.monthsOfTheYear();
+              return this.getSegmentDescription(this.expressionParts[4], {
+                all: "",
+                single: function(s, form) {
+                  return form && _this.i18n.monthsOfTheYearInCase ? _this.i18n.monthsOfTheYearInCase(form)[parseInt(s) - 1] : monthNames[parseInt(s) - 1];
+                },
+                increment: function(s) {
+                  return parseInt(s) == 1 ? "" : stringUtilities_1.StringUtilities.format(_this.i18n.commaEveryX0Months(s), s);
+                },
+                range: function() {
+                  var _a, _b;
+                  return ((_b = (_a = _this.i18n).commaMonthX0ThroughMonthX1) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.commaX0ThroughX1();
+                },
+                format: function(s) {
+                  return _this.i18n.commaOnlyInMonthX0 ? _this.i18n.commaOnlyInMonthX0() : _this.i18n.commaOnlyInX0(s);
+                }
+              });
+            };
+            ExpressionDescriptor.prototype.getAndPrefix = function() {
+              var plain = this.i18n.commaX0ThroughX1();
+              var withAnd = this.i18n.commaAndX0ThroughX1();
+              var body = ExpressionDescriptor.removeLeadingComma(plain);
+              if (withAnd == plain || withAnd.length <= body.length || withAnd.slice(-body.length) != body) {
+                return null;
+              }
+              return withAnd.slice(0, -body.length);
+            };
+            ExpressionDescriptor.removeLeadingComma = function(description) {
+              return description.replace(/^[,،，、] ?/, "");
+            };
+            ExpressionDescriptor.hasLeadingComma = function(description) {
+              return /^[,،，、]/.test(description);
+            };
+            ExpressionDescriptor.prototype.getDayOfMonthDescription = function(dayOfMonthExpression) {
+              var _this = this;
+              var _a, _b, _c, _d, _e, _f;
+              if (dayOfMonthExpression === undefined) {
+                dayOfMonthExpression = this.expressionParts[3];
+              }
+              var description = null;
+              var expression = dayOfMonthExpression;
+              var dayOfMonthItems = expression.split(",");
+              if (dayOfMonthItems.length > 1) {
+                var hasStep_2 = dayOfMonthItems.some(function(s) {
+                  return s.indexOf("/") > -1;
+                });
+                var isLastDayOffset_1 = function(s) {
+                  return s == "L" && !hasStep_2 || /^L-\d{1,2}$/.test(s);
+                };
+                var lastDayOffsetItems = dayOfMonthItems.filter(function(s) {
+                  return isLastDayOffset_1(s);
+                }).sort(function(a, b) {
+                  return Number(a != "L") - Number(b != "L");
+                });
+                var otherItems = dayOfMonthItems.filter(function(s) {
+                  return !isLastDayOffset_1(s);
+                }).sort(function(a, b) {
+                  return Number(a.indexOf("L") > -1) - Number(b.indexOf("L") > -1);
+                });
+                if (lastDayOffsetItems.length > 0) {
+                  var parts = (otherItems.length > 0 ? [otherItems.join(",")] : []).concat(lastDayOffsetItems);
+                  return parts.map(function(part) {
+                    var _a;
+                    return (_a = _this.getDayOfMonthDescription(part)) !== null && _a !== undefined ? _a : "";
+                  }).filter(function(partDescription) {
+                    return partDescription !== "";
+                  }).map(function(partDescription, i) {
+                    if (i === 0) {
+                      return partDescription;
+                    }
+                    return "".concat(_this.i18n.spaceAnd(), " ") + ExpressionDescriptor.removeLeadingComma(partDescription);
+                  }).join("");
+                }
+                expression = otherItems.join(",");
+              }
+              switch (expression) {
+                case "L":
+                  description = this.i18n.commaOnTheLastDayOfTheMonth();
+                  break;
+                case "WL":
+                case "LW":
+                  description = this.i18n.commaOnTheLastWeekdayOfTheMonth();
+                  break;
+                default:
+                  var weekDayNumberMatches = expression.match(/^(?:(\d{1,2})W|W(\d{1,2}))(?:([+-])(\d{1,2}))?$/);
+                  if (weekDayNumberMatches) {
+                    var dayNumber = parseInt(weekDayNumberMatches[1] || weekDayNumberMatches[2]);
+                    var dayString = dayNumber == 1 ? this.i18n.firstWeekday() : stringUtilities_1.StringUtilities.format(this.i18n.weekdayNearestDayX0(), dayNumber.toString());
+                    var offsetDays = weekDayNumberMatches[4];
+                    if (!offsetDays) {
+                      description = stringUtilities_1.StringUtilities.format(this.i18n.commaOnTheX0OfTheMonth(), dayString);
+                    } else if (weekDayNumberMatches[3] == "-") {
+                      description = stringUtilities_1.StringUtilities.format(((_b = (_a = this.i18n).commaDaysBeforeTheX0OfTheMonth) === null || _b === undefined ? undefined : _b.call(_a, offsetDays)) || english.commaDaysBeforeTheX0OfTheMonth(offsetDays), offsetDays, dayString);
+                    } else {
+                      description = stringUtilities_1.StringUtilities.format(((_d = (_c = this.i18n).commaDaysAfterTheX0OfTheMonth) === null || _d === undefined ? undefined : _d.call(_c, offsetDays)) || english.commaDaysAfterTheX0OfTheMonth(offsetDays), offsetDays, dayString);
+                    }
+                    break;
+                  } else {
+                    var lastDayOffSetMatches = expression.match(/L-(\d{1,2})(W?)/);
+                    if (lastDayOffSetMatches && lastDayOffSetMatches[2]) {
+                      var offSetDays = lastDayOffSetMatches[1];
+                      description = stringUtilities_1.StringUtilities.format(((_f = (_e = this.i18n).commaOnTheWeekdayNearestX0DaysBeforeTheLastDayOfTheMonth) === null || _f === undefined ? undefined : _f.call(_e, offSetDays)) || english.commaOnTheWeekdayNearestX0DaysBeforeTheLastDayOfTheMonth(offSetDays), offSetDays);
+                      break;
+                    } else if (lastDayOffSetMatches) {
+                      var offSetDays = lastDayOffSetMatches[1];
+                      description = stringUtilities_1.StringUtilities.format(this.i18n.commaDaysBeforeTheLastDayOfTheMonth(offSetDays), offSetDays);
+                      break;
+                    } else if (expression == "*" && this.expressionParts[5] != "*") {
+                      return "";
+                    } else {
+                      description = this.getSegmentDescription(expression, {
+                        all: this.i18n.commaEveryDay(),
+                        single: function(s) {
+                          return s == "L" ? _this.i18n.lastDay() : _this.i18n.dayX0 ? stringUtilities_1.StringUtilities.format(_this.i18n.dayX0(), s) : s;
+                        },
+                        increment: function(s) {
+                          return s == "1" ? _this.i18n.commaEveryDay() : _this.i18n.commaEveryX0Days(s);
+                        },
+                        range: function(s) {
+                          return _this.i18n.commaBetweenDayX0AndX1OfTheMonth(s);
+                        },
+                        listRange: function(s) {
+                          var _a, _b;
+                          return ((_b = (_a = _this.i18n).commaDayX0ThroughDayX1) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.commaX0ThroughX1(s);
+                        },
+                        format: function(s) {
+                          return s == "L" ? _this.i18n.commaOnTheLastDayOfTheMonth() : _this.i18n.commaOnDayX0OfTheMonth(s);
+                        }
+                      });
+                    }
+                    break;
+                  }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getYearDescription = function() {
+              var _this = this;
+              return this.getSegmentDescription(this.expressionParts[6], {
+                all: "",
+                single: function(s) {
+                  return /^\d+$/.test(s) ? new Date(parseInt(s), 1).getFullYear().toString() : s;
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.commaEveryX0Years(s), s);
+                },
+                range: function() {
+                  var _a, _b;
+                  return ((_b = (_a = _this.i18n).commaYearX0ThroughYearX1) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.commaX0ThroughX1();
+                },
+                format: function(s) {
+                  return _this.i18n.commaOnlyInYearX0 ? _this.i18n.commaOnlyInYearX0() : _this.i18n.commaOnlyInX0(s);
+                }
+              });
+            };
+            ExpressionDescriptor.prototype.getSegmentDescription = function(expression, describers) {
+              var _this = this;
+              var itemDescribers = __assign(__assign({}, describers), { bounds: undefined });
+              var description = null;
+              var doesExpressionContainIncrement = expression.indexOf("/") > -1;
+              var doesExpressionContainRange = expression.indexOf("-") > -1;
+              var doesExpressionContainMultipleValues = expression.indexOf(",") > -1;
+              if (!expression) {
+                description = "";
+              } else if (expression === "*") {
+                description = describers.all;
+              } else if (!doesExpressionContainIncrement && !doesExpressionContainRange && !doesExpressionContainMultipleValues) {
+                description = stringUtilities_1.StringUtilities.format(describers.format(expression), describers.single(expression));
+              } else if (doesExpressionContainMultipleValues) {
+                var segments = expression.split(",");
+                var descriptionContent = "";
+                var conjunction = this.i18n.spaceAnd();
+                for (var i = 0;i < segments.length; i++) {
+                  if (i > 0 && segments.length > 2) {
+                    descriptionContent += ",";
+                    if (i < segments.length - 1) {
+                      descriptionContent += " ";
+                    }
+                  }
+                  if (i > 0 && segments.length > 1 && (i == segments.length - 1 || segments.length == 2)) {
+                    descriptionContent += conjunction == "," && segments.length > 2 ? " " : "".concat(conjunction, " ");
+                  }
+                  if (segments[i].indexOf("/") > -1 || segments[i].indexOf("-") > -1) {
+                    var isBareRange = !doesExpressionContainIncrement && segments[i].indexOf("-") > -1 && segments[i].indexOf("/") == -1;
+                    var currentDescriptionContent = this.getSegmentDescription(segments[i], isBareRange ? __assign(__assign({}, itemDescribers), { range: describers.listRange || function(s) {
+                      return _this.i18n.commaX0ThroughX1(s);
+                    } }) : itemDescribers);
+                    if (isBareRange || i > 0) {
+                      currentDescriptionContent = ExpressionDescriptor.removeLeadingComma(currentDescriptionContent);
+                    }
+                    descriptionContent += currentDescriptionContent;
+                  } else if (!doesExpressionContainIncrement) {
+                    descriptionContent += describers.single(segments[i]);
+                  } else {
+                    var segmentDescription = this.getSegmentDescription(segments[i], itemDescribers);
+                    if (i > 0 && segmentDescription) {
+                      segmentDescription = ExpressionDescriptor.removeLeadingComma(segmentDescription);
+                    }
+                    descriptionContent += segmentDescription;
+                  }
+                }
+                if (!doesExpressionContainIncrement) {
+                  description = stringUtilities_1.StringUtilities.format(describers.format(expression), descriptionContent);
+                } else {
+                  description = descriptionContent;
+                }
+              } else if (doesExpressionContainIncrement) {
+                var segments = expression.split("/");
+                description = stringUtilities_1.StringUtilities.format(describers.increment(segments[1]), segments[1]);
+                if (segments[0].indexOf("-") > -1) {
+                  var rangeSegmentDescription = this.generateRangeSegmentDescription(segments[0], describers);
+                  if (!ExpressionDescriptor.hasLeadingComma(rangeSegmentDescription)) {
+                    description += ", ";
+                  }
+                  description += rangeSegmentDescription;
+                } else if (segments[0].indexOf("*") == -1) {
+                  var rangeItemDescription = stringUtilities_1.StringUtilities.format(describers.format(segments[0]), describers.single(segments[0]));
+                  rangeItemDescription = ExpressionDescriptor.removeLeadingComma(rangeItemDescription);
+                  description += stringUtilities_1.StringUtilities.format(this.i18n.commaStartingX0(), rangeItemDescription);
+                }
+                description += this.getWrappingIncrementDescription(expression, describers);
+              } else if (doesExpressionContainRange) {
+                description = this.generateRangeSegmentDescription(expression, describers);
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getWrappingIncrementDescription = function(expression, describers) {
+              var range = describers.bounds;
+              if (!this.options.verbose || !range) {
+                return "";
+              }
+              var _a = expression.split("/"), start = _a[0], stepValue = _a[1];
+              var step = parseInt(stepValue);
+              var length = range.max - range.min + 1;
+              var coversWholeField = start === "*";
+              var isUsableStep = Number.isInteger(step) && step > 1;
+              var dividesEvenly = isUsableStep && length % step === 0;
+              if (!coversWholeField || !isUsableStep || dividesEvenly) {
+                return "";
+              }
+              var values = [];
+              for (var value = range.min;value <= range.max; value += step) {
+                values.push(value);
+              }
+              if (values.length < 2) {
+                return "";
+              }
+              var valuesDescription = this.getSegmentDescription(values.join(","), __assign(__assign({}, describers), { bounds: undefined }));
+              return valuesDescription ? ", ".concat(valuesDescription) : "";
+            };
+            ExpressionDescriptor.prototype.generateRangeSegmentDescription = function(rangeExpression, describers) {
+              var rangeSegments = rangeExpression.split("-");
+              return stringUtilities_1.StringUtilities.format(describers.range(rangeExpression), describers.single(rangeSegments[0], 1), describers.single(rangeSegments[1], 2));
+            };
+            ExpressionDescriptor.prototype.formatTime = function(hourExpression, minuteExpression, secondExpression) {
+              var hour = parseInt(hourExpression);
+              var minute = parseInt(minuteExpression);
+              var period = "";
+              var setPeriodBeforeTime = false;
+              if (!this.options.use24HourTimeFormat) {
+                setPeriodBeforeTime = !!(this.i18n.setPeriodBeforeTime && this.i18n.setPeriodBeforeTime());
+                period = setPeriodBeforeTime ? "".concat(this.getPeriod(hour), " ") : " ".concat(this.getPeriod(hour));
+                if (hour > 12) {
+                  hour -= 12;
+                }
+                if (hour === 0) {
+                  hour = 12;
+                }
+              }
+              var second = "";
+              if (secondExpression) {
+                second = ":".concat(("00" + secondExpression).substring(secondExpression.length));
+              }
+              var hourStr = hour.toString();
+              var paddedHour = ("00" + hourStr).substring(hourStr.length);
+              var minuteStr = minute.toString();
+              var paddedMinute = ("00" + minuteStr).substring(minuteStr.length);
+              var displayHour = this.options.trimHoursLeadingZero ? hourStr : paddedHour;
+              return "".concat(setPeriodBeforeTime ? period : "").concat(displayHour, ":").concat(paddedMinute).concat(second).concat(!setPeriodBeforeTime ? period : "");
+            };
+            ExpressionDescriptor.prototype.transformVerbosity = function(description, useVerboseFormat) {
+              if (!useVerboseFormat) {
+                description = description.replace(new RegExp(", ".concat(this.i18n.everyMinute(), "(?!\\s*[\\p{L}\\p{N}])"), "gu"), "");
+                description = description.replace(new RegExp(", ".concat(this.i18n.everyHour(), "(?!\\s*[\\p{L}\\p{N}])"), "gu"), "");
+                description = description.replace(new RegExp("".concat(this.i18n.commaEveryDay(), "(?!\\s*[\\p{L}\\p{N}])"), "gu"), "");
+                description = description.replace(/\, ?$/, "");
+                if (this.i18n.conciseVerbosityReplacements) {
+                  for (var _i = 0, _a = Object.entries(this.i18n.conciseVerbosityReplacements());_i < _a.length; _i++) {
+                    var _b = _a[_i], key = _b[0], value = _b[1];
+                    description = description.replace(new RegExp(key, "g"), value);
+                  }
+                }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getPeriod = function(hour) {
+              var _a, _b, _c, _d;
+              return hour >= 12 ? ((_b = (_a = this.i18n).pm) === null || _b === undefined ? undefined : _b.call(_a)) || english.pm() : ((_d = (_c = this.i18n).am) === null || _d === undefined ? undefined : _d.call(_c)) || english.am();
+            };
+            ExpressionDescriptor.locales = {};
+            ExpressionDescriptor.ordinals = ["first", "second", "third", "fourth", "fifth"];
+            return ExpressionDescriptor;
+          }();
+          exports2.ExpressionDescriptor = ExpressionDescriptor;
+        },
+        3747(__unused_webpack_module, exports2, __webpack_require__) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.enLocaleLoader = undefined;
+          var en_1 = __webpack_require__(9486);
+          var enLocaleLoader = function() {
+            function enLocaleLoader() {}
+            enLocaleLoader.prototype.load = function(availableLocales) {
+              availableLocales["en"] = new en_1.en;
+            };
+            return enLocaleLoader;
+          }();
+          exports2.enLocaleLoader = enLocaleLoader;
+        },
+        9486(__unused_webpack_module, exports2) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.en = undefined;
+          var isOne = function(s) {
+            return Number(s) === 1;
+          };
+          var en = function() {
+            function en() {}
+            en.prototype.use24HourTimeFormatByDefault = function() {
+              return false;
+            };
+            en.prototype.anErrorOccuredWhenGeneratingTheExpressionD = function() {
+              return "An error occurred when generating the expression description. Check the cron expression syntax.";
+            };
+            en.prototype.everyMinute = function() {
+              return "every minute";
+            };
+            en.prototype.everyHour = function() {
+              return "every hour";
+            };
+            en.prototype.atSpace = function() {
+              return "At ";
+            };
+            en.prototype.everyMinuteBetweenX0AndX1 = function() {
+              return "Every minute between %s and %s";
+            };
+            en.prototype.at = function() {
+              return "At";
+            };
+            en.prototype.spaceAnd = function() {
+              return " and";
+            };
+            en.prototype.everySecond = function() {
+              return "every second";
+            };
+            en.prototype.everyX0Seconds = function(s) {
+              return isOne(s) ? "every %s second" : "every %s seconds";
+            };
+            en.prototype.secondsX0ThroughX1PastTheMinute = function() {
+              return "seconds %s through %s past the minute";
+            };
+            en.prototype.atX0SecondsPastTheMinute = function(s) {
+              return isOne(s) ? "at %s second past the minute" : "at %s seconds past the minute";
+            };
+            en.prototype.everyX0Minutes = function(s) {
+              return isOne(s) ? "every %s minute" : "every %s minutes";
+            };
+            en.prototype.minutesX0ThroughX1PastTheHour = function() {
+              return "minutes %s through %s past the hour";
+            };
+            en.prototype.atX0MinutesPastTheHour = function(s) {
+              return isOne(s) ? "at %s minute past the hour" : "at %s minutes past the hour";
+            };
+            en.prototype.everyX0Hours = function(s) {
+              return isOne(s) ? "every %s hour" : "every %s hours";
+            };
+            en.prototype.betweenX0AndX1 = function() {
+              return "between %s and %s";
+            };
+            en.prototype.atX0 = function() {
+              return "at %s";
+            };
+            en.prototype.commaEveryDay = function() {
+              return ", every day";
+            };
+            en.prototype.commaEveryX0DaysOfTheWeek = function() {
+              return ", every %s days of the week";
+            };
+            en.prototype.commaX0ThroughX1 = function() {
+              return ", %s through %s";
+            };
+            en.prototype.commaAndX0ThroughX1 = function() {
+              return ", and %s through %s";
+            };
+            en.prototype.first = function() {
+              return "first";
+            };
+            en.prototype.second = function() {
+              return "second";
+            };
+            en.prototype.third = function() {
+              return "third";
+            };
+            en.prototype.fourth = function() {
+              return "fourth";
+            };
+            en.prototype.fifth = function() {
+              return "fifth";
+            };
+            en.prototype.commaOnThe = function() {
+              return ", on the ";
+            };
+            en.prototype.spaceX0OfTheMonth = function() {
+              return " %s of the month";
+            };
+            en.prototype.lastDay = function() {
+              return "the last day";
+            };
+            en.prototype.commaOnTheLastX0OfTheMonth = function() {
+              return ", on the last %s of the month";
+            };
+            en.prototype.commaOnlyOnX0 = function() {
+              return ", only on %s";
+            };
+            en.prototype.commaAndOnX0 = function() {
+              return ", and on %s";
+            };
+            en.prototype.commaEveryX0Months = function() {
+              return ", every %s months";
+            };
+            en.prototype.commaOnlyInX0 = function() {
+              return ", only in %s";
+            };
+            en.prototype.commaOnTheLastDayOfTheMonth = function() {
+              return ", on the last day of the month";
+            };
+            en.prototype.commaOnTheLastWeekdayOfTheMonth = function() {
+              return ", on the last weekday of the month";
+            };
+            en.prototype.commaDaysBeforeTheLastDayOfTheMonth = function(s) {
+              return isOne(s) ? ", %s day before the last day of the month" : ", %s days before the last day of the month";
+            };
+            en.prototype.commaOnTheWeekdayNearestX0DaysBeforeTheLastDayOfTheMonth = function(s) {
+              return isOne(s) ? ", on the weekday nearest %s day before the last day of the month" : ", on the weekday nearest %s days before the last day of the month";
+            };
+            en.prototype.firstWeekday = function() {
+              return "first weekday";
+            };
+            en.prototype.weekdayNearestDayX0 = function() {
+              return "weekday nearest day %s";
+            };
+            en.prototype.commaOnTheX0OfTheMonth = function() {
+              return ", on the %s of the month";
+            };
+            en.prototype.commaDaysBeforeTheX0OfTheMonth = function(s) {
+              return isOne(s) ? ", %s day before the %s of the month" : ", %s days before the %s of the month";
+            };
+            en.prototype.commaDaysAfterTheX0OfTheMonth = function(s) {
+              return isOne(s) ? ", %s day after the %s of the month" : ", %s days after the %s of the month";
+            };
+            en.prototype.commaEveryX0Days = function() {
+              return ", every %s days in a month";
+            };
+            en.prototype.commaBetweenDayX0AndX1OfTheMonth = function() {
+              return ", between day %s and %s of the month";
+            };
+            en.prototype.commaOnDayX0OfTheMonth = function() {
+              return ", on day %s of the month";
+            };
+            en.prototype.commaEveryHour = function() {
+              return ", every hour";
+            };
+            en.prototype.commaEveryX0Years = function(s) {
+              return isOne(s) ? ", every %s year" : ", every %s years";
+            };
+            en.prototype.commaStartingX0 = function() {
+              return ", starting %s";
+            };
+            en.prototype.daysOfTheWeek = function() {
+              return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+            };
+            en.prototype.monthsOfTheYear = function() {
+              return [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December"
+              ];
+            };
+            en.prototype.am = function() {
+              return "AM";
+            };
+            en.prototype.pm = function() {
+              return "PM";
+            };
+            en.prototype.atReboot = function() {
+              return "Run once, at startup";
+            };
+            en.prototype.onTheHour = function() {
+              return "on the hour";
+            };
+            return en;
+          }();
+          exports2.en = en;
+        },
+        9515(__unused_webpack_module, exports2) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          function assert(value, message) {
+            if (!value) {
+              throw new Error(message);
+            }
+          }
+          function rangeValues(part) {
+            var values = [];
+            if (!isNaN(parseInt(part, 10))) {
+              values.push(parseInt(part, 10));
+              var range = part.match(/^\d+-(-?\d+)/);
+              if (range) {
+                values.push(parseInt(range[1], 10));
+              }
+            }
+            return values;
+          }
+          function assertInRange(parse, min, max, message) {
+            for (var _i = 0, _a = parse.split(",");_i < _a.length; _i++) {
+              var part = _a[_i];
+              for (var _b = 0, _c = rangeValues(part);_b < _c.length; _b++) {
+                var value = _c[_b];
+                assert(value >= min && value <= max, message);
+              }
+            }
+          }
+          var RangeValidator = function() {
+            function RangeValidator() {}
+            RangeValidator.stepRange = function(parse) {
+              for (var _i = 0, _a = parse.split(",");_i < _a.length; _i++) {
+                var part = _a[_i];
+                var step = part.split("/")[1];
+                assert(step === undefined || !/^0+$/.test(step), "step value must be greater than 0");
+              }
+            };
+            RangeValidator.secondRange = function(parse) {
+              assertInRange(parse, 0, 59, "seconds part must be >= 0 and <= 59");
+            };
+            RangeValidator.minuteRange = function(parse) {
+              assertInRange(parse, 0, 59, "minutes part must be >= 0 and <= 59");
+            };
+            RangeValidator.hourRange = function(parse) {
+              assertInRange(parse, 0, 23, "hours part must be >= 0 and <= 23");
+            };
+            RangeValidator.dayOfMonthRange = function(parse) {
+              for (var _i = 0, _a = parse.match(/L-\d+/g) || [];_i < _a.length; _i++) {
+                var lastDayOffset = _a[_i];
+                assert(parseInt(lastDayOffset.substring(2), 10) <= 30, "DOM last day offset must be >= 0 and <= 30");
+              }
+              assertInRange(parse, 1, 31, "DOM part must be >= 1 and <= 31");
+            };
+            RangeValidator.monthRange = function(parse, monthStartIndexZero) {
+              assertInRange(parse, 1, 12, monthStartIndexZero ? "month part must be >= 0 and <= 11" : "month part must be >= 1 and <= 12");
+            };
+            RangeValidator.dayOfWeekRange = function(parse, dayOfWeekStartIndexZero) {
+              for (var _i = 0, _a = parse.split(",");_i < _a.length; _i++) {
+                var part = _a[_i];
+                if (part.indexOf("#") > -1) {
+                  var nthString = part.substring(part.indexOf("#") + 1);
+                  assert(/^[1-5]$/.test(nthString), "DOW nth weekday must be >= 1 and <= 5");
+                }
+              }
+              assertInRange(parse, 0, 6, dayOfWeekStartIndexZero ? "DOW part must be >= 0 and <= 6" : "DOW part must be >= 1 and <= 7");
+            };
+            return RangeValidator;
+          }();
+          exports2["default"] = RangeValidator;
+        },
+        1823(__unused_webpack_module, exports2) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.StringUtilities = undefined;
+          var StringUtilities = function() {
+            function StringUtilities() {}
+            StringUtilities.format = function(template) {
+              var values = [];
+              for (var _i = 1;_i < arguments.length; _i++) {
+                values[_i - 1] = arguments[_i];
+              }
+              return template.replace(/%s/g, function(substring) {
+                var args = [];
+                for (var _i = 1;_i < arguments.length; _i++) {
+                  args[_i - 1] = arguments[_i];
+                }
+                return values.shift();
+              });
+            };
+            StringUtilities.containsAny = function(text, searchStrings) {
+              return searchStrings.some(function(c) {
+                return text.indexOf(c) > -1;
+              });
+            };
+            return StringUtilities;
+          }();
+          exports2.StringUtilities = StringUtilities;
+        }
+      };
+      var __webpack_module_cache__ = {};
+      function __webpack_require__(moduleId) {
+        var cachedModule = __webpack_module_cache__[moduleId];
+        if (cachedModule !== undefined) {
+          return cachedModule.exports;
+        }
+        var module2 = __webpack_module_cache__[moduleId] = {
+          exports: {}
+        };
+        __webpack_modules__[moduleId].call(module2.exports, module2, module2.exports, __webpack_require__);
+        return module2.exports;
+      }
+      var __webpack_exports__ = {};
+      (() => {
+        var exports2 = __webpack_exports__;
+        Object.defineProperty(exports2, "__esModule", { value: true });
+        var expressionDescriptor_1 = __webpack_require__(8333);
+        var enLocaleLoader_1 = __webpack_require__(3747);
+        expressionDescriptor_1.ExpressionDescriptor.initialize(new enLocaleLoader_1.enLocaleLoader);
+        exports2["default"] = expressionDescriptor_1.ExpressionDescriptor;
+        var cronstrue_toString = expressionDescriptor_1.ExpressionDescriptor.toString;
+        Object.defineProperty(exports2, "toString", { value: cronstrue_toString, enumerable: true });
+      })();
+      return __webpack_exports__;
+    })();
+  });
+});
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/index.ts
 import { ScrollHandle } from "gpui-base";
 import { div as div7, View } from "gpui-kit";
@@ -101,6 +1394,7 @@ var NOT_CONNECTED = "Not connected to vibest";
 var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
 var shownStatus = ({ session, status }) => {
   const live = status === "unknown" && session.state === "running" ? "working" : status;
@@ -117,6 +1411,18 @@ var runningAgents = (sessions, parent) => sessions.filter((s) => s.session.envir
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
 var loginCommand = (environments, environment) => `vibest environment login ${sharesName(environments, environment) ? environment.environmentId : environment.name}`;
 var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var environmentDown = (state, environmentId) => {
+  const environment = state.environments.find((each) => each.environmentId === environmentId);
+  return environment && environment.status !== "connected" ? environment.why ?? `${environment.name} is ${environment.status.replaceAll("_", " ")}` : null;
+};
+var downEnvironments = (state) => new Set(state.environments.filter((each) => each.status !== "connected").map((each) => each.environmentId));
+var hiddenTerminalNote = (state, session) => {
+  const terminal = session.terminal;
+  if (!terminal)
+    return null;
+  const environmentId = terminal.environmentId ?? session.environmentId;
+  return environmentDown(state, environmentId) ?? state.environments.find((each) => each.environmentId === environmentId)?.here?.find((item) => item.runtime === terminal.runtime)?.note ?? null;
+};
 var environmentPlace = (state, environmentId) => {
   if (environmentId === state.localEnvironmentId)
     return { environmentId, label: null, machine: null };
@@ -147,6 +1453,7 @@ var STATUS_TONE = {
   error: "blocked",
   unknown: "unknown"
 };
+var isAgentStatus = (status) => status in STATUS_TONE;
 var relativeTime = (at, now) => {
   if (at === null)
     return "";
@@ -158,6 +1465,111 @@ var relativeTime = (at, now) => {
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 };
+
+// packages/state/src/project-groups.ts
+var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
+var groupKey = (p) => {
+  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
+  if (identities.length === 0 || identities.length < p.project.repositories.length)
+    return physicalKey(p);
+  return [...new Set(identities)].sort().join("+");
+};
+var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+var singleIdentity = (key, p) => {
+  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
+  return single === key ? single : null;
+};
+var labelOf = (key, p) => {
+  const single = singleIdentity(key, p);
+  const folder = lastSegment(p.project.directory);
+  if (!single)
+    return folder;
+  const name = lastSegment(single);
+  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
+};
+var ownerAndName = (key, p) => {
+  const single = singleIdentity(key, p);
+  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
+};
+var distinct = (groups) => {
+  const count = new Map;
+  for (const g of groups)
+    count.set(g.label, (count.get(g.label) ?? 0) + 1);
+  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+};
+var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
+var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
+var shown = (s) => s.address === null ? 0 : 1;
+var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
+var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var withRemoteHelpers = (state) => {
+  const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
+  const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
+  const listed = new Map(state.sessions.map((s) => [sessionKey(s.session), s]));
+  return {
+    ...state,
+    sessions: state.sessions.map((s) => {
+      const by = s.session.remoteParent;
+      const starter = by && listed.get(sessionKey(by));
+      return starter && groupOfSession(starter) === groupOfSession(s) ? { ...s, parent: by.sessionId, parentEnvironmentId: by.environmentId } : s;
+    })
+  };
+};
+var projectGroups = (state) => {
+  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
+  const startedByListed = (s) => {
+    const starter = starterOf(s);
+    return starter !== null && listed.has(sessionKey(starter));
+  };
+  const sessionsOf = new Map;
+  for (const s of state.sessions) {
+    const key = `${s.session.environmentId}:${s.session.projectId}`;
+    const list = sessionsOf.get(key);
+    if (list)
+      list.push(s);
+    else
+      sessionsOf.set(key, [s]);
+  }
+  const groups = new Map;
+  for (const project of state.projects) {
+    const key = groupKey(project);
+    const group = groups.get(key) ?? { members: [], sessions: [] };
+    group.members.push({ ...environmentPlace(state, project.environmentId), project });
+    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
+    groups.set(key, group);
+  }
+  return distinct([...groups].map(([key, { members, sessions }]) => {
+    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    return {
+      key,
+      label: labelOf(key, sorted[0].project),
+      members: sorted,
+      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      sessions: sessions.sort(recent)
+    };
+  }));
+};
+var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
+  if (!group || group.members.length === 0)
+    return null;
+  if (selectedSession) {
+    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
+    if (matched)
+      return matched;
+  }
+  if (fallbackEnvironmentId) {
+    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
+    if (matched)
+      return matched;
+  }
+  return group.members[0] ?? null;
+};
+var hasRepositories = (member) => member === null || member.project.project.repositories.length > 0;
+var MAX_DEPTH = 3;
+var agentTree = (sessions, parent, depth = 0) => sessions.filter((s) => {
+  const starter = starterOf(s);
+  return starter !== null && sameSession(starter, parent);
+}).flatMap((s) => [{ session: s, depth: Math.min(depth, MAX_DEPTH) }, ...agentTree(sessions, s.session, depth + 1)]);
 
 // packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -334,6 +1746,91 @@ var findProjectForSession = (state, ref) => {
   }
   return null;
 };
+var pruneProjectTabs = (state, live) => {
+  const liveByKey = new Map(live.sessions.map((s) => [sessionTabKey(s), s]));
+  const topsByProject = new Map;
+  for (const session of live.sessions) {
+    if (!session.isTop || !session.running || live.downEnvironments.has(session.environmentId))
+      continue;
+    const list = topsByProject.get(session.projectKey) ?? [];
+    list.push(session);
+    topsByProject.set(session.projectKey, list);
+  }
+  const allProjects = new Set([...Object.keys(state.byProject), ...topsByProject.keys()]);
+  const nextByProject = {};
+  for (const projectKey of allProjects) {
+    const list = state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
+    const topEntries = [];
+    const extraEntries = [];
+    const seen = new Set;
+    let nestedUnder = null;
+    for (const entry of list.entries) {
+      const key = entryTabKey(entry);
+      if (seen.has(key))
+        continue;
+      if (live.downEnvironments.has(entry.environmentId)) {
+        seen.add(key);
+        const unreachable = { ...entry, running: false };
+        if (entry.topLevel)
+          topEntries.push(unreachable);
+        else
+          extraEntries.push(unreachable);
+        continue;
+      }
+      const match = liveByKey.get(key);
+      if (match) {
+        if (match.projectKey !== projectKey || !match.running)
+          continue;
+        seen.add(key);
+        const refreshed = {
+          kind: "session",
+          environmentId: entry.environmentId,
+          sessionId: entry.sessionId,
+          title: match.title || entry.title,
+          topLevel: match.isTop,
+          running: match.running
+        };
+        if (refreshed.topLevel)
+          topEntries.push(refreshed);
+        else if (entry.topLevel) {
+          if (list.activeKey === key && match.parentId !== null) {
+            nestedUnder = { environmentId: match.parentEnvironmentId ?? entry.environmentId, parentId: match.parentId };
+          }
+        } else
+          extraEntries.push(refreshed);
+      } else if (live.pendingEnvironments === null || live.pendingEnvironments.has(entry.environmentId)) {
+        seen.add(key);
+        if (entry.topLevel)
+          topEntries.push(entry);
+        else
+          extraEntries.push(entry);
+      }
+    }
+    for (const top of topsByProject.get(projectKey) ?? []) {
+      const key = sessionTabKey(top);
+      if (seen.has(key))
+        continue;
+      seen.add(key);
+      topEntries.push({
+        kind: "session",
+        environmentId: top.environmentId,
+        sessionId: top.sessionId,
+        title: top.title,
+        topLevel: true,
+        running: true
+      });
+    }
+    const entries = [...topEntries, ...extraEntries];
+    if (entries.length === 0)
+      continue;
+    const valid = new Set(entries.map(entryTabKey));
+    const mru = list.mru.filter((k) => valid.has(k));
+    const parentKey = nestedUnder === null ? null : sessionTabKey({ environmentId: nestedUnder.environmentId, sessionId: nestedUnder.parentId });
+    const activeKey = parentKey !== null && valid.has(parentKey) ? parentKey : list.activeKey !== null && valid.has(list.activeKey) ? list.activeKey : mru[0] ?? (entries[0] ? entryTabKey(entries[0]) : null);
+    nextByProject[projectKey] = { entries, activeKey, mru };
+  }
+  return { byProject: nextByProject };
+};
 var normalizeList = (raw, max) => {
   if (!raw || !Array.isArray(raw.entries))
     return null;
@@ -395,8 +1892,51 @@ var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
 };
 var serializeProjectTabs = (state) => JSON.stringify(state);
 
+// packages/state/src/session-archive.ts
+var hasOwnWorktree = ({ session }, projectDirectory, hasRepositories) => hasRepositories && projectDirectory?.replace(/\/+$/, "") !== session.directory.replace(/\/+$/, "");
+var isLive = ({ session }) => {
+  if (session.state === "stopped" || session.state === "archived")
+    return false;
+  if (session.state !== "open")
+    return true;
+  const works = session.execution ? session.execution.outcome === null : session.task !== null;
+  return session.terminal !== null || works;
+};
+var archivePrompt = (session, ownWorktree, hasRepositories, helpers) => {
+  const who = isLive(session) ? "agent" : "session";
+  const kept = hasRepositories ? " and its branch is kept" : "";
+  const first = `The ${who} ends for good and leaves the lists. Its messages stay readable${kept}.`;
+  const folder = ownWorktree ? "Before removing its worktree, Vibest saves unsaved files in Git for 90 days." : "The project folder is left alone.";
+  const names = helpers.map((helper) => helper.session.title || helper.session.sessionId);
+  const they = names.length === 1 ? "1 agent it started keeps" : `${names.length} agents it started keep`;
+  const running = names.length === 0 ? "" : `
+
+${they} running: ${nameList(names)}.`;
+  return {
+    title: confirmTitle("Archive", session.session.title || "this session"),
+    detail: `${first} ${folder}${running}`
+  };
+};
+var archiveRefusedPrompt = (name, message) => {
+  const intro = "Messages are waiting that it has not taken. Archiving drops them.";
+  return { title: confirmTitle("Archive", name), detail: message === "" ? intro : `${intro}
+
+${message}` };
+};
+var archiveNote = (answer, ownWorktree) => {
+  if (answer.pane === "kept")
+    return { warning: true, detail: "Its terminal could not be closed." };
+  if (answer.processes === "alive")
+    return { warning: true, detail: "Its processes are still running." };
+  if (answer.processes === "unknown")
+    return { warning: true, detail: "Its processes could not be confirmed stopped." };
+  if (answer.worktree !== "kept" || !ownWorktree)
+    return { warning: false, detail: "" };
+  return { warning: false, detail: answer.path ? `Its worktree was kept: ${answer.path}.` : "Its worktree was kept." };
+};
+
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, openOverlay as openOverlay2, run as run3, setShared as setShared8, shared as shared9, spaces as spaces3, window as window3 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared9, spaces as spaces4, terminals as terminals2, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -414,6 +1954,7 @@ var RADIUS = 8;
 var RADIUS_SMALL = 4;
 var CLEAR = "#00000000";
 var CONTROL_INSET_X = 8;
+var INLINE_GAP_TIGHT = 4;
 var ROW_HEIGHT = 24;
 var MENU_ROW_H = 30;
 
@@ -429,7 +1970,9 @@ var contextMenuHeight = (items) => {
   return Math.max(MENU_PAD_Y + CONTEXT_ROW_H, height);
 };
 var projectContextItems = (input) => {
-  const { group, closableCount, isMac } = input;
+  const { group, closableCount, isMac, agent = [] } = input;
+  const agentEnd = agent.map((item) => item.kind).lastIndexOf("separator");
+  const agentTop = agent.slice(0, Math.max(0, agentEnd));
   const primary = group.members[0] ?? null;
   const localDir = group.members.find((m) => m.machine === null)?.project.project.directory || null;
   const top = [
@@ -438,7 +1981,7 @@ var projectContextItems = (input) => {
       id: "project-new-session",
       label: "New session…",
       icon: "plus",
-      action: { kind: "open-new-menu", projectKey: group.key, defaultEnvironmentId: primary?.environmentId ?? null }
+      action: { kind: "open-new-menu", projectKey: group.key }
     }
   ];
   if (primary?.project.project.directory && primary.machine !== undefined) {
@@ -485,7 +2028,102 @@ var projectContextItems = (input) => {
     icon: "archive",
     action: { kind: "archive-project", projectKey: group.key }
   };
-  return bottom.length > 0 ? [...top, { kind: "separator" }, ...bottom, { kind: "separator" }, archiveItem] : [...top, { kind: "separator" }, archiveItem];
+  return [
+    ...[top, agentTop, bottom].flatMap((part) => part.length > 0 ? [...part, { kind: "separator" }] : []),
+    ...agent.slice(agentEnd + 1),
+    archiveItem
+  ];
+};
+var pinItem = ({ address, pinned }) => ({
+  kind: "action",
+  id: "ses-pin",
+  label: pinned ? "Unpin" : "Pin",
+  icon: pinned ? "pin-off" : "pin",
+  action: { kind: "pin-terminal", terminal: address, pinned: !pinned }
+});
+var agentRowContextItems = (input) => {
+  const { environmentId, sessionId, running, terminal } = input;
+  const items = [];
+  if (terminal !== null)
+    items.push(pinItem(terminal));
+  items.push({
+    kind: "action",
+    id: "ses-copy-id",
+    label: "Copy session ID",
+    icon: "files",
+    action: { kind: "copy-text", text: sessionId }
+  });
+  items.push({ kind: "separator" });
+  if (running) {
+    items.push({
+      kind: "action",
+      id: "ses-handoff",
+      label: "Hand off…",
+      icon: "mods/vibest-start/arrow-up.svg",
+      action: { kind: "handoff-session", session: { environmentId, sessionId } }
+    });
+    items.push({
+      kind: "action",
+      id: "ses-stop",
+      label: "Stop session",
+      icon: "square",
+      action: { kind: "stop-session", session: { environmentId, sessionId } }
+    });
+    items.push({ kind: "separator" });
+  }
+  items.push({
+    kind: "action",
+    id: "ses-archive",
+    label: "Archive",
+    icon: "archive",
+    action: { kind: "archive-session", session: { environmentId, sessionId } }
+  });
+  return items;
+};
+var topbarTabContextItems = (input) => {
+  const { tab, spaceTabCount, terminal = null } = input;
+  if (tab.kind === "space-tab") {
+    const items = [
+      {
+        kind: "action",
+        id: "space-rename-tab",
+        label: "Rename tab…",
+        icon: "square-pen",
+        action: { kind: "rename-tab", tabId: tab.tabId }
+      },
+      { kind: "separator" },
+      ...terminal === null ? [] : [pinItem(terminal), { kind: "separator" }],
+      {
+        kind: "action",
+        id: "space-close-tab",
+        label: "Close tab",
+        icon: "x",
+        action: { kind: "close-space-tab", tabId: tab.tabId }
+      }
+    ];
+    if (spaceTabCount > 1) {
+      items.push({
+        kind: "action",
+        id: "space-close-others",
+        label: "Close other tabs",
+        icon: "x",
+        action: { kind: "close-other-space-tabs", spaceId: tab.spaceId, keepTabId: tab.tabId }
+      });
+    }
+    return items;
+  }
+  const { environmentId, sessionId, entry } = tab;
+  const items = agentRowContextItems({ environmentId, sessionId, running: entry.running, terminal });
+  if (tab.closable) {
+    items.push({
+      kind: "action",
+      id: "ses-close-tab",
+      label: "Close tab",
+      icon: "x",
+      action: { kind: "close-project-tab", projectKey: tab.projectKey, tabKey: tab.key }
+    });
+  }
+  return items;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/control-name.ts
@@ -493,10 +2131,28 @@ var controlName = (action, target, environment) => {
   const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
   return environment ? `${name} on ${environment}` : name;
 };
+var withControlNames = (rows, title) => {
+  const totals = new Map;
+  const seen = new Map;
+  const names = rows.map(title);
+  for (const name of names)
+    totals.set(name, (totals.get(name) ?? 0) + 1);
+  return rows.map((row, index) => {
+    const name = names[index];
+    const ordinal = (seen.get(name) ?? 0) + 1;
+    seen.set(name, ordinal);
+    return { ...row, controlName: totals.get(name) === 1 ? name : `${name} (${ordinal})` };
+  });
+};
 var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
+var environmentName = (place, local) => place.label === null ? local : placeLabel(place.environmentId, place.label) ?? "Remote environment";
 var projectName = (group) => {
   const member = group.members[0];
   return controlName(group.label, undefined, member && placeLabel(member.environmentId, member.label));
+};
+var sessionName = (session, label) => {
+  const title = session.title === session.sessionId ? "Untitled session" : session.title;
+  return controlName(title, undefined, placeLabel(session.environmentId, label));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -561,6 +2217,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
+  openProjects: listSlot("vibest.open-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -575,10 +2232,14 @@ var SIGNAL = {
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
+  archivePending: "vibest.archive-pending",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
-  hubPage: "vibest.hub-page"
+  hubPage: "vibest.hub-page",
+  hubItem: "vibest.hub-item",
+  panelIssue: "vibest.environment.panel-issue",
+  homeEnvironment: "vibest.environment.home-environment"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -662,6 +2323,14 @@ var findNode = (node, id) => {
   }
   return;
 };
+var panelMode = (root) => {
+  if (findNode(root, "workspace-main")?.hidden)
+    return "panel";
+  const chat = findNode(root, "chat-tabs");
+  if (chat && !chat.hidden)
+    return "chat";
+  return findNode(root, RIGHT_PANEL)?.hidden ? "hidden" : "split";
+};
 var panelVisibility = (mode) => ({
   "workspace-main": mode !== "panel",
   "chat-tabs": mode === "chat",
@@ -719,91 +2388,24 @@ var recentlyClosedPanel = (windowMs = 150) => {
   return Number.isFinite(raw) && isRecentClose(raw, Date.now(), windowMs);
 };
 
-// packages/state/src/project-groups.ts
-var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
-var groupKey = (p) => {
-  const identities = p.project.repositories.flatMap((r) => r.identity === null ? [] : [r.identity]);
-  if (identities.length === 0 || identities.length < p.project.repositories.length)
-    return physicalKey(p);
-  return [...new Set(identities)].sort().join("+");
-};
-var lastSegment = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
-var singleIdentity = (key, p) => {
-  const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
-  return single === key ? single : null;
-};
-var labelOf = (key, p) => {
-  const single = singleIdentity(key, p);
-  const folder = lastSegment(p.project.directory);
-  if (!single)
-    return folder;
-  const name = lastSegment(single);
-  return folder.toLowerCase() === name.toLowerCase() ? folder : name;
-};
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
-var distinct = (groups) => {
-  const count = new Map;
-  for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
-};
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
-var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var shown = (s) => s.address === null ? 0 : 1;
-var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
-var projectGroups = (state) => {
-  const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
-  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
-  const sessionsOf = new Map;
-  for (const s of state.sessions) {
-    const key = `${s.session.environmentId}:${s.session.projectId}`;
-    const list = sessionsOf.get(key);
-    if (list)
-      list.push(s);
-    else
-      sessionsOf.set(key, [s]);
+// packages/state/src/project-space.ts
+var TAB_PREFIX = "vibest-";
+var local = (id) => id.slice(id.indexOf("/") + 1);
+var projectSpace = (projectId) => `${TAB_PREFIX}${projectId}`;
+var isProjectSpace = (id) => local(id).startsWith(TAB_PREFIX);
+var isProjectTab = (tab) => local(tab ?? "").startsWith(TAB_PREFIX);
+var placeOfSpace = (groups, space) => {
+  for (const group of groups) {
+    const member = group.members.find((m) => m.machine === space.machine && projectSpace(m.project.project.projectId) === local(space.id));
+    if (member)
+      return { group, member };
   }
-  const groups = new Map;
-  for (const project of state.projects) {
-    const key = groupKey(project);
-    const group = groups.get(key) ?? { members: [], sessions: [] };
-    group.members.push({ ...environmentPlace(state, project.environmentId), project });
-    group.sessions.push(...sessionsOf.get(`${project.environmentId}:${project.project.projectId}`) ?? []);
-    groups.set(key, group);
-  }
-  return distinct([...groups].map(([key, { members, sessions }]) => {
-    const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
-    return {
-      key,
-      label: labelOf(key, sorted[0].project),
-      members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
-      sessions: sessions.sort(recent)
-    };
-  }));
+  return null;
 };
-var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
-  if (!group || group.members.length === 0)
-    return null;
-  if (selectedSession) {
-    const matched = group.members.find((m) => m.environmentId === selectedSession.session.environmentId && m.project.project.projectId === selectedSession.session.projectId);
-    if (matched)
-      return matched;
-  }
-  if (fallbackEnvironmentId) {
-    const matched = group.members.find((m) => m.environmentId === fallbackEnvironmentId);
-    if (matched)
-      return matched;
-  }
-  return group.members[0] ?? null;
-};
+var newWorkMember = (group, shown, asked) => (shown && placeOfSpace([group], shown)?.member) ?? group.members.find((m) => m.environmentId === asked) ?? group.members[0];
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared6 } from "herdr";
+import { checking, panes, shared as shared6, spaces as spaces2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/focus-target.ts
 var resolveActiveFocus = (focus, allSpaces) => {
@@ -814,6 +2416,7 @@ var resolveActiveFocus = (focus, allSpaces) => {
     return null;
   return focus;
 };
+var overTab = (focus) => focus?.pane === null ? focus.terminal : null;
 var groupLookup = (groups) => {
   const map = new Map;
   for (const group of groups) {
@@ -852,6 +2455,7 @@ var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
   }
   return null;
 };
+var tabInFront = (focus, mode) => mode !== "panel" && overTab(focus) === null;
 var rootTop = (group, session) => {
   const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
   let current = session;
@@ -861,7 +2465,7 @@ var rootTop = (group, session) => {
     if (seen.has(key))
       break;
     seen.add(key);
-    current = byId.get(sessionKey({ environmentId: current.session.environmentId, sessionId: current.parent }));
+    current = byId.get(sessionKey(starterOf(current)));
   }
   return current && group.tops.includes(current) ? current : null;
 };
@@ -892,7 +2496,10 @@ var leadingInHc = (state) => {
   const holding = new Set(state.sessions.filter(runningInHc).map((s) => sessionKey(s.session)));
   return {
     ...state,
-    sessions: state.sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null })
+    sessions: state.sessions.map((s) => {
+      const starter = starterOf(s);
+      return starter === null || holding.has(sessionKey(starter)) ? s : { ...s, parent: null };
+    })
   };
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
@@ -938,6 +2545,7 @@ var viewState = {
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
+  openProjects: kept(VIEW.openProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -993,7 +2601,43 @@ var removeProjectTab = (projectKey, key) => {
   return result;
 };
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
-var focusedVibestSession = (groups, sessions, allPanes) => resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
+var mainPage = () => {
+  const value = shared4(SIGNAL.starting);
+  if (!value)
+    return null;
+  const page = JSON.parse(String(value));
+  return page;
+};
+var heldConversation = () => {
+  const page = mainPage();
+  return page && "session" in page ? page : null;
+};
+var heldSession = (groups) => {
+  const held = heldConversation();
+  const group = groups.find((g) => g.key === held?.key);
+  const session = group?.tops.find((s) => held && sameSession(s.session, held.session));
+  return group && session ? { kind: "session", group, session } : null;
+};
+var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
+var liveProjectTabs = (input) => {
+  const liveSessions = [];
+  for (const group of input.groups) {
+    for (const session of group.sessions) {
+      liveSessions.push({
+        projectKey: group.key,
+        environmentId: session.session.environmentId,
+        sessionId: session.session.sessionId,
+        title: session.session.title,
+        isTop: session.parent === null,
+        running: runningInHc(session),
+        parentId: session.parent,
+        parentEnvironmentId: session.parentEnvironmentId
+      });
+    }
+  }
+  const { pendingEnvironments, downEnvironments } = input;
+  return pruneProjectTabs(readProjectTabs(), { sessions: liveSessions, pendingEnvironments, downEnvironments });
+};
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
@@ -1018,6 +2662,14 @@ var emptyState = (note) => ({
   replies: [],
   note
 });
+var pendingEnvironments = (state, lists) => {
+  if (state.note !== "" || state.localEnvironmentId === null)
+    return null;
+  const pending = new Set([state.localEnvironmentId, ...state.environments.map((e) => e.environmentId)]);
+  for (const list of lists)
+    pending.delete(list.environmentId);
+  return pending;
+};
 var placed = (state, live) => ({
   ...state,
   sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
@@ -1101,6 +2753,37 @@ var httpClient = (connect) => {
   };
   return { send, open };
 };
+
+// packages/state/src/automations.ts
+var import_cronstrue = __toESM(require_cronstrue(), 1);
+var UNITS = new Map([
+  ["ms", "millisecond"],
+  ["s", "second"],
+  ["m", "minute"],
+  ["h", "hour"],
+  ["d", "day"]
+]);
+var STATUS_TEXT = new Map([
+  ["active", "Active"],
+  ["paused", "Paused"],
+  ["done", "Done"]
+]);
+
+// packages/state/src/project-status.ts
+var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
+
+// packages/state/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
+// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
+var HUB_PAGES = ["attention", "automation"];
 
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
 class VibestdError extends Error {
@@ -1226,12 +2909,21 @@ var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.create": ["POST", "/api/automation"],
   "automation.list": ["GET", "/api/automation"],
+  "automation.remove": ["DELETE", "/api/automation/:automationId"],
   "automation.pause": ["POST", "/api/automation/:automationId/pause"],
   "automation.resume": ["POST", "/api/automation/:automationId/resume"],
   "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
+  "experimental.session.form.list": ["GET", "/api/experimental/session/:sessionId/form"],
+  "experimental.session.form.reply": ["POST", "/api/experimental/session/:sessionId/form/:formId/reply"],
+  "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
+  "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
+  "experimental.usage.list": ["GET", "/api/experimental/usage"],
   "harness.list": ["GET", "/api/harness"],
+  "harness.models": ["GET", "/api/harness/:harness/model"],
+  "issue.create": ["POST", "/api/issue"],
   "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
@@ -1241,10 +2933,13 @@ var ROUTES = routes({
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
   "server.ping": ["GET", "/api/server/ping"],
+  "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
+  "session.handoff": ["POST", "/api/session/:sessionId/handoff"],
   "session.launch": ["POST", "/api/session/launch"],
   "session.list": ["GET", "/api/session"],
   "session.markSeen": ["POST", "/api/session/:sessionId/mark-seen"],
+  "session.send": ["POST", "/api/session/:sessionId/send"],
   "session.status": ["GET", "/api/session/status"],
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]
@@ -1272,9 +2967,6 @@ var requestFor = (auth, id, ...[request]) => {
 
 // packages/schema/src/version.ts
 var PROTOCOL = 75;
-
-// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
-var HUB_PAGES = ["attention", "automation"];
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var STATE = "vibest.environment.state";
@@ -1316,6 +3008,7 @@ var launch = async (projectId, payload, environmentId) => {
 var stopSession = async ({ sessionId, environmentId }) => {
   await call("session.stop", { params: { sessionId }, environmentId });
 };
+var archiveSession = async ({ sessionId, environmentId }, payload = {}) => call("session.archive", { params: { sessionId }, payload, environmentId });
 var archiveProject = async (projectId, environmentId, force = false) => {
   await call("project.archive", { params: { projectId }, payload: force ? { force: true } : {}, environmentId });
 };
@@ -1334,7 +3027,7 @@ class SharedVibestState {
     const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
-      this.value = leadingInHc(viewOf(raw, CONNECTING));
+      this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
     return placed(this.value, sessionTerminals());
   }
@@ -1366,14 +3059,11 @@ class SharedVibestState {
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 var startRequest = () => {
-  const value = shared6(SIGNAL.starting);
-  if (!value)
-    return null;
-  const request = JSON.parse(String(value));
-  return request;
+  const page = mainPage();
+  return page && "places" in page ? page : null;
 };
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
-var projectPageKey = () => startRequest()?.key ?? projectHomeKey();
+var projectPageKey = () => mainPage()?.key ?? projectHomeKey();
 var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
 var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
   ...place,
@@ -1386,13 +3076,16 @@ var pagePlace = (groups) => {
     return startPlace(start);
   const key = projectHomeKey();
   const group = key === null ? undefined : groups().find((g) => g.key === key);
-  return group ? startPlaces(group)[0] : undefined;
+  if (!group)
+    return;
+  const places = startPlaces(group);
+  return places.find((p) => p.environmentId === shared6(SIGNAL.homeEnvironment)) ?? places[0];
 };
 var selected = (groups) => {
   const key = projectPageKey();
   if (key !== null) {
     const group = groups.find((g) => g.key === key);
-    return group ? { group, top: null } : null;
+    return group ? { group, top: heldSession(groups)?.session ?? null } : null;
   }
   const f = activeFocus();
   const tab = f?.tab;
@@ -1400,7 +3093,9 @@ var selected = (groups) => {
     ...panes().flatMap((p) => p.tab === tab && p.terminal ? [p.terminal] : []),
     ...((f?.pane) ? [f.terminal, f.shown] : []).filter((t) => Boolean(t))
   ]);
-  return resolveSelection(groups, drawn);
+  const space = spaces2().find((s) => s.active);
+  const place = space === undefined || isProjectTab(tab) ? null : placeOfSpace(groups, space);
+  return resolveSelection(groups, drawn) ?? (place && { ...place, top: null });
 };
 var feed = new SharedVibestState;
 var memberKeyOf = (member) => `${member.environmentId}:${member.project.project.projectId}`;
@@ -1408,7 +3103,7 @@ var panelProject = (state = feed.state) => {
   const groups = projectGroups2(state);
   const chosen = selected(groups) ?? lastSelection(groups, viewState.recentProjects.get(), readProjectTabs());
   const fallback = pagePlace(() => groups)?.environmentId ?? (checking() ? null : focusedVibestSession(groups, state.sessions, panes())?.session.session.environmentId);
-  const member = activeProjectMember(chosen?.group, chosen?.top ?? null, fallback);
+  const member = chosen?.member ?? activeProjectMember(chosen?.group, chosen?.top ?? null, fallback);
   return { chosen, member, key: member ? memberKeyOf(member) : "", groups, sessions: state.sessions };
 };
 
@@ -1435,6 +3130,10 @@ var closeActivePanelTab = () => {
   return true;
 };
 
+// apps/vibest-herdr-app-layout/src/shared/pinned-terminals.ts
+var isPinned = ({ labels }) => Boolean(labels?.["herdr.pinned"]);
+var pinnedTerminals = (all) => new Set(all.flatMap((terminal) => isPinned(terminal) ? [terminal.address] : []));
+
 // packages/state/src/project-page.ts
 var followedTop = (group, start) => {
   if (start?.key !== group.key)
@@ -1443,6 +3142,12 @@ var followedTop = (group, start) => {
   if (launched !== null)
     return group.tops.find((s) => sameSession(s.session, launched)) ?? null;
   return fresh ? null : mainSession(group.tops);
+};
+var afterHold = (group, held, hasPane) => {
+  const living = group.tops.find((s) => sameSession(s.session, held));
+  if (!living)
+    return mainSession(group.tops) ?? "start";
+  return living.address !== null && hasPane(living.address) ? living : null;
 };
 var closeStartPage = (groups, start, actions) => {
   const group = groups.find((g) => g.key === start?.key);
@@ -1454,15 +3159,66 @@ var closeStartPage = (groups, start, actions) => {
   actions.overview(group);
 };
 
-// packages/state/src/project-space.ts
-var TAB_PREFIX = "vibest-";
-var local = (id) => id.slice(id.indexOf("/") + 1);
-var projectSpace = (projectId) => `${TAB_PREFIX}${projectId}`;
-var isProjectSpace = (id) => local(id).startsWith(TAB_PREFIX);
-var isProjectTab = (tab) => local(tab ?? "").startsWith(TAB_PREFIX);
+// packages/state/src/thread-title.ts
+var leading = (s) => s.replace(/^[^\p{L}\p{N}]+/u, "").trim();
+var looksLikePath = (s) => /^[~/]|^[A-Za-z]:\\/.test(s) || s.includes("@");
+var threadTitle = (tab, tabPanes) => {
+  if (tab.named)
+    return tab.name;
+  const lead = tabPanes.find((p) => p.program?.agent) ?? tabPanes.find((p) => p.terminal) ?? tabPanes[0];
+  const raw = (lead?.title ?? "").trim();
+  const live = leading(raw);
+  if (live && live !== lead?.terminal && !looksLikePath(raw) && live.toLowerCase() !== lead?.program?.key)
+    return live;
+  return lead?.program?.agent ? lead.program.name : `Terminal ${tab.index}`;
+};
+
+// packages/state/src/space-tabs.ts
+var sessionTerminals2 = ({ members, sessions }) => sessions.flatMap(({ address, session }) => {
+  const { terminal } = session;
+  const labeled = address === null ? [] : [address];
+  if (terminal?.runtime !== "hc" || !terminal.target.address)
+    return labeled;
+  const environmentId = terminal.environmentId ?? session.environmentId;
+  const machine = members.find((m) => m.environmentId === environmentId)?.machine;
+  return [...labeled, `${machine ? `${machine}/` : ""}${terminal.target.address}`];
+});
+var projectTerminals = (groups, spaces, panes) => {
+  const held = new Set(groups.flatMap(sessionTerminals2));
+  const counts = new Map;
+  return spaces.flatMap((space) => {
+    const place = placeOfSpace(groups, space);
+    if (place === null)
+      return [];
+    const projectKey = place.group.key;
+    return space.tabs.flatMap((tab) => {
+      const tabPanes = panes.filter((pane) => pane.tab === tab.id);
+      const terminals = tabPanes.flatMap((pane) => pane.terminal === null ? [] : [pane.terminal]);
+      const [terminal] = terminals;
+      if (isProjectTab(tab.id) || terminal === undefined || terminals.some((t) => held.has(t)))
+        return [];
+      const index = (counts.get(projectKey) ?? 0) + 1;
+      const program = tabPanes.find((pane) => pane.terminal === terminal)?.program;
+      counts.set(projectKey, index);
+      return [
+        {
+          tabId: tab.id,
+          spaceId: space.id,
+          projectKey,
+          member: place.member,
+          terminal,
+          title: threadTitle({ ...tab, index }, tabPanes),
+          program: program && program.key !== "shell" ? program.name : "Terminal",
+          status: loudest(tab.status !== null && isAgentStatus(tab.status) ? [tab.status] : []),
+          active: space.active && tab.active
+        }
+      ];
+    });
+  });
+};
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces2 } from "herdr";
+import { hc, notify, openOverlay as openOverlay2, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -1566,10 +3322,15 @@ var FOCUS_MS = 100;
 var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
 var PENDING_LAUNCH_MS = 30000;
 var sessionTab = (s) => `${TAB_PREFIX}${s.session.sessionId}`;
+var leaveFullPanel = () => {
+  if (panelMode(liveLayout()) === "panel")
+    setPanelMode("chat");
+};
 var showSession = (s, project) => {
   const terminal = s.address;
   if (terminal === null)
     return false;
+  leaveFullPanel();
   showStart(null);
   if (project?.key) {
     remember(project.key);
@@ -1597,7 +3358,7 @@ var leaveHub = () => {
   if (hubPage() !== null)
     setShared7(SIGNAL.hubPage, null);
 };
-var viewMode = () => hubPage() === null ? viewBelowHub(projectPageKey(), spaces2()) : "hub";
+var viewMode = () => hubPage() === null ? viewBelowHub(projectPageKey(), spaces3()) : "hub";
 var followView = () => {
   const child = VIEW_CHILD.get(viewMode());
   if (findNode(liveLayout(), WORKSPACE)?.active === child)
@@ -1605,7 +3366,7 @@ var followView = () => {
   run2("layout.select", { stack: WORKSPACE, child });
   return true;
 };
-var setStart = (request) => setShared7(START, request ? JSON.stringify(request) : null);
+var setStart = (page) => setShared7(START, page ? JSON.stringify(page) : null);
 var showStart = (request) => {
   clearPanelFocus();
   leaveHub();
@@ -1617,12 +3378,32 @@ var showHub = (page) => {
   followView();
 };
 var showTabs = () => showStart(null);
+var showProjectHome = (group, environmentId = group.members[0].environmentId) => {
+  remember(group.key);
+  clearPanelFocus();
+  setStart(null);
+  setShared7(SIGNAL.homeEnvironment, environmentId);
+  run2("layout.select", { stack: MAIN, child: PROJECT_HOME });
+  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
+    setPanelMode("split");
+};
+var openTerminals = (groups) => {
+  const shown = viewMode() === "project" && projectPageKey() === null;
+  return projectTerminals(groups, spaces3(), panes2()).map((t) => ({ ...t, active: t.active && shown }));
+};
+var openTerminal = ({ projectKey, spaceId, tabId }) => {
+  remember(projectKey);
+  leaveFullPanel();
+  showTabs();
+  run2("space.select", { id: spaceId });
+  run2("tab.select", { id: tabId });
+};
 var selectSpace = (id) => {
   showTabs();
   run2("space.select", { id });
 };
 var paneOf = (terminal) => panes2().find((p) => p.terminal === terminal);
-var spaceOfTab = (tab) => spaces2().find((s) => s.tabs.some((t) => t.id === tab));
+var spaceOfTab = (tab) => spaces3().find((s) => s.tabs.some((t) => t.id === tab));
 var placed2 = (pane, s, space = spaceOfTab(pane.tab)) => local(space?.id ?? "") === projectSpace(s.session.projectId) && local(pane.tab) === sessionTab(s);
 var place = (terminal, s) => {
   hc(["label", terminal, `herdr.space=${projectSpace(s.session.projectId)}`, `herdr.tab=${sessionTab(s)}`]).catch(() => {
@@ -1644,7 +3425,7 @@ var moveIntoProject = (terminal, s, cx, tries = FOCUS_TRIES, sent) => {
 };
 var focusWhenShown = (terminal, s, cx, tries = FOCUS_TRIES) => {
   const pane = paneOf(terminal);
-  if (pane && placed2(pane, s)) {
+  if (pane && (s === null || placed2(pane, s))) {
     run2("pane.focus", { terminal });
     return;
   }
@@ -1667,7 +3448,7 @@ var remember = (key) => {
   viewState.recentProjects.set([key, ...viewState.recentProjects.get().filter((k) => k !== key)].slice(0, RECENT_KEEP));
   rememberPlace(key);
 };
-var shownSpace = () => spaces2().find((s) => s.active && !isProjectSpace(s.id))?.id ?? null;
+var shownSpace = () => spaces3().find((s) => s.active && !isProjectSpace(s.id))?.id ?? null;
 var followSpace = () => {
   const space = viewMode() === "space" ? shownSpace() : null;
   if (space !== null)
@@ -1675,10 +3456,12 @@ var followSpace = () => {
 };
 var openTop = (group, top, cx) => {
   remember(group.key);
-  if (top.address)
-    showMain(top.address, group, top, cx);
+  if (top.address === null)
+    return;
+  leaveFullPanel();
+  showMain(top.address, group, top, cx);
 };
-var newTop = (group, fresh, environmentId = group.members[0].environmentId) => {
+var newTop = (group, fresh, environmentId = group.members[0].environmentId, task) => {
   remember(group.key);
   showStart({
     key: group.key,
@@ -1687,12 +3470,12 @@ var newTop = (group, fresh, environmentId = group.members[0].environmentId) => {
     places: startPlaces(group),
     environmentId,
     launched: null,
-    originTab: activeTab(spaces2())
+    originTab: activeTab(spaces3()),
+    task
   });
 };
 var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
-  const places = startPlaces(group);
-  const environmentId = places.find((p) => p.environmentId === defaultEnvironmentId)?.environmentId ?? places[0].environmentId;
+  const shown = projectPageKey() === null ? spaces3().find((s) => s.active) : undefined;
   openMenu({
     mod: "vibest-new-menu",
     kind: "popup",
@@ -1702,8 +3485,8 @@ var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
     props: {
       projectKey: group.key,
       label: group.label,
-      places,
-      environmentId
+      places: startPlaces(group),
+      environmentId: newWorkMember(group, shown, defaultEnvironmentId).environmentId
     }
   });
 };
@@ -1733,6 +3516,36 @@ var requestNewAgent = (cx, projectKey, place, harness) => {
     });
   }, { owner: null });
 };
+var requestNewTerminal = (cx, projectKey, place) => {
+  const { machine, directory, projectId } = place;
+  const labels = ["vibest.runtime=hc", `vibest.project=${projectId}`, `herdr.space=${projectSpace(projectId)}`];
+  const open = async () => {
+    if (machine === undefined)
+      throw new Error("no herdr-core machine");
+    const opened = await hc([
+      "run",
+      "--bg",
+      "--keep",
+      "--no-parent",
+      "--no-notify",
+      "--json",
+      ...machine === null ? [] : ["--on", machine],
+      "--cwd",
+      directory,
+      ...labels.flatMap((label) => ["--label", label])
+    ]);
+    if (opened.code !== 0)
+      throw new Error(opened.stderr);
+    const { address } = JSON.parse(opened.stdout);
+    remember(projectKey);
+    leaveFullPanel();
+    showTabs();
+    focusWhenShown(address, null, cx);
+  };
+  cx.spawn(async () => {
+    await open().catch(() => notify({ title: "Couldn't open a terminal", level: "error" }));
+  }, { owner: null });
+};
 var followPendingLaunch = (groups, cx) => {
   const pending = pendingLaunch();
   if (!pending)
@@ -1745,6 +3558,7 @@ var followPendingLaunch = (groups, cx) => {
   const wanted = group?.tops.find((s) => sameSession(s.session, pending));
   if (group && wanted?.address) {
     setShared7(PENDING_LAUNCH_KEY, null);
+    leaveFullPanel();
     showMain(wanted.address, group, wanted, cx);
   }
 };
@@ -1766,9 +3580,10 @@ var openProjectAt = (group, wanted, cx) => {
 };
 var openSessionOrStart = (group, { session, environmentId, fresh }, cx) => {
   clearPanelFocus();
-  if (session === null)
+  if (session === null) {
+    leaveFullPanel();
     newTop(group, fresh, environmentId);
-  else if (session.parent === null && group.tops.includes(session))
+  } else if (session.parent === null && group.tops.includes(session))
     openTop(group, session, cx);
   else
     showSession(session, group);
@@ -1779,11 +3594,8 @@ var closeStartTab = (groups, cx) => {
     setStart,
     restore: (group) => openProject(group, cx),
     overview: (group) => {
-      clearPanelFocus();
       updatePanel({ active: "overview" }, memberKeyOf(group.members[0]));
-      run2("layout.select", { stack: MAIN, child: PROJECT_HOME });
-      if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
-        setPanelMode("split");
+      showProjectHome(group);
     }
   });
 };
@@ -1808,7 +3620,7 @@ var activeProjectKey = (groups, sessions) => {
   if (target !== null)
     return target.group.key;
   const tab = activeFocus()?.tab;
-  return findProjectForSession(tabs, tabSessionRef(tab ?? "", groups));
+  return findProjectForSession(tabs, tabSessionRef(tab ?? "", groups)) ?? selected(groups)?.group.key ?? null;
 };
 var switchRecentTab = (groups, sessions, cx) => {
   const projectKey = activeProjectKey(groups, sessions);
@@ -1832,7 +3644,7 @@ var selectTabIndex = (index, groups, sessions, cx) => {
       focusProjectTab(projectKey, entry, groups, sessions, cx);
     return;
   }
-  const space = spaces2().find((s) => s.active && !isProjectSpace(s.id));
+  const space = spaces3().find((s) => s.active && !isProjectSpace(s.id));
   const tab = space?.tabs[index - 1];
   if (tab) {
     showTabs();
@@ -1852,8 +3664,11 @@ var closeActiveTab = (groups, sessions, cx) => {
     markPanelClosedNow();
     return;
   }
-  if (projectPageKey() !== null)
+  const mode = panelMode(liveLayout());
+  if (projectPageKey() !== null && mode !== "panel")
     return closeStartTab(groups, cx);
+  if (!tabInFront(activeFocus(), mode))
+    return;
   const tabs = readProjectTabs();
   const target = focusedVibestSession(groups, sessions, panes2());
   if (target !== null) {
@@ -1865,6 +3680,11 @@ var closeActiveTab = (groups, sessions, cx) => {
     if (list.entries.some((item) => entryTabKey(item) === key)) {
       closeCurrentProjectTab(target.group.key, key, groups, sessions, cx);
     }
+    return;
+  }
+  const terminal = openTerminals(groups).find((t) => t.active);
+  if (terminal) {
+    run2("tab.close", { id: terminal.tabId });
     return;
   }
   const projectKey = activeProjectKey(groups, sessions);
@@ -1884,7 +3704,7 @@ var keepSpaces = (groups, moving, cx) => {
       session: s
     }
   ]));
-  for (const step of spaceUpkeep(spaces2(), panes2(), placedSessions)) {
+  for (const step of spaceUpkeep(spaces3(), panes2(), placedSessions)) {
     if (step.kind === "rename-space")
       run2("space.rename", { id: step.id, name: step.name });
     else if (step.kind === "rename-tab")
@@ -1904,6 +3724,17 @@ var keepSpaces = (groups, moving, cx) => {
     }
   }
 };
+var followHeld = (groups, cx) => {
+  const held = heldConversation();
+  const group = groups.find((g) => g.key === held?.key);
+  if (!held || !group || hubPage() !== null)
+    return;
+  const next = afterHold(group, held.session, (terminal) => paneOf(terminal) !== undefined);
+  if (next === "start")
+    newTop(group, false, held.session.environmentId);
+  else if (next?.address)
+    showMain(next.address, group, next, cx);
+};
 var followProjects = (groups, moving, cx) => {
   keepSpaces(groups, moving, cx);
   const start = startRequest();
@@ -1912,12 +3743,14 @@ var followProjects = (groups, moving, cx) => {
     if (wanted?.address)
       showMain(wanted.address, group, wanted, cx);
   }
+  followHeld(groups, cx);
 };
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
 var FILES_ACTION_KEY = SIGNAL.filesAction;
 var STOP_PENDING_KEY = SIGNAL.stopPending;
+var ARCHIVE_PENDING_KEY = SIGNAL.archivePending;
 var MENU_WIDTH = 210;
 var openContextMenu = (items, subject) => {
   if (items.length === 0)
@@ -1931,11 +3764,24 @@ var openContextMenu = (items, subject) => {
     props: { items, subject }
   });
 };
-var openProjectContextMenu = (group) => {
+var sessionTerminal = (sessionId) => {
+  const found = terminals2().find((t) => t.labels?.["vibest.session"] === sessionId);
+  return found ? { address: found.address, pinned: isPinned(found) } : null;
+};
+var openProjectContextMenu = (group, loneAgent) => {
   const list = projectTabList(readProjectTabs(), group.key);
-  const closableCount = list.entries.filter(isClosableEntry).length;
+  const closableCount = loneAgent ? 0 : list.entries.filter(isClosableEntry).length;
   const isMac = window3()?.platform === "macos";
-  openContextMenu(projectContextItems({ group, closableCount, isMac }), projectName(group));
+  const agent = loneAgent === null ? [] : topbarTabContextItems({ tab: loneAgent, spaceTabCount: 0, terminal: sessionTerminal(loneAgent.sessionId) });
+  openContextMenu(projectContextItems({ group, closableCount, isMac, agent }), projectName(group));
+};
+var openTopbarTabContextMenu = (tab, title, spaceTabCount = 0) => {
+  const terminal = tab.kind === "session" ? sessionTerminal(tab.sessionId) : null;
+  openContextMenu(topbarTabContextItems({ tab, spaceTabCount, terminal }), title);
+};
+var openTerminalRowMenu = ({ shell, pinned, title }) => {
+  const tab = { kind: "space-tab", tabId: shell.tabId, spaceId: shell.spaceId };
+  openContextMenu(topbarTabContextItems({ tab, spaceTabCount: 0, terminal: { address: shell.terminal, pinned } }), title);
 };
 var confirmStop = (cx) => {
   const raw = shared9(STOP_PENDING_KEY);
@@ -1949,6 +3795,55 @@ var stopSessions = (refs, cx) => {
       await stopSession(ref).catch(() => {
         notify2({ title: "Couldn't stop the session", level: "error" });
       });
+    }
+  });
+};
+var confirmArchiveWith = (pending, props) => {
+  setShared8(ARCHIVE_PENDING_KEY, JSON.stringify(pending));
+  openOverlay3({
+    mod: "confirm",
+    kind: "dialog",
+    width: 420,
+    height: 240,
+    props: { ...props, command: { name: "vibest-sidebar.confirm-session-archive" } }
+  });
+};
+var askArchive = (groups, sessions, ref) => {
+  const session = sessions.find((s) => sameSession(s.session, ref));
+  if (!session)
+    return;
+  const member = groups.flatMap((g) => g.members).find((m) => m.environmentId === ref.environmentId && m.project.project.projectId === session.session.projectId);
+  const repositories = hasRepositories(member ?? null);
+  const ownWorktree = hasOwnWorktree(session, member?.project.project.directory, repositories);
+  const helpers = agentTree(sessions, ref).map((row) => row.session);
+  confirmArchiveWith({
+    environmentId: ref.environmentId,
+    sessionId: ref.sessionId,
+    name: session.session.title || "this session",
+    ownWorktree,
+    yes: false
+  }, archivePrompt(session, ownWorktree, repositories, helpers));
+};
+var confirmSessionArchive = (cx) => {
+  const raw = shared9(ARCHIVE_PENDING_KEY);
+  setShared8(ARCHIVE_PENDING_KEY, null);
+  if (!raw)
+    return;
+  const pending = JSON.parse(String(raw));
+  const { name, ownWorktree, yes } = pending;
+  cx.spawn(async () => {
+    try {
+      const answer = await archiveSession(pending, yes ? { yes } : {});
+      if (answer === null)
+        return;
+      const note = archiveNote(answer, ownWorktree);
+      notify2({ title: `Archived ${name}`, body: note.detail, level: note.warning ? "warning" : "info" });
+    } catch (error) {
+      if (!yes && error instanceof VibestdError && error.tag === "SessionArchiveRefused") {
+        confirmArchiveWith({ ...pending, yes: true }, archiveRefusedPrompt(name, error.message));
+        return;
+      }
+      notify2({ title: `Couldn't archive ${name}`, level: "error" });
     }
   });
 };
@@ -1981,11 +3876,22 @@ var processContextAction = (groups, sessions, cx) => {
     case "open-new-menu": {
       const group = groups.find((g) => g.key === action.projectKey);
       if (group)
-        openProjectNewMenu(group, action.defaultEnvironmentId, "pointer");
+        openProjectNewMenu(group);
+      return;
+    }
+    case "start-task": {
+      const group = groups.find((g) => g.key === action.projectKey);
+      if (group) {
+        const environmentId = action.environmentId ?? group.members[0].environmentId;
+        openSessionOrStart(group, { session: null, environmentId, fresh: true }, cx);
+      }
       return;
     }
     case "start-agent":
       requestNewAgent(cx, action.projectKey, action.place, action.harness);
+      return;
+    case "start-terminal":
+      requestNewTerminal(cx, action.projectKey, action.place);
       return;
     case "stop-session": {
       const agents = runningAgents(sessions, action.session);
@@ -1997,7 +3903,7 @@ var processContextAction = (groups, sessions, cx) => {
       }))));
       const title = sessions.find((s) => sameSession(s.session, action.session))?.session.title || "this session";
       const names = nameList(agents.map((s) => s.session.title || s.session.sessionId));
-      openOverlay2({
+      openOverlay3({
         mod: "confirm",
         kind: "dialog",
         width: 420,
@@ -2010,6 +3916,8 @@ var processContextAction = (groups, sessions, cx) => {
       });
       return;
     }
+    case "archive-session":
+      return askArchive(groups, sessions, action.session);
     case "copy-text": {
       const text = action.text;
       cx.spawn(async () => {
@@ -2029,8 +3937,6 @@ var processContextAction = (groups, sessions, cx) => {
       });
       return;
     }
-    case "close-start-tab":
-      return closeStartTab(groups, cx);
     case "close-project-tab":
       closeCurrentProjectTab(action.projectKey, action.tabKey, groups, sessions, cx);
       return;
@@ -2055,7 +3961,7 @@ var isKeyCopy = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/switcher-signal.ts
-import { openOverlay as openOverlay3, setShared as setShared9, shared as shared10 } from "herdr";
+import { openOverlay as openOverlay4, setShared as setShared9, shared as shared10 } from "herdr";
 var SWITCHER_HEIGHT = 240;
 var switcherSteps = () => Number(shared10(SIGNAL.switcherSteps) ?? 0) || 0;
 var switchProjects = (by) => {
@@ -2064,7 +3970,7 @@ var switchProjects = (by) => {
     return;
   }
   setShared9(SIGNAL.switcherOpen, "1");
-  openOverlay3({
+  openOverlay4({
     mod: "vibest-switcher",
     kind: "window",
     frame: "none",
@@ -2130,6 +4036,9 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
+var rowText = (t) => `${t.foreground}${isLight(t) ? "ad" : "c7"}`;
+var hoverOnGround = (t) => `${t.foreground}0f`;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -2143,9 +4052,6 @@ var themeColors = () => {
     throw new Error("unreachable: every theme color was filled");
   return colors;
 };
-
-// packages/state/src/project-status.ts
-var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
 
 // packages/state/src/start.ts
 var shortPath = (directory, home) => home !== "" && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory;
@@ -2165,13 +4071,19 @@ var note = {
   error: "needs you",
   unknown: null
 };
+var agentsText = (open, running, waiting) => {
+  if (open === 0)
+    return "No agent running";
+  if (running + waiting === 0)
+    return plural(open, "agent idle", "agents idle");
+  return [
+    ...running > 0 ? [plural(running, "agent running", "agents running")] : [],
+    ...waiting > 0 ? [plural(waiting, "needs you", "need you")] : []
+  ].join(" · ");
+};
 var projectCard = (g, home) => {
   const running = g.sessions.filter((s) => note[shownStatus(s)] === "working").length;
   const waiting = g.sessions.filter((s) => note[shownStatus(s)] === "needs you").length;
-  const agents = [
-    running === 0 ? "No agent running" : plural(running, "agent running", "agents running"),
-    ...waiting > 0 ? [plural(waiting, "needs you", "need you")] : []
-  ].join(" · ");
   const active = g.sessions.flatMap((s) => s.session.activeAt === null ? [] : [s.session.activeAt]);
   return {
     places: g.members.map((m) => ({
@@ -2179,7 +4091,7 @@ var projectCard = (g, home) => {
       iconMachine: m.machine === undefined ? m.environmentId : m.machine,
       folder: tailFolder(m.label === null ? shortPath(m.project.project.directory, home) : m.project.project.directory)
     })),
-    agents,
+    agents: agentsText(g.sessions.length, running, waiting),
     status: STATUS_LABEL[projectStatus(g.sessions, 0)],
     lastActive: active.length === 0 ? null : Math.max(...active)
   };
@@ -2201,6 +4113,7 @@ import { svg as svg2 } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
 var RADIUS_RATIO = 0.28;
+var GLYPH_RATIO = 0.6;
 var FILLS = new Map([
   ["claude", "#d97757"],
   ["codex", "#000000"],
@@ -2220,10 +4133,19 @@ var FILLS = new Map([
   ["shell", "#1f1f1f"]
 ]);
 var GLYPHS = new Map([["shell", "#4ade80"]]);
+var AGENT = "#64748b";
+var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/, "");
 var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
 var tile = (size, fill, content) => {
   const radius = tileRadius(size);
   return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+};
+var toolTile = (path, size) => {
+  const glyph = Math.round(size * GLYPH_RATIO);
+  if (!path.endsWith(".svg"))
+    return tile(size, "#ffffff", image(path).size(glyph));
+  const name = toolName(path);
+  return tile(size, FILLS.get(name) ?? AGENT, svg(path).size(glyph).text_color(GLYPHS.get(name) ?? "#ffffff"));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
@@ -2237,6 +4159,7 @@ var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id,
 }).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
+var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
 var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.selected))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
@@ -2276,12 +4199,37 @@ var detectedKind = (machine) => {
 };
 var machineIcon = (machine) => kindIcon(chosenKinds()[machine ?? LOCAL] ?? detectedKind(machine));
 
+// apps/vibest-herdr-app-layout/src/shared/sidebar-row.ts
+var SIDEBAR_ROW = 36;
+var SIDEBAR_RADIUS = 10;
+var SIDEBAR_INSET = 6;
+var SIDEBAR_PAD = 9;
+var SIDEBAR_GAP = 4;
+var SIDEBAR_HEADER = 24;
+var SIDEBAR_CARD_RADIUS = 12;
+var sidebarRow = (t, el, on, hover = t.hover) => el.rounded(SIDEBAR_RADIUS).when(on, (s) => s.bg(t.selected).when(isLight(t), (lit) => lit.shadow_sm())).when(!on, (s) => s.hover((h) => h.bg(hover)));
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects-view.ts
-var ROW = 32;
 var CARD_WIDTH = 280;
 var CARD_DELAY = 500;
+var CARD_STAY = 300;
+var FOLDED_ROWS_MAX = 374;
+var ROW_CARD_WIDTH = 240;
+var SMALL_TILE = 14;
+var PLACE_MAX = 88;
 var LINK_ROW = 44;
-var HEADER = 32;
+var HARNESS_TILE = 16;
+var FRAME_BORDER = 1;
+var FRAME_LEFT = 16;
+var FRAME_END = 3;
+var FRAME_SPACE = 2;
+var rowName = (row) => {
+  if (row.kind === "project")
+    return controlName("Project", projectName(row.group));
+  if (row.kind === "terminal")
+    return controlName(row.title, undefined, row.label);
+  return harnessTitle(sessionName(row, row.label), row.harness === null ? null : harnessVisual(row.harness, []));
+};
 
 class ProjectsView {
   t;
@@ -2290,58 +4238,145 @@ class ProjectsView {
     this.t = t;
     this.ui = ui;
   }
-  row(id, name, height, on, onClick) {
-    const t = this.t;
-    return button(id, name).h(height).mx(4).px(8).gap(8).items_center().rounded(RADIUS).flex_none().border(1).border_color(on ? t.border : CLEAR).when(on, (el) => el.bg(t.selected).shadow_xs()).when(!on, (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click((_, cx) => onClick(cx)).on_hover(this.ui.hover(id));
+  button(id, name, on, onClick, hover = this.t.hover) {
+    return button(id, name).h(SIDEBAR_ROW).px(SIDEBAR_PAD).gap(8).items_center().flex_none().map((el) => sidebarRow(this.t, el, on, hover)).cursor_pointer().on_click((_, cx) => onClick(cx));
+  }
+  row(id, name, on, onClick, hover) {
+    return this.button(id, name, on, onClick, hover).mx(SIDEBAR_INSET).on_hover(this.ui.hover(id));
   }
   title(text, strong) {
-    return div3().flex_1().min_w(0).truncate().text_size(BODY).text_color(strong ? this.t.foreground : this.t.muted).child(text);
+    return div3().flex_1().min_w(0).truncate().text_size(BODY).text_color(strong ? this.t.foreground : rowText(this.t)).child(text);
   }
   mark(g, badge, ring, status) {
     return this.ui.tiles.tile(g, badge, ring, status);
   }
-  card(g) {
+  surface(width) {
+    const t = this.t;
+    return v_flex2().w(width).rounded(SIDEBAR_CARD_RADIUS).border(1).border_color(t.border).bg(t.popover).shadow_md();
+  }
+  withCard(id, trigger, card) {
+    return HoverCard.new(`card-${id}`).anchor("left_center").open_delay(CARD_DELAY).close_delay(CARD_STAY).trigger(trigger).content(this.ui.lastHovered === id ? card() : div3());
+  }
+  program(row) {
+    if (row.kind === "terminal")
+      return [row.shell.program];
+    return row.harness === null ? [] : [harnessVisual(row.harness, []).label];
+  }
+  tile(row) {
+    return toolTile(row.kind === "terminal" ? "icons/shell.svg" : harnessVisual(row.harness ?? "", []).icon, HARNESS_TILE);
+  }
+  rowCard(row, pinnedFrom) {
+    const t = this.t;
+    return this.surface(ROW_CARD_WIDTH).px(14).py(10).text_size(META).text_color(t.muted).child(div3().text_size(BODY).font_medium().text_color(t.foreground).child(row.title)).when(pinnedFrom !== null, (el) => el.child(h_flex3().gap(6).py(2).items_center().child(this.ui.tiles.tile(pinnedFrom, null, t.popover, undefined, SMALL_TILE)).child(div3().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.projectLabel)))).child(div3().child([...this.program(row), environmentName(row, "This computer")].join(" · "))).when(row.down !== null, (el) => el.child(div3().child(row.down)));
+  }
+  filled(el, row, place = null) {
+    const label = statusText(this.t, row.status);
+    return el.on_mouse_down("right", (_e, cx) => {
+      cx.stop_propagation();
+      this.ui.closeCard(cx);
+      if (row.kind === "terminal")
+        openTerminalRowMenu(row);
+      else
+        openTopbarTabContextMenu(row, row.controlName);
+    }).child(this.tile(row)).child(this.title(row.title, row.active)).when(place !== null, (line) => line.child(div3().flex_none().max_w(PLACE_MAX).truncate().text_size(META).text_color(this.t.dim).child(place))).when(label !== null, (line) => line.child(label)).when(row.down !== null, (line) => line.opacity(0.6));
+  }
+  newMenu(g) {
+    return (cx) => {
+      this.ui.closeCard(cx);
+      openProjectNewMenu(g);
+    };
+  }
+  foldedList(g, rows) {
+    const t = this.t;
+    const several = new Set(rows.map((row) => row.environmentId)).size > 1;
+    return this.surface(CARD_WIDTH).rounded(SIDEBAR_RADIUS).p(4).gap(SIDEBAR_GAP).child(v_flex2().id("folded-rows").flex_none().gap(SIDEBAR_GAP).max_h(FOLDED_ROWS_MAX).overflow_y_scroll().children(withControlNames(rows, rowName).map((row) => this.filled(this.button(`folded-${row.key}`, row.controlName, row.active, (cx) => this.ui.openRow(row, cx)), row, several ? environmentName(row, "This computer") : null)))).child(this.button(`folded-new-${g.key}`, controlName("New session for", projectName(g)), false, this.newMenu(g)).child(svg4(icon("plus")).size(HARNESS_TILE).flex_none().text_color(t.muted)).child(div3().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.muted).child("New session")));
+  }
+  card(g, agent) {
     const t = this.t;
     const card = projectCard(g, home2());
     const active = relativeTime(card.lastActive, Date.now());
     const when = active === "now" ? "Active now" : `Active ${active} ago`;
     const tone = t[STATUS_TONE[projectStatus(g.sessions, 0)]];
-    return v_flex2().w(CARD_WIDTH).p(10).gap(8).rounded(RADIUS).border(1).border_color(t.border).bg(t.popover).shadow_md().child(h_flex3().gap(8).items_center().child(this.mark(g, null, t.popover)).child(div3().flex_1().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(g.label)).when(card.status !== null, (el) => el.child(div3().flex_none().text_size(META).text_color(tone).child(card.status)))).children(card.places.map((place) => h_flex3().gap(8).items_center().text_size(META).child(svg4(machineIcon(place.iconMachine)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(div3().flex_none().text_color(t.foreground).child(place.machine)).child(div3().flex_1().min_w(0).truncate().text_color(t.dim).child(place.folder)))).child(div3().pt(8).border_t(1).border_color(t.border).text_size(META).text_color(t.dim).child([card.agents, ...active === "" ? [] : [when]].join(" · ")));
+    return this.surface(CARD_WIDTH).p(10).gap(8).child(h_flex3().gap(8).items_center().child(this.mark(g, null, t.popover)).child(div3().flex_1().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(g.label)).when(card.status !== null, (el) => el.child(div3().flex_none().text_size(META).text_color(tone).child(card.status)))).children(card.places.map((place) => h_flex3().gap(8).items_center().text_size(META).child(svg4(machineIcon(place.iconMachine)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(div3().flex_none().text_color(t.foreground).child(place.machine)).child(div3().flex_1().min_w(0).truncate().text_color(t.dim).child(place.folder)))).when(agent !== null, (el) => el.child(h_flex3().gap(8).items_center().text_size(META).child(this.tile(agent)).child(div3().flex_1().min_w(0).truncate().text_color(t.foreground).child(agent.title)).children(this.program(agent).map((name) => div3().flex_none().text_color(t.dim).child(name))))).when((agent?.down ?? null) !== null, (el) => el.child(div3().text_size(META).text_color(t.muted).child(agent.down))).child(div3().pt(8).border_t(1).border_color(t.border).text_size(META).text_color(t.dim).child([card.agents, ...active === "" ? [] : [when]].join(" · ")));
   }
-  group(g, index) {
+  frame(framed, afterFrame, row) {
+    const t = this.t;
+    if (!framed)
+      return row;
+    return v_flex2().flex_none().mx(SIDEBAR_INSET).when(!afterFrame, (el) => el.mt(FRAME_SPACE)).rounded_t(SIDEBAR_RADIUS).border_t(FRAME_BORDER).border_l(FRAME_BORDER).border_r(FRAME_BORDER).border_color(t.border).bg(t.hover).child(row);
+  }
+  project(line, afterFrame) {
     const t = this.t;
     const ui = this.ui;
+    const { group: g, index, fold, framed, active: on } = line;
     const id = `group-${g.key}`;
-    const on = ui.selected?.group.key === g.key;
     const hovered = ui.hovered === id;
-    const status = projectStatus(g.sessions, 0);
-    const label = statusText(t, status);
-    const project = projectName(g);
-    const row = this.row(id, controlName("Project", project), ROW, on, (cx) => openProject(g, cx)).on_mouse_down("right", (_e, cx) => {
+    const label = statusText(t, line.status);
+    const title = this.title(g.label, true);
+    const empty = fold === null && line.loneAgent === null;
+    const down = line.loneAgent?.down ?? null;
+    const open = (cx) => {
+      if (fold !== null)
+        ui.fold(g.key, fold === "open");
+      else if (line.loneAgent)
+        ui.openRow(line.loneAgent, cx);
+      else
+        openProject(g, cx);
+    };
+    const row = this.row(id, line.controlName, on, open, framed ? hoverOnGround(t) : t.hover).when(down !== null, (el) => el.opacity(0.6)).when(framed, (el) => el.mx(-FRAME_BORDER).mt(-FRAME_BORDER)).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
-      openProjectContextMenu(g);
-    }).child(this.mark(g, null, on ? t.selected : t.chrome)).child(this.title(g.label, true).font_medium());
-    const withCard = (trigger) => HoverCard.new(`project-card-${g.key}`).anchor("left_center").open_delay(CARD_DELAY).close_delay(0).trigger(trigger).content(ui.lastHovered === id ? this.card(g) : div3());
+      ui.closeCard(cx);
+      openProjectContextMenu(g, line.loneAgent);
+    }).child(this.mark(g, null, on ? t.selected : t.chrome)).child(fold === null ? title : h_flex3().flex_1().min_w(0).gap(INLINE_GAP_TIGHT).items_center().child(title.flex_initial()).child(chevron(fold === "open").text_color(t.muted)));
+    const withCard = (trigger) => this.frame(framed, afterFrame, this.withCard(id, trigger, () => line.folded.length > 0 ? this.foldedList(g, line.folded) : this.card(g, line.loneAgent)));
     if (ui.hints && index < 9) {
       return withCard(row.child(div3().flex_none().text_size(META).text_color(t.dim).child(`⌃${index + 1}`)));
     }
-    return withCard(row.when(hovered, (el) => el.child(iconButton(t, `new-${g.key}`, "plus", controlName("New session in", project), () => openProjectNewMenu(g)))).when(!hovered && label !== null, (el) => el.child(label)));
+    return withCard(row.when(hovered || empty, (el) => el.child(iconButton(t, `new-${g.key}`, "plus", controlName("New session in", projectName(g)), this.newMenu(g)))).when(label !== null, (el) => el.child(label)));
+  }
+  line(row, pinnedFrom) {
+    const id = `row-${row.key}`;
+    const framed = pinnedFrom === null;
+    const hover = framed ? hoverOnGround(this.t) : this.t.hover;
+    const line = this.row(id, row.controlName, row.active, (cx) => this.ui.openRow(row, cx), hover);
+    return this.withCard(id, this.filled(line.when(framed, (el) => el.mx(0)), row), () => this.rowCard(row, pinnedFrom));
+  }
+  member(row, last) {
+    const t = this.t;
+    return v_flex2().flex_none().mx(SIDEBAR_INSET).mt(-SIDEBAR_GAP).pt(SIDEBAR_GAP).pl(FRAME_LEFT - FRAME_BORDER).pr(FRAME_END - FRAME_BORDER).border_l(FRAME_BORDER).border_r(FRAME_BORDER).border_color(t.border).bg(t.hover).when(last, (el) => el.pb(FRAME_END - FRAME_BORDER).mb(FRAME_SPACE).border_b(FRAME_BORDER).rounded_b(SIDEBAR_RADIUS)).child(this.line(row, null));
   }
   hubRow(page, label, on, count, loud) {
     const t = this.t;
-    return this.row(`hub-${page}`, label, ROW, on, () => showHub(page)).child(svg4(`mods/vibest-sidebar/${page}.svg`).size(CHROME_ICON).flex_none().text_color(on ? t.foreground : t.muted)).child(this.title(label, true).font_medium()).when(count > 0, (el) => el.child(div3().flex_none().text_size(META).text_color(loud ? t.foreground : t.dim).when(loud, (s) => s.font_medium()).child(String(count))));
+    return this.row(`hub-${page}`, label, on, () => showHub(page)).child(svg4(`mods/vibest-sidebar/${page}.svg`).size(CHROME_ICON).flex_none().text_color(on ? t.foreground : t.muted)).child(this.title(label, true)).when(count > 0, (el) => el.child(div3().flex_none().text_size(META).text_color(loud ? t.foreground : t.dim).when(loud, (s) => s.font_medium()).child(String(count))));
   }
   link(row) {
     const t = this.t;
-    return h_flex3().id(`machine-link-${row.environmentId}`).h(LINK_ROW).mx(4).px(8).gap(8).items_center().flex_none().text_size(META).tooltip(row.login !== null ? `${row.name} needs a login: run ${row.login}` : `${row.name} · ${row.why === "" ? row.note : row.why}`).child(svg4(machineIcon(row.environmentId)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(v_flex2().flex_1().min_w(0).child(div3().truncate().text_color(t.muted).child(row.name)).child(div3().truncate().text_color(t.dim).child(row.note))).when(row.login !== null, (el) => el.child(actionPill(t, `machine-login-copy-${row.environmentId}`, controlName("Copy login for", row.name), this.ui.copiedLogin === row.login ? "Copied" : "Copy login", false, false, (cx) => this.ui.copyLogin(row.login, cx)))).when(row.upgrade !== null, (el) => el.child(iconButton(t, `machine-upgrade-${row.environmentId}`, "mods/vibest-sidebar/upgrade.svg", controlName("Upgrade vibest on", row.upgrade.target), () => this.ui.upgrade(row.upgrade.argv)).tooltip(`Upgrade vibest on ${row.upgrade.target}`)));
+    return h_flex3().id(`machine-link-${row.environmentId}`).h(LINK_ROW).mx(SIDEBAR_INSET).px(SIDEBAR_PAD).gap(8).items_center().flex_none().text_size(META).tooltip(row.login !== null ? `${row.name} needs a login: run ${row.login}` : `${row.name} · ${row.why === "" ? row.note : row.why}`).child(svg4(machineIcon(row.environmentId)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(v_flex2().flex_1().min_w(0).child(div3().truncate().text_color(t.muted).child(row.name)).child(div3().truncate().text_color(t.dim).child(row.note))).when(row.login !== null, (el) => el.child(actionPill(t, `machine-login-copy-${row.environmentId}`, controlName("Copy login for", row.name), this.ui.copiedLogin === row.login ? "Copied" : "Copy login", false, false, (cx) => this.ui.copyLogin(row.login, cx)))).when(row.upgrade !== null, (el) => el.child(iconButton(t, `machine-upgrade-${row.environmentId}`, "mods/vibest-sidebar/upgrade.svg", controlName("Upgrade vibest on", row.upgrade.target), () => this.ui.upgrade(row.upgrade.argv)).tooltip(`Upgrade vibest on ${row.upgrade.target}`)));
   }
-  section(groups, links, note) {
-    const t = this.t;
-    const projectRows = groups.length === 0 ? [readable("projects-empty", "No vibest projects yet.").mx(4).px(8).pt(8).text_size(BODY).text_color(t.muted)] : groups.map((g, i) => this.group(g, i));
+  heading(text) {
+    return h_flex3().h(SIDEBAR_HEADER).mx(SIDEBAR_INSET).pl(SIDEBAR_PAD).pr(5).flex_none().items_center().text_size(META).text_color(this.t.dim).gap(8).child(div3().flex_none().text_size(SECTION).text_color(this.t.muted).child(text));
+  }
+  list({ pinned, projects }, links, note) {
+    const named = withControlNames([...pinned, ...projects], rowName);
+    const groups = new Map(projects.flatMap((row) => row.kind === "project" ? [[row.group.key, row.group]] : []));
+    const rows = named.map((row, at) => {
+      if (row.kind === "project")
+        return this.project(row, at > pinned.length && (named[at - 1]?.kind ?? "project") !== "project");
+      if (at < pinned.length)
+        return this.line(row, groups.get(row.projectKey) ?? null);
+      return this.member(row, (named[at + 1]?.kind ?? "project") === "project");
+    });
+    const empty = rows.length === 0 && note === "" ? [
+      readable("projects-empty", "No vibest projects yet.").mx(SIDEBAR_INSET).p(SIDEBAR_PAD).text_size(BODY).text_color(this.t.muted)
+    ] : [];
     return {
-      header: h_flex3().h(HEADER).pl(12).pr(8).flex_none().items_center().text_size(META).text_color(t.dim).gap(8).child(div3().flex_none().text_size(SECTION).font_semibold().text_color(t.muted).child("Projects")).child(readable("project-note", note).flex_1().min_w(0).truncate().text_right().justify_end()).child(iconButton(t, "project-new", "plus", "Add project", () => this.ui.addProject())),
-      projectRows,
-      links: links.map((row) => this.link(row))
+      pinned: pinned.length === 0 ? [] : [this.heading("Pinned"), ...rows.slice(0, pinned.length)],
+      projects: [
+        this.heading("Projects").child(readable("project-note", note).flex_1().min_w(0).truncate().text_right().justify_end()).child(iconButton(this.t, "project-new", "plus", "Add project", () => this.ui.addProject())),
+        ...empty,
+        ...rows.slice(pinned.length),
+        ...links.map((row) => this.link(row))
+      ]
     };
   }
 }
@@ -2378,8 +4413,104 @@ var machineLinkRows = (environments) => environments.flatMap((environment) => {
   ];
 });
 
+// packages/state/src/sidebar-rows.ts
+var withHelpers = (group, session) => [
+  session,
+  ...agentTree(group.sessions, session.session).map((row) => row.session)
+];
+var sessionRows = ({ state, tabs, selected, pinnedTerminals }, group) => {
+  const liveByKey = new Map(group.sessions.map((s) => [sessionTabKey(s.session), s]));
+  const shown = selected?.group.key === group.key ? selected.top : null;
+  const shownKey = shown === null ? null : sessionTabKey(shown.session);
+  return projectTabList(tabs, group.key).entries.flatMap((entry) => {
+    const key = entryTabKey(entry);
+    const live = liveByKey.get(key);
+    if (live ? live.parent !== null : !entry.topLevel)
+      return [];
+    return [
+      {
+        kind: "session",
+        key,
+        projectKey: group.key,
+        projectLabel: group.label,
+        environmentId: entry.environmentId,
+        sessionId: entry.sessionId,
+        title: live?.session.title || entry.title || entry.sessionId,
+        label: environmentPlace(state, entry.environmentId).label,
+        harness: live?.session.harness ?? null,
+        status: live ? projectStatus(withHelpers(group, live), 0) : "idle",
+        active: key === shownKey,
+        pinned: live !== undefined && live.address !== null && pinnedTerminals.has(live.address),
+        closable: isClosableEntry(entry),
+        down: environmentDown(state, entry.environmentId),
+        entry
+      }
+    ];
+  });
+};
+var terminalRows = ({ terminals, pinnedTerminals }, group) => terminals.flatMap((shell) => shell.projectKey === group.key ? [
+  {
+    kind: "terminal",
+    key: `terminal:${shell.tabId}`,
+    projectKey: group.key,
+    projectLabel: group.label,
+    environmentId: shell.member.environmentId,
+    title: shell.title,
+    label: shell.member.label,
+    status: shell.status,
+    active: shell.active,
+    pinned: pinnedTerminals.has(shell.terminal),
+    down: null,
+    shell
+  }
+] : []);
+var projectRows = (input, group, index) => {
+  const agents = sessionRows(input, group);
+  const shells = terminalRows(input, group);
+  const rows = [...agents, ...shells];
+  const selected = input.selected?.group.key === group.key;
+  const project = { kind: "project", key: `project:${group.key}`, group, index };
+  if (agents.length < 2 && shells.length === 0) {
+    const loneAgent = agents[0] ?? null;
+    const line = {
+      ...project,
+      fold: null,
+      framed: false,
+      status: projectStatus(group.sessions, 0),
+      active: selected,
+      loneAgent,
+      folded: []
+    };
+    return loneAgent?.pinned ? { pinned: [line], projects: [] } : { pinned: [], projects: [line] };
+  }
+  const pinned = rows.filter((row) => row.pinned);
+  const own = rows.filter((row) => !row.pinned);
+  const open = input.openProjects.includes(group.key);
+  const below = open ? own : own.filter((row) => row.active);
+  const hidden = own.filter((row) => !below.includes(row));
+  return {
+    pinned,
+    projects: [
+      {
+        ...project,
+        fold: own.length === 0 ? null : open ? "open" : "folded",
+        framed: below.length > 0,
+        status: loudest(hidden.map((row) => row.status)),
+        active: selected && !rows.some((row) => row.active),
+        loneAgent: null,
+        folded: open ? [] : own
+      },
+      ...below
+    ]
+  };
+};
+var sidebarRows = (input) => {
+  const groups = input.groups.map((group, index) => projectRows(input, group, index));
+  return { pinned: groups.flatMap((g) => g.pinned), projects: groups.flatMap((g) => g.projects) };
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects.ts
-import { checking as checking2, focused as focused2, notify as notify3, openOverlay as openOverlay4, pickFolder, run as run4, spaces as spaces4 } from "herdr";
+import { checking as checking2, focused as focused2, notify as notify3, openOverlay as openOverlay5, pickFolder, run as run4, spaces as spaces5, terminals as terminals3 } from "herdr";
 
 // packages/state/src/project-mark.ts
 var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
@@ -2402,6 +4533,8 @@ var projectMark = (name) => {
   const color = COLORS[index] ?? "#5b8def";
   return { text: monogram(name), color, fill: `${color}24` };
 };
+var MARK_GLYPHS = 2;
+var chosenText = (typed) => [...typed.trim()].slice(0, MARK_GLYPHS).join("");
 var chosenMark = (name, choice) => {
   const made = projectMark(name);
   const color = choice?.color ?? made.color;
@@ -2435,22 +4568,15 @@ var FAVICONS = [
 // apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 import { appHome as appHome2, exec as exec2 } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/mark-style.ts
-import * as herdr from "herdr";
-var olderHerdrApp = herdr;
-var lettersOn = () => olderHerdrApp.layoutOptions?.().space_marks === "letter";
-
 // apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
 import { h_flex as h_flex4 } from "gpui-base";
 import { div as div4, image as image2 } from "gpui-kit";
-var TILE = 22;
+var TILE = 18;
+var LETTERS = 0.46;
 var BADGE = 10;
-var DOT = 9;
-var DOT_BOX = 14;
 var badged = (size, body, badge, ring, name) => div4().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div4().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
-var appTile = (mark, picture, badge, ring, name) => badged(TILE, picture === null ? tile(TILE, mark.color, div4().text_size(META).font_bold().text_color("#ffffff").child(mark.text)) : tile(TILE, "#ffffff", image2(picture).size(TILE - 2).rounded(tileRadius(TILE) - 1)), badge, ring, name);
-var spaceTile = (color, text) => h_flex4().size(TILE).flex_none().items_center().justify_center().rounded(tileRadius(TILE)).bg(`${color}29`).text_size(META).font_bold().text_color(color).child(text);
-var markDot = (color, badge, ring, name) => badged(DOT_BOX, h_flex4().size_full().items_center().justify_center().child(div4().size(DOT).rounded(3).bg(color)), badge, ring, name);
+var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div4().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
+var spaceTile = (color, text) => h_flex4().size(TILE).flex_none().items_center().justify_center().rounded(tileRadius(TILE)).bg(`${color}29`).text_size(TILE * LETTERS).font_semibold().text_color(color).child(text);
 
 // apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 var ICONS2 = "cache/vibest-icons";
@@ -2474,8 +4600,6 @@ class ProjectTiles {
     return directory === null ? null : this.favicons.get(directory) ?? null;
   }
   find(groups) {
-    if (!lettersOn())
-      return;
     for (const g of groups) {
       const directory = localDirectory(g);
       if (directory === null || this.favicons.has(directory))
@@ -2490,12 +4614,10 @@ class ProjectTiles {
       });
     }
   }
-  tile(g, badge, ring, status) {
+  tile(g, badge, ring, status, size) {
     const choice = viewState.projectMarks.get()[g.key];
     const mark = chosenMark(g.label, choice);
-    if (!lettersOn())
-      return markDot(mark.color, badge, ring, status);
-    return appTile(mark, choice ? null : this.favicon(g), badge, ring, status);
+    return appTile(mark, choice ? null : this.favicon(g), badge, ring, status, size);
   }
 }
 
@@ -2547,22 +4669,34 @@ class Projects {
   }
   upgrade(argv) {
     showTabs();
-    const space = upgradeSpace(spaces4());
+    const space = upgradeSpace(spaces5());
     const name = argv.join(" ");
     if (space === null)
       run4("space.new", { machine: "", tab: name, argv: [...argv] });
     else
       run4("tab.new", { space, name, argv: [...argv] });
   }
+  fold(projectKey, folded) {
+    const others = viewState.openProjects.get().filter((key) => key !== projectKey);
+    viewState.openProjects.set(folded ? others : [...others, projectKey]);
+  }
+  openRow(row, cx) {
+    if (row.kind === "terminal")
+      return openTerminal(row.shell);
+    const state = this.feed.state;
+    if (focusProjectTab(row.projectKey, row.entry, projectGroups2(state), state.sessions, cx))
+      return;
+    const live = state.sessions.find((s) => sameSession(s.session, row));
+    const note = row.down ?? (live ? hiddenTerminalNote(state, live.session) : null);
+    if (note)
+      notify3({ title: note, level: "warning" });
+  }
   startAdded(groups) {
     const group = groups.find((g) => g.members.some((m) => m.environmentId === this.feed.state.localEnvironmentId && m.project.project.projectId === this.addedProjectId));
     if (!group)
       return;
     this.addedProjectId = null;
-    if (group.tops.length === 0)
-      newTop(group, false);
-    else
-      openProject(group, this.cx);
+    openProject(group, this.cx);
   }
   archiveGroup(group, force = false) {
     this.cx.spawn(async (task) => {
@@ -2572,7 +4706,7 @@ class Projects {
           continue;
         if (refused instanceof VibestdError && archiveOffer(force, refused) === "confirm") {
           this.pendingArchiveKey = group.key;
-          openOverlay4({
+          openOverlay5({
             mod: "confirm",
             kind: "dialog",
             width: 420,
@@ -2613,6 +4747,8 @@ class Projects {
     }
     if (name === "confirm-stop")
       return confirmStop(this.cx);
+    if (name === "confirm-session-archive")
+      return confirmSessionArchive(this.cx);
     if (name === "recent")
       return switchRecentTab(groups, state.sessions, cx);
     if (name === "close_start_panel_or_space_tab" || name === "close-tab")
@@ -2646,6 +4782,10 @@ class Projects {
         this.hovered = null;
       cx.notify();
     };
+  }
+  closeCard(cx) {
+    this.lastHovered = null;
+    cx.notify();
   }
   watchCtrl(held, cx) {
     if (!held) {
@@ -2681,30 +4821,43 @@ class Projects {
         showTabs();
     }
     const linkRows = watching ? machineLinkRows(state.environments) : [];
-    const chosen = this.selected;
-    const projectIndex = chosen === null ? -1 : groups.findIndex((g) => g.key === chosen.group.key);
-    return { groups, linkRows, note: state.note, projectIndex };
+    const rows = sidebarRows({
+      state,
+      groups,
+      tabs: liveProjectTabs({
+        groups,
+        pendingEnvironments: pendingEnvironments(state, this.feed.harnesses),
+        downEnvironments: downEnvironments(state)
+      }),
+      openProjects: viewState.openProjects.get(),
+      terminals: checking2() ? [] : openTerminals(groups),
+      pinnedTerminals: pinnedTerminals(terminals3()),
+      selected: this.selected
+    });
+    return { rows, linkRows, note: state.note };
   }
 }
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/sidebar.ts
 import { v_flex as v_flex3 } from "gpui-base";
 import { div as div5 } from "gpui-kit";
-import { spaces as spaces5 } from "herdr";
+import { spaces as spaces6 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/sidebar-reveal.ts
-var sidebarRevealIndex = (projectCount, linkCount, projectIndex, spaceActiveAt) => {
-  if (projectIndex >= 0)
-    return 1 + projectIndex;
+var sidebarRevealIndex = (rowCount, linkCount, activeRow, spaceActiveAt) => {
+  if (activeRow >= 0)
+    return 1 + activeRow;
   if (spaceActiveAt < 0)
     return -1;
-  const projectRows = projectCount === 0 ? 1 : projectCount;
-  return 1 + projectRows + linkCount + 1 + spaceActiveAt;
+  return 1 + Math.max(1, rowCount) + linkCount + 1 + spaceActiveAt;
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/sidebar.ts
 var BOTTOM = 16;
 var HUB_TOP = 8;
+var LIST_TOP = 8;
+var PINNED_TOP = 13;
+var PINNED_MAX = "45%";
 var sidebarCommand = (name) => {
   if (name === "switch") {
     switchProjects(1);
@@ -2720,7 +4873,7 @@ var followSwitch = (groups, cx) => {
   const key = takeProjectSwitch();
   if (key === null)
     return;
-  const choice = switchChoice(key, groups.map((g) => g.key), spaces5().map((s) => s.id));
+  const choice = switchChoice(key, groups.map((g) => g.key), spaces6().map((s) => s.id));
   if (choice === "project") {
     const group = groups.find((g) => g.key === key);
     if (group)
@@ -2730,13 +4883,21 @@ var followSwitch = (groups, cx) => {
   if (choice === "space")
     selectSpace(key);
 };
-var listRevealIndex = (projectCount, linkCount, projectIndex, spaceActiveAt) => sidebarRevealIndex(projectCount, linkCount, projectIndex, viewMode() === "space" ? spaceActiveAt : -1);
-var revealed = (scroll, revealedAt, revealIndex) => {
-  if (revealIndex === revealedAt)
-    return revealedAt;
-  if (revealIndex >= 0)
-    scroll.scroll_to_item(revealIndex);
-  return revealIndex;
+var listReveal = ({ pinned, projects }, linkCount, spaceActiveAt) => {
+  const rows = [...pinned, ...projects];
+  const active = rows.findIndex((row) => row.active);
+  const inPinned = active >= 0 && active < pinned.length;
+  const space = viewMode() === "space" ? spaceActiveAt : -1;
+  return {
+    key: active >= 0 ? `${inPinned}:${rows[active].key}` : space < 0 ? null : `space:${space}`,
+    pinned: inPinned,
+    index: inPinned ? 1 + active : sidebarRevealIndex(projects.length, linkCount, active - pinned.length, space)
+  };
+};
+var revealed = (scroll, shownKey, reveal) => {
+  if (reveal.key !== shownKey && reveal.index >= 0)
+    (reveal.pinned ? scroll.pinned : scroll.lists).scroll_to_item(reveal.index);
+  return reveal.key;
 };
 
 class SidebarView {
@@ -2744,10 +4905,10 @@ class SidebarView {
   constructor(t) {
     this.t = t;
   }
-  render(hubRows, header, projectRows, links, spaceList, scroll, onResize, watchCtrl) {
+  render(hubRows, list, spaceList, scroll, onResize, watchCtrl) {
     const t = this.t;
-    const lists = v_flex3().id("sidebar-lists").flex_1().min_h(0).gap(4).overflow_y_scroll().track_scroll(scroll).on_size_change((size, cx) => onResize(size.height, cx)).on_mouse_up("left", (_e, cx) => spaceList.clearPress(cx)).on_window_mouse_move((e, cx) => watchCtrl(e.modifiers.control, cx)).child(header).children(projectRows).children(links).child(spaceList.header).children(spaceList.items).child(div5().flex_none().h(BOTTOM));
-    return v_flex3().size_full().min_h(0).bg(t.chrome).gap(4).child(v_flex3().flex_none().pt(HUB_TOP).gap(4).children(hubRows)).child(lists);
+    const lists = v_flex3().id("sidebar-lists").flex_1().min_h(0).gap(SIDEBAR_GAP).pt(LIST_TOP).overflow_y_scroll().track_scroll(scroll.lists).on_size_change((size, cx) => onResize(size.height, cx)).on_mouse_up("left", (_e, cx) => spaceList.clearPress(cx)).on_window_mouse_move((e, cx) => watchCtrl(e.modifiers.control, cx)).children(list.projects).child(spaceList.header).children(spaceList.items).child(div5().flex_none().h(BOTTOM));
+    return v_flex3().size_full().min_h(0).bg(t.chrome).gap(SIDEBAR_GAP).child(v_flex3().flex_none().pt(HUB_TOP).gap(SIDEBAR_GAP).children(hubRows)).when(list.pinned.length > 0, (el) => el.child(v_flex3().id("sidebar-pinned").flex_none().max_h(PINNED_MAX).mt(PINNED_TOP).gap(SIDEBAR_GAP).overflow_y_scroll().track_scroll(scroll.pinned).children(list.pinned))).child(lists);
   }
 }
 
@@ -2780,7 +4941,7 @@ import {
   machines,
   panes as panes3,
   run as run5,
-  openOverlay as openOverlay5,
+  openOverlay as openOverlay6,
   exec as exec3,
   hc as hc2,
   theme as theme2,
@@ -2791,7 +4952,7 @@ import {
   layout as layout2
 } from "herdr";
 var inSpaces = () => viewMode() === "space";
-var spaces6 = () => allSpaces().filter((s) => !isProjectSpace(s.id));
+var spaces7 = () => allSpaces().filter((s) => !isProjectSpace(s.id));
 function find(node, id) {
   if (node?.id === id)
     return node;
@@ -2807,8 +4968,8 @@ function place2(s, ps) {
   const tabs = new Set((s.tabs ?? []).map((c) => c.id));
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
-var rowHeight = () => 32;
 var RAIL_CELL = 32;
+var HAS_LETTER = /[\p{L}\p{N}]/u;
 var SIDE_MIN = 48;
 var railCell = (el) => h_flex5().flex_none().justify_center().child(el);
 var where = (s, ps) => JSON.stringify([s.machine ?? null, place2(s, ps)]);
@@ -2853,7 +5014,7 @@ class Spaces {
     this.ready = {};
     this.at = {};
     this.watching = new Map;
-    this.shown = new Set(spaces6().map((s) => s.id));
+    this.shown = new Set(spaces7().map((s) => s.id));
     this.born = {};
     this.pressed = null;
     this.over = null;
@@ -2881,7 +5042,7 @@ class Spaces {
   }
   checkNew(cx) {
     const now = Date.now();
-    const sp = spaces6();
+    const sp = spaces7();
     for (const s of sp)
       if (!this.shown.has(s.id))
         this.born[s.id] ??= now;
@@ -3101,7 +5262,7 @@ class Spaces {
     return this.ordering && now - this.ordering.at >= 1000 && this.ordering.machines.every((name) => machines().some((m) => m.name === name && m.layout === "ready"));
   }
   ordered() {
-    const sp = spaces6(), ps = panes3();
+    const sp = spaces7(), ps = panes3();
     const ready = (w) => this.shown.has(w.id) || where(w, ps) in this.git || Date.now() - (this.born[w.id] ??= Date.now()) > 1500;
     for (const w of sp)
       if (!this.shown.has(w.id) && ready(w))
@@ -3140,9 +5301,9 @@ class Spaces {
     ].filter((m) => m in this.reconnecting || this.machines.find((k) => k.name === m)?.state !== "unreachable").sort();
     const loading = (m) => {
       const layout = machines().find((k) => k.name === m)?.layout;
-      return layout === "loading" || !layout && this.machines.some((k) => k.name === m && k.state === "connected") || spaces6().some((s) => (s.machine ?? null) === m && !this.shown.has(s.id));
+      return layout === "loading" || !layout && this.machines.some((k) => k.name === m && k.state === "connected") || spaces7().some((s) => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = (m) => h_flex5().id(`machine-loading-${m ?? "local"}`).h(32).flex_none().px(collapsed ? 0 : 8).items_center().when(collapsed, (el) => el.justify_center()).text_size(META).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = (m) => h_flex5().id(`machine-loading-${m ?? "local"}`).h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).items_center().when(collapsed, (el) => el.justify_center()).text_size(META).text_color(t.dim).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       const local = rows.filter((r) => !r.w.machine);
       if (loading(null) && !local.length)
@@ -3165,7 +5326,7 @@ class Spaces {
       const bar = button(`machine-${m ?? "local"}`, "Machine", m ?? "This computer").on_mouse_down("right", (_e, cx) => {
         this.pickingIcon = this.pickingIcon === m ? undefined : m;
         cx.notify();
-      }).h(32).flex_none().px(collapsed ? 0 : 8).gap(8).items_center().text_size(META).text_color(t.dim).when(collapsed, (el) => el.mt(4).w(RAIL_CELL).justify_center().rounded(RADIUS).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer")).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
+      }).h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).gap(8).items_center().text_size(META).text_color(t.dim).when(collapsed, (el) => el.mt(4).w(RAIL_CELL).justify_center().rounded(RADIUS).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer")).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
         if (collapsed && login) {
           run5("app.settings", { section: "machines" });
           return;
@@ -3175,7 +5336,7 @@ class Spaces {
         cx.notify();
       }).when(machine?.keeps_running_after_logout === false, (el) => el.child(button(`machine-logout-${m}`, "Fix logout for", m).flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.").on_click((_e, cx) => {
         cx.stop_propagation();
-        openOverlay5({ mod: "machine-add", kind: "dialog", width: 560 });
+        openOverlay6({ mod: "machine-add", kind: "dialog", width: 560 });
       }).child("⚠"))).when(!collapsed, (el) => el.child(icon)).when(collapsed, (el) => el.child(div6().relative().flex_none().child(icon).when(Boolean(m) && !connected, (el) => el.child(badge)))).when(!collapsed, (el) => el.child(div6().flex_1().truncate().child(m ?? "This computer")).when(!connected && !rebuilt && !login, (el) => el.child(div6().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " ")))).when(rebuilt, (el) => el.child(h_flex5().flex_none().gap(4).items_center().child(div6().max_w(128).truncate().child(repair?.error || "rebuilt ·")).child(button(`machine-connect-${m}`, "Connect to", m).text_color(repair?.error ? t.blocked : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.").cursor_pointer().on_click((_e, cx) => {
         cx.stop_propagation();
         this.reconnect(machine, cx);
@@ -3185,7 +5346,7 @@ class Spaces {
         run5("space.new", { machine: m ?? "" });
       }).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)))).child(svg5(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(INLINE_ICON).flex_none()));
       const chosen = chosenKinds()[m ?? "local"];
-      const picker = () => h_flex5().h(32).flex_none().px(8).gap(4).items_center().text_size(META).text_color(t.dim).children(Object.keys(KIND_LABELS).map((kind) => button(`machine-icon-${m ?? "local"}-${kind}`, `${KIND_LABELS[kind]} icon for`, m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).when(kind === (chosen ?? detectedKind(m)), (el) => el.bg(t.raised).text_color(t.foreground)).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(KIND_LABELS[kind]).cursor_pointer().on_click((_e, cx) => {
+      const picker = () => h_flex5().h(SIDEBAR_ROW).flex_none().px(SIDEBAR_PAD).gap(4).items_center().text_size(META).text_color(t.dim).children(Object.keys(KIND_LABELS).map((kind) => button(`machine-icon-${m ?? "local"}-${kind}`, `${KIND_LABELS[kind]} icon for`, m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).when(kind === (chosen ?? detectedKind(m)), (el) => el.bg(t.raised).text_color(t.foreground)).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(KIND_LABELS[kind]).cursor_pointer().on_click((_e, cx) => {
         chooseKind(m, kind);
         cx.notify();
       }).child(svg5(kindIcon(kind)).size(CHROME_ICON)))).when(Boolean(chosen), (el) => el.child(button(`machine-icon-${m ?? "local"}-auto`, "Automatic icon for", m ?? "This computer").flex_none().px(4).rounded(RADIUS_SMALL).hover((s) => s.text_color(t.foreground)).tooltip(`Detected: ${KIND_LABELS[detectedKind(m)]}`).cursor_pointer().on_click((_e, cx) => {
@@ -3193,7 +5354,7 @@ class Spaces {
         cx.notify();
       }).child("Auto")));
       const head = !collapsed && this.pickingIcon === m ? v_flex4().flex_none().child(bar).child(picker()) : bar;
-      const empty = button(`machine-new-${m ?? "local"}`, "Create first space on", m ?? "This computer").h(32).flex_none().px(collapsed ? 0 : 8).gap(8).items_center().rounded(RADIUS).text_size(META).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new", { machine: m ?? "" }))).when(collapsed, (el) => el.w(RAIL_CELL).rounded(RADIUS).justify_center().tooltip(`New space on ${m ?? "this computer"}`).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON))).when(!collapsed, (el) => el.child(svg5("mods/workspace-chrome/plus.svg").size(INLINE_ICON)).child("New space there"));
+      const empty = button(`machine-new-${m ?? "local"}`, "Create first space on", m ?? "This computer").h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).gap(8).items_center().rounded(SIDEBAR_RADIUS).text_size(META).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new", { machine: m ?? "" }))).when(collapsed, (el) => el.w(RAIL_CELL).rounded(RADIUS).justify_center().tooltip(`New space on ${m ?? "this computer"}`).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON))).when(!collapsed, (el) => el.child(svg5("mods/workspace-chrome/plus.svg").size(INLINE_ICON)).child("New space there"));
       if (!collapsed && rebuilt) {
         before += 1;
         return [head];
@@ -3229,11 +5390,11 @@ class Spaces {
   }
   row({ w, i, g, tree }, t) {
     const on = w.active && inSpaces();
-    const fromIndex = this.pressed === null ? -1 : spaces6().findIndex((s) => s.id === this.pressed);
+    const fromIndex = this.pressed === null ? -1 : spaces7().findIndex((s) => s.id === this.pressed);
     const colors = shared11("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : MARK2[color] ?? t[color];
-    return button(`space-${w.id}`, "Space", w.name, w.machine).flex_col().items_stretch().relative().px(8).h(rowHeight({ tree })).flex_none().justify_center().rounded(RADIUS).border(1).border_color(on ? t.border : CLEAR).when(on, (el) => el.bg(t.selected).shadow_xs()).when(!on, (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5)).when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(div6().absolute().left(0).right(0).h(2).bg(t.accent).when(fromIndex < i, (line) => line.bottom(0)).when(fromIndex > i, (line) => line.top(0)))).on_mouse_down("left", () => {
+    return button(`space-${w.id}`, "Space", w.name, w.machine).flex_col().items_stretch().relative().px(SIDEBAR_PAD).h(SIDEBAR_ROW).flex_none().justify_center().map((el) => sidebarRow(t, el, on)).cursor_pointer().when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5)).when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(div6().absolute().left(0).right(0).h(2).bg(t.accent).when(fromIndex < i, (line) => line.bottom(0)).when(fromIndex > i, (line) => line.top(0)))).on_mouse_down("left", () => {
       this.pressed = w.id;
       this.over = w.id;
     }).on_mouse_up("left", (_e, cx) => {
@@ -3242,13 +5403,13 @@ class Spaces {
       this.pressed = null;
       this.over = null;
       if (from !== null && over === w.id && from !== w.id) {
-        const index = spaces6().findIndex((s) => s.id === w.id);
+        const index = spaces7().findIndex((s) => s.id === w.id);
         if (index !== -1)
           run5("space.move", { id: from, index: index + 1 });
       }
       cx.notify();
-    }).on_mouse_down("right", () => this.menu(w)).on_click(() => selectSpace(w.id)).child(h_flex5().gap(8).items_center().when(Boolean(tree), (el) => el.pl(16).child(svg5("mods/workspace-chrome/branch.svg").size(INLINE_ICON).flex_none().text_color(t.dim))).when(!tree, (el) => el.child(lettersOn() ? spaceTile(fill, projectMark(w.name).text) : markDot(fill, null, t.chrome))).child(div6().flex_initial().min_w(SIDE_MIN).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(w.name)).child(g ? this.gitTail(g, tree, w.name, t) : div6().flex_1())).map((row) => v_flex4().id(`space-drag-${w.id}`).flex_none().on_mouse_move((_e, cx) => {
-      const source = spaces6().find((s) => s.id === this.pressed);
+    }).on_mouse_down("right", () => this.menu(w)).on_click(() => selectSpace(w.id)).child(h_flex5().gap(8).items_center().when(Boolean(tree), (el) => el.pl(16).child(svg5("mods/workspace-chrome/branch.svg").size(INLINE_ICON).flex_none().text_color(t.dim))).when(!tree, (el) => el.child(spaceTile(fill, HAS_LETTER.test(w.name) ? projectMark(w.name).text : chosenText(w.name)))).child(div6().flex_initial().min_w(SIDE_MIN).truncate().text_size(BODY).text_color(t.foreground).child(w.name)).child(g ? this.gitTail(g, tree, w.name, t) : div6().flex_1())).map((row) => v_flex4().id(`space-drag-${w.id}`).flex_none().on_mouse_move((_e, cx) => {
+      const source = spaces7().find((s) => s.id === this.pressed);
       const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
       if (this.pressed !== null && this.over !== over) {
         this.over = over;
@@ -3257,13 +5418,13 @@ class Spaces {
     }).child(row));
   }
   compact({ w, i }, t) {
-    return railCell(button(`space-${w.id}`, "Space", w.name, w.machine).relative().w(RAIL_CELL).h(32).rounded(RADIUS).justify_center().items_center().border(1).border_color(w.active && inSpaces() ? t.border : CLEAR).when(w.active && inSpaces(), (el) => el.bg(t.selected).shadow_xs()).when(!w.active || !inSpaces(), (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click(() => selectSpace(w.id)).child(div6().text_color(w.active && inSpaces() ? t.foreground : t.muted).child(String(i + 1))).child(div6().absolute().right(4).text_color(tone(t, w.status)).child(glyph(w.status))));
+    return railCell(button(`space-${w.id}`, "Space", w.name, w.machine).relative().w(RAIL_CELL).h(SIDEBAR_ROW).rounded(RADIUS).justify_center().items_center().border(1).border_color(w.active && inSpaces() ? t.border : CLEAR).when(w.active && inSpaces(), (el) => el.bg(t.selected).shadow_xs()).when(!w.active || !inSpaces(), (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click(() => selectSpace(w.id)).child(div6().text_color(w.active && inSpaces() ? t.foreground : t.muted).child(String(i + 1))).child(div6().absolute().right(4).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
   render() {
     const t = theme2();
     const collapsed = narrow();
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
-    const sp = spaces6();
+    const sp = spaces7();
     const ids = new Set(sp.map((p) => p.id));
     const kept = Object.fromEntries(Object.entries(shared11("space.colors") ?? {}).filter(([id]) => ids.has(id)));
     let changed = Object.keys(kept).length !== Object.keys(shared11("space.colors") ?? {}).length;
@@ -3277,10 +5438,10 @@ class Spaces {
     if (changed)
       setShared10("space.colors", kept);
     const list = this.grouped(t, collapsed);
-    const header = h_flex5().h(32).mt(12).pl(12).pr(8).items_center().justify_between().text_size(META).text_color(t.dim).when(collapsed, (el) => el.pl(0).pr(0).justify_center()).when(!collapsed, (el) => el.child(div6().text_size(SECTION).font_semibold().text_color(t.muted).child("Spaces"))).child(button("space-new", "New space").size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new"))).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)));
+    const header = h_flex5().h(SIDEBAR_HEADER).mt(12).mx(SIDEBAR_INSET).pl(SIDEBAR_PAD).pr(5).items_center().justify_between().text_size(META).text_color(t.dim).when(collapsed, (el) => el.pl(0).pr(0).justify_center()).when(!collapsed, (el) => el.child(div6().text_size(SECTION).text_color(t.muted).child("Spaces"))).child(button("space-new", "New space").size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run5("space.new"))).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)));
     return {
       header,
-      items: list.map((el) => collapsed ? el : el.mx(4)),
+      items: list.map((el) => collapsed ? el : el.mx(SIDEBAR_INSET)),
       activeAt: this.activeAt,
       clearPress: (cx) => {
         this.pressed = null;
@@ -3295,15 +5456,15 @@ class Sidebar extends View {
   projects;
   spaces;
   scroll;
-  revealedAt;
+  revealedKey;
   listHeight;
   cx;
   moving = new Set;
   init(_props, cx) {
     this.projects = new Projects;
     this.projects.init(cx);
-    this.scroll = ScrollHandle.new();
-    this.revealedAt = -1;
+    this.scroll = { pinned: ScrollHandle.new(), lists: ScrollHandle.new() };
+    this.revealedKey = null;
     this.listHeight = 0;
     this.cx = cx;
     if (!isKeyCopy()) {
@@ -3335,26 +5496,25 @@ class Sidebar extends View {
     }
     const frame = this.projects.sync();
     const spaceList = this.spaces.render();
-    const revealIndex = listRevealIndex(frame.groups.length, frame.linkRows.length, frame.projectIndex, spaceList.activeAt);
-    this.revealedAt = revealed(this.scroll, this.revealedAt, revealIndex);
+    const reveal = listReveal(frame.rows, frame.linkRows.length, spaceList.activeAt);
+    this.revealedKey = revealed(this.scroll, this.revealedKey, reveal);
     const theme = themeColors();
     const projectsView = new ProjectsView(theme, this.projects);
-    const parts = projectsView.section(frame.groups, frame.linkRows, frame.note);
     const counts = viewState.hubCounts.get();
     const page = hubPage();
     const hubRows = [
       projectsView.hubRow("attention", "Attention", page === "attention", counts.attention, true),
       projectsView.hubRow("automation", "Automation", page === "automation", counts.automation, false)
     ];
-    return new SidebarView(theme).render(hubRows, parts.header, parts.projectRows, parts.links, spaceList, this.scroll, (height, cx) => this.resized(height, revealIndex, cx), (held, cx) => this.projects.watchCtrl(held, cx));
+    return new SidebarView(theme).render(hubRows, projectsView.list(frame.rows, frame.linkRows, frame.note), spaceList, this.scroll, (height, cx) => this.resized(height, reveal, cx), (held, cx) => this.projects.watchCtrl(held, cx));
   }
-  resized(height, revealIndex, cx) {
+  resized(height, reveal, cx) {
     if (height === this.listHeight)
       return;
     this.listHeight = height;
-    if (revealIndex < 0)
+    if (reveal.index < 0 || reveal.pinned)
       return;
-    this.scroll.scroll_to_item(revealIndex);
+    this.scroll.lists.scroll_to_item(reveal.index);
     cx.notify();
   }
 }

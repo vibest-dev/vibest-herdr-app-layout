@@ -12,18 +12,6 @@
   "terminal_menu": "vibest-context-menu",
   "terminal_padding": [4, 4],
   "background": "chrome",
-  "options": {
-    "space_marks": {
-      "kind": "choice",
-      "label": "Marks",
-      "description": "How projects and spaces are marked in the sidebar.",
-      "default": "color",
-      "choices": [
-        { "value": "color", "label": "Color" },
-        { "value": "letter", "label": "Letter" }
-      ]
-    }
-  },
   "children": [
     {
       "id": "sidebar",
@@ -155,7 +143,7 @@
                     }
                   ],
                   "resizable": false,
-                  "min": 320,
+                  "min": 240,
                   "border": {
                     "width": 1,
                     "color": "border"
@@ -169,7 +157,7 @@
                   "size": {
                     "weight": 1.4
                   },
-                  "min": 364,
+                  "min": 280,
                   "background": "background",
                   "children": [
                     {

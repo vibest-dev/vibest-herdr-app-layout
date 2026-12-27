@@ -1,3 +1,1296 @@
+var __create = Object.create;
+var __getProtoOf = Object.getPrototypeOf;
+var __defProp = Object.defineProperty;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+function __accessProp(key) {
+  return this[key];
+}
+var __toESMCache_node;
+var __toESMCache_esm;
+var __toESM = (mod, isNodeMode, target) => {
+  var canCache = mod != null && typeof mod === "object";
+  if (canCache) {
+    var cache = isNodeMode ? __toESMCache_node ??= new WeakMap : __toESMCache_esm ??= new WeakMap;
+    var cached = cache.get(mod);
+    if (cached)
+      return cached;
+  }
+  target = mod != null ? __create(__getProtoOf(mod)) : {};
+  const to = isNodeMode || !mod || !mod.__esModule || !__hasOwnProp.call(mod, "default") ? __defProp(target, "default", { value: mod, enumerable: true }) : target;
+  if (mod && typeof mod === "object" || typeof mod === "function") {
+    for (let key of __getOwnPropNames(mod))
+      if (!__hasOwnProp.call(to, key))
+        __defProp(to, key, {
+          get: __accessProp.bind(mod, key),
+          enumerable: true
+        });
+  }
+  if (canCache)
+    cache.set(mod, to);
+  return to;
+};
+var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
+
+// node_modules/.pnpm/cronstrue@3.71.0_patch_hash=bda5bf8a0f21168db31e9bdc8897c5559164d4d7fff837b707f5ed2bbad80e7d/node_modules/cronstrue/dist/cronstrue.js
+var require_cronstrue = __commonJS(function(exports, module) {
+  (function webpackUniversalModuleDefinition(root, factory) {
+    if (typeof exports === "object" && typeof module === "object")
+      module.exports = factory();
+    else if (typeof define === "function" && define.amd)
+      define("cronstrue", [], factory);
+    else if (typeof exports === "object")
+      exports["cronstrue"] = factory();
+    else
+      root["cronstrue"] = factory();
+  })(globalThis, () => {
+    return (() => {
+      "use strict";
+      var __webpack_modules__ = {
+        6949(__unused_webpack_module, exports2, __webpack_require__) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.CronParser = undefined;
+          var rangeValidator_1 = __webpack_require__(9515);
+          var DAYS = { SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6 };
+          var MONTHS = {
+            JAN: 1,
+            FEB: 2,
+            MAR: 3,
+            APR: 4,
+            MAY: 5,
+            JUN: 6,
+            JUL: 7,
+            AUG: 8,
+            SEP: 9,
+            OCT: 10,
+            NOV: 11,
+            DEC: 12
+          };
+          var STEP_RANGE_THROUGH = { 4: "12", 5: "6", 6: "9999" };
+          var CronParser = function() {
+            function CronParser(expression, dayOfWeekStartIndexZero, monthStartIndexZero, logicalAndDayFields) {
+              if (dayOfWeekStartIndexZero === undefined) {
+                dayOfWeekStartIndexZero = true;
+              }
+              if (monthStartIndexZero === undefined) {
+                monthStartIndexZero = false;
+              }
+              if (logicalAndDayFields === undefined) {
+                logicalAndDayFields = false;
+              }
+              this.expression = expression;
+              this.dayOfWeekStartIndexZero = dayOfWeekStartIndexZero;
+              this.monthStartIndexZero = monthStartIndexZero;
+              this.logicalAndDayFields = logicalAndDayFields;
+            }
+            CronParser.prototype.parse = function() {
+              var _a;
+              var parsed;
+              var expression = (_a = this.expression) !== null && _a !== undefined ? _a : "";
+              if (expression === "@reboot") {
+                parsed = ["@reboot", "", "", "", "", "", ""];
+                return parsed;
+              } else if (expression.startsWith("@")) {
+                var special = this.parseSpecial(this.expression);
+                parsed = this.extractParts(special);
+              } else {
+                parsed = this.extractParts(this.expression);
+              }
+              var writtenParts = parsed.slice();
+              var writtenStartsWithStar = function(part) {
+                return part[0] === "*" || part[0] === "?";
+              };
+              this.normalize(parsed);
+              this.validate(parsed);
+              var hasWildcardItem = function(part) {
+                return part.indexOf(",") > -1 && part.split(",").indexOf("*") > -1;
+              };
+              for (var _i = 0, _b = [
+                [3, 5],
+                [5, 3]
+              ];_i < _b.length; _i++) {
+                var _c = _b[_i], part = _c[0], otherPart = _c[1];
+                var coversEveryValue = parsed[part] == "*" || hasWildcardItem(parsed[part]);
+                if (!this.logicalAndDayFields && coversEveryValue && !writtenStartsWithStar(writtenParts[part]) && !writtenStartsWithStar(writtenParts[otherPart])) {
+                  parsed[otherPart] = "*";
+                }
+              }
+              for (var i = 0;i < parsed.length; i++) {
+                if (hasWildcardItem(parsed[i])) {
+                  parsed[i] = "*";
+                }
+              }
+              return parsed;
+            };
+            CronParser.prototype.parseSpecial = function(expression) {
+              var specialExpressions = {
+                "@yearly": "0 0 1 JAN *",
+                "@annually": "0 0 1 JAN *",
+                "@monthly": "0 0 1 * *",
+                "@weekly": "0 0 * * SUN",
+                "@daily": "0 0 * * *",
+                "@midnight": "0 0 * * *",
+                "@hourly": "0 * * * *"
+              };
+              var special = specialExpressions[expression];
+              if (!special) {
+                throw new Error("Unknown special expression.");
+              }
+              return special;
+            };
+            CronParser.prototype.extractParts = function(expression) {
+              if (!this.expression) {
+                throw new Error("cron expression is empty");
+              }
+              var parsed = expression.trim().split(/[ ]+/);
+              for (var i = 0;i < parsed.length; i++) {
+                if (parsed[i].includes(",")) {
+                  var arrayElement = parsed[i].split(",").map(function(item) {
+                    return item.trim();
+                  }).filter(function(item) {
+                    return item !== "";
+                  }).map(function(item) {
+                    return item.replace(/^(\d+)-(\d+)$/, function(range, from, to) {
+                      return Number(from) === Number(to) ? from : range;
+                    });
+                  }).map(function(item) {
+                    return !isNaN(Number(item)) ? Number(item) : item;
+                  }).filter(function(item) {
+                    return item !== null && item !== "";
+                  });
+                  if (arrayElement.length === 0) {
+                    arrayElement.push("*");
+                  }
+                  if (arrayElement.indexOf("*") === -1) {
+                    arrayElement.sort(function(a, b) {
+                      return a !== null && b !== null ? a - b : 0;
+                    });
+                  }
+                  parsed[i] = arrayElement.map(function(item) {
+                    return item !== null ? item.toString() : "";
+                  }).join(",");
+                }
+              }
+              if (parsed.length < 5) {
+                throw new Error("Expression has only ".concat(parsed.length, " part").concat(parsed.length == 1 ? "" : "s", ". At least 5 parts are required."));
+              } else if (parsed.length == 5) {
+                parsed.unshift("");
+                parsed.push("");
+              } else if (parsed.length == 6) {
+                var isYearWithNoSecondsPart = /\d{4}/.test(parsed[5]) || parsed[4] == "?" || parsed[2] == "?";
+                if (isYearWithNoSecondsPart) {
+                  parsed.unshift("");
+                } else {
+                  parsed.push("");
+                }
+              } else if (parsed.length > 7) {
+                throw new Error("Expression has ".concat(parsed.length, " parts; too many!"));
+              }
+              return parsed;
+            };
+            CronParser.prototype.normalize = function(expressionParts) {
+              var _this = this;
+              for (var i = 0;i < expressionParts.length; i++) {
+                expressionParts[i] = expressionParts[i].toUpperCase();
+              }
+              expressionParts[3] = expressionParts[3].replace("?", "*");
+              expressionParts[5] = expressionParts[5].replace("?", "*");
+              expressionParts[2] = expressionParts[2].replace("?", "*");
+              for (var _i = 0, _a = [5, 6];_i < _a.length; _i++) {
+                var i = _a[_i];
+                expressionParts[i] = expressionParts[i].replace(/\/0+(?=\d)/g, "/");
+              }
+              for (var i = 0;i <= 4; i++) {
+                expressionParts[i] = expressionParts[i].replace(/(^|\D)0+(?=\d)/g, "$1");
+              }
+              expressionParts[5] = expressionParts[5].replace(/(^|[^#/\d])0+(?=\d)/g, "$1");
+              var firstValues = {
+                0: ["0"],
+                1: ["0"],
+                2: ["0"],
+                3: ["1"],
+                4: [this.monthStartIndexZero ? "0" : "1", "JAN"],
+                5: [this.dayOfWeekStartIndexZero ? "0" : "1", "SUN"],
+                6: ["1"]
+              };
+              var _loop_1 = function(i) {
+                var items = expressionParts[i].split(",");
+                expressionParts[i] = items.map(function(item) {
+                  var _a = item.split("/"), start = _a[0], step = _a[1];
+                  var startValue = start.replace(/^0+(?=\d)/, "");
+                  return item == "*/1" || items.length > 1 && step == "1" && firstValues[i].indexOf(startValue) > -1 ? "*" : item;
+                }).join(",");
+              };
+              for (var i = 0;i < expressionParts.length; i++) {
+                _loop_1(i);
+              }
+              var firstValueSteps = { 0: "0/", 1: "0/", 2: "0/", 3: "1/", 6: "1/" };
+              if (!this.monthStartIndexZero) {
+                firstValueSteps[4] = "1/";
+              }
+              for (var _b = 0, _c = Object.keys(firstValueSteps).map(Number);_b < _c.length; _b++) {
+                var index = _c[_b];
+                if (expressionParts[index].indexOf(firstValueSteps[index]) == 0) {
+                  expressionParts[index] = expressionParts[index].replace(firstValueSteps[index], "*/");
+                }
+              }
+              if (this.dayOfWeekStartIndexZero) {
+                expressionParts[5] = expressionParts[5].split(",").map(function(item) {
+                  return item.replace(/^0-7(?=\/|$)/, "0-6");
+                }).join(",");
+              }
+              expressionParts[5] = expressionParts[5].replace(/(^\d+)|([^#/\s\d]\d+)/g, function(t) {
+                var dowDigits = t.replace(/\D/, "");
+                var dowDigitsAdjusted = dowDigits;
+                if (_this.dayOfWeekStartIndexZero) {
+                  if (dowDigits == "7") {
+                    dowDigitsAdjusted = "0";
+                  }
+                } else {
+                  dowDigitsAdjusted = (parseInt(dowDigits) - 1).toString();
+                }
+                return t.replace(dowDigits, dowDigitsAdjusted);
+              });
+              expressionParts[5] = expressionParts[5].split(",").map(function(item) {
+                return item == "L" ? "6" : item;
+              }).join(",");
+              var weekdayOffsetRegex = /^(?:\d{1,2}W[+-]\d{1,2}|L-\d{1,2}W)$/;
+              if (expressionParts[3].indexOf("W") > -1 && (expressionParts[3].indexOf(",") > -1 || /[-+]/.test(expressionParts[3])) && !weekdayOffsetRegex.test(expressionParts[3])) {
+                throw new Error("The 'W' character can be specified only when the day-of-month is a single day, not a range or list of days.");
+              }
+              for (var day in DAYS) {
+                expressionParts[5] = expressionParts[5].replace(new RegExp(day, "gi"), DAYS[day].toString());
+              }
+              expressionParts[5] = expressionParts[5].split(",").filter(function(item, index, items) {
+                return item === "" || items.indexOf(item) === index;
+              }).join(",");
+              expressionParts[4] = expressionParts[4].replace(/(^\d{1,2})|([^#/\s\d]\d{1,2})/g, function(t) {
+                var monthDigits = t.replace(/\D/, "");
+                var monthDigitsAdjusted = monthDigits;
+                if (_this.monthStartIndexZero) {
+                  monthDigitsAdjusted = (parseInt(monthDigits) + 1).toString();
+                }
+                return t.replace(monthDigits, monthDigitsAdjusted);
+              });
+              for (var month in MONTHS) {
+                expressionParts[4] = expressionParts[4].replace(new RegExp(month, "gi"), MONTHS[month].toString());
+              }
+              for (var i = 0;i < expressionParts.length; i++) {
+                expressionParts[i] = expressionParts[i].split(",").map(function(item) {
+                  return item.replace(/^(\d+)-\1$/, "$1");
+                }).join(",");
+              }
+              for (var i = 0;i < expressionParts.length; i++) {
+                expressionParts[i] = expressionParts[i].split(",").filter(function(item, index, items) {
+                  return item === "" || items.indexOf(item) === index;
+                }).join(",");
+              }
+              if (expressionParts[0] == "0") {
+                expressionParts[0] = "";
+              }
+              var minutesOrSecondsVary = /\*|\//.test(expressionParts[1]) || /\*|\//.test(expressionParts[0]);
+              if (!/\*|\-|\,|\//.test(expressionParts[2]) && minutesOrSecondsVary) {
+                expressionParts[2] += "-".concat(expressionParts[2]);
+              }
+              if (expressionParts[2].indexOf(",") > -1 && (minutesOrSecondsVary || /^\d+-\d+$/.test(expressionParts[1]))) {
+                expressionParts[2] = expressionParts[2].split(",").map(function(item) {
+                  return /^\d+$/.test(item) ? "".concat(item, "-").concat(item) : item;
+                }).join(",");
+              }
+              var _loop_2 = function(i) {
+                if (expressionParts[i].indexOf(",") != -1) {
+                  expressionParts[i] = expressionParts[i].split(",").filter(function(str) {
+                    return str !== "";
+                  }).join(",") || "*";
+                }
+                if (expressionParts[i] == "*/1") {
+                  expressionParts[i] = "*";
+                }
+                var stepRangeThrough = STEP_RANGE_THROUGH[i];
+                if (stepRangeThrough && expressionParts[i].indexOf("/") > -1 && !/^\*|\-|\,/.test(expressionParts[i])) {
+                  var parts = expressionParts[i].split("/");
+                  expressionParts[i] = "".concat(parts[0], "-").concat(stepRangeThrough, "/").concat(parts[1]);
+                } else if ((stepRangeThrough || i == 3) && expressionParts[i].indexOf(",") > -1) {
+                  var rangeThrough_1 = stepRangeThrough || "31";
+                  expressionParts[i] = expressionParts[i].split(",").map(function(item) {
+                    return /^[1-9]\d*\/1$/.test(item) && parseInt(item) < parseInt(rangeThrough_1) ? item.replace("/", "-".concat(rangeThrough_1, "/")) : item;
+                  }).join(",");
+                }
+              };
+              for (var i = 0;i < expressionParts.length; i++) {
+                _loop_2(i);
+              }
+            };
+            CronParser.prototype.validate = function(parsed) {
+              var standardCronPartCharacters = "0-9,\\-*/";
+              this.validateOnlyExpectedCharactersFound(parsed[0], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[1], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[2], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[3].replace(/^(\d{1,2}W)[+-]\d{1,2}$/, "$1"), "0-9,\\-*/LW");
+              this.validateOnlyExpectedCharactersFound(parsed[4], standardCronPartCharacters);
+              this.validateOnlyExpectedCharactersFound(parsed[5], "0-9,\\-*/L#");
+              this.validateOnlyExpectedCharactersFound(parsed[6], standardCronPartCharacters);
+              this.validateAnyRanges(parsed);
+            };
+            CronParser.prototype.validateAnyRanges = function(parsed) {
+              parsed.forEach(function(part) {
+                return rangeValidator_1.default.stepRange(part);
+              });
+              rangeValidator_1.default.secondRange(parsed[0]);
+              rangeValidator_1.default.minuteRange(parsed[1]);
+              rangeValidator_1.default.hourRange(parsed[2]);
+              rangeValidator_1.default.dayOfMonthRange(parsed[3]);
+              rangeValidator_1.default.monthRange(parsed[4], this.monthStartIndexZero);
+              rangeValidator_1.default.dayOfWeekRange(parsed[5], this.dayOfWeekStartIndexZero);
+            };
+            CronParser.prototype.validateOnlyExpectedCharactersFound = function(cronPart, allowedCharsExpression) {
+              var invalidChars = cronPart.match(new RegExp("[^".concat(allowedCharsExpression, "]+"), "gi"));
+              if (invalidChars && invalidChars.length) {
+                throw new Error("Expression contains invalid values: '".concat(invalidChars.toString(), "'"));
+              }
+            };
+            return CronParser;
+          }();
+          exports2.CronParser = CronParser;
+        },
+        8333(__unused_webpack_module, exports2, __webpack_require__) {
+          var __assign = this && this.__assign || function() {
+            __assign = Object.assign || function(t) {
+              for (var s, i = 1, n = arguments.length;i < n; i++) {
+                s = arguments[i];
+                for (var p in s)
+                  if (Object.prototype.hasOwnProperty.call(s, p))
+                    t[p] = s[p];
+              }
+              return t;
+            };
+            return __assign.apply(this, arguments);
+          };
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.ExpressionDescriptor = undefined;
+          var stringUtilities_1 = __webpack_require__(1823);
+          var cronParser_1 = __webpack_require__(6949);
+          var en_1 = __webpack_require__(9486);
+          var english = new en_1.en;
+          var ExpressionDescriptor = function() {
+            function ExpressionDescriptor(expression, options) {
+              this.expression = expression;
+              this.options = options;
+              this.expressionParts = [];
+              if (!this.options.locale && ExpressionDescriptor.defaultLocale) {
+                this.options.locale = ExpressionDescriptor.defaultLocale;
+              }
+              if (!ExpressionDescriptor.locales[this.options.locale]) {
+                var fallBackLocale = Object.keys(ExpressionDescriptor.locales)[0];
+                console.warn("Locale '".concat(this.options.locale, "' could not be found; falling back to '").concat(fallBackLocale, "'."));
+                this.options.locale = fallBackLocale;
+              }
+              this.i18n = ExpressionDescriptor.locales[this.options.locale];
+              if (options.use24HourTimeFormat === undefined) {
+                options.use24HourTimeFormat = this.i18n.use24HourTimeFormatByDefault();
+              }
+            }
+            Object.defineProperty(ExpressionDescriptor, "toString", { value: function(expression, _a) {
+              var _b = _a === undefined ? {} : _a, _c = _b.throwExceptionOnParseError, throwExceptionOnParseError = _c === undefined ? true : _c, _d = _b.verbose, verbose = _d === undefined ? false : _d, _e = _b.dayOfWeekStartIndexZero, dayOfWeekStartIndexZero = _e === undefined ? true : _e, _f = _b.monthStartIndexZero, monthStartIndexZero = _f === undefined ? false : _f, { use24HourTimeFormat, trimHoursLeadingZero: _g } = _b, trimHoursLeadingZero = _g === undefined ? false : _g, _h = _b.locale, locale = _h === undefined ? null : _h, _j = _b.logicalAndDayFields, logicalAndDayFields = _j === undefined ? false : _j;
+              var options = {
+                throwExceptionOnParseError,
+                verbose,
+                dayOfWeekStartIndexZero,
+                monthStartIndexZero,
+                use24HourTimeFormat,
+                trimHoursLeadingZero,
+                locale,
+                logicalAndDayFields
+              };
+              return new ExpressionDescriptor(expression, options).getFullDescription();
+            } });
+            ExpressionDescriptor.initialize = function(localesLoader, defaultLocale) {
+              if (defaultLocale === undefined) {
+                defaultLocale = "en";
+              }
+              ExpressionDescriptor.specialCharacters = ["/", "-", ",", "*"];
+              ExpressionDescriptor.defaultLocale = defaultLocale;
+              localesLoader.load(ExpressionDescriptor.locales);
+            };
+            ExpressionDescriptor.prototype.getFullDescription = function() {
+              var _a, _b;
+              var description = "";
+              try {
+                var parser = new cronParser_1.CronParser(this.expression, this.options.dayOfWeekStartIndexZero, this.options.monthStartIndexZero, this.options.logicalAndDayFields);
+                this.expressionParts = parser.parse();
+                if (this.expressionParts[0] === "@reboot") {
+                  return ((_b = (_a = this.i18n).atReboot) === null || _b === undefined ? undefined : _b.call(_a)) || english.atReboot();
+                }
+                var timeSegment = this.getTimeOfDayDescription();
+                var dayOfMonthDesc = this.getDayOfMonthDescription();
+                var monthDesc = this.getMonthDescription();
+                var dayOfWeekDesc = this.getDayOfWeekDescription();
+                var yearDesc = this.getYearDescription();
+                description += timeSegment + dayOfMonthDesc + dayOfWeekDesc + monthDesc + yearDesc;
+                description = this.transformVerbosity(description, !!this.options.verbose);
+                description = description.charAt(0).toLocaleUpperCase() + description.substring(1);
+              } catch (ex) {
+                if (!this.options.throwExceptionOnParseError) {
+                  description = this.i18n.anErrorOccuredWhenGeneratingTheExpressionD();
+                } else {
+                  throw "".concat(ex);
+                }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getTimeOfDayDescription = function() {
+              var secondsExpression = this.expressionParts[0];
+              var minuteExpression = this.expressionParts[1];
+              var hourExpression = this.expressionParts[2];
+              var description = "";
+              if (!stringUtilities_1.StringUtilities.containsAny(minuteExpression, ExpressionDescriptor.specialCharacters) && !stringUtilities_1.StringUtilities.containsAny(hourExpression, ExpressionDescriptor.specialCharacters) && !stringUtilities_1.StringUtilities.containsAny(secondsExpression, ExpressionDescriptor.specialCharacters)) {
+                description += this.i18n.atSpace() + this.formatTime(hourExpression, minuteExpression, secondsExpression);
+              } else if (!secondsExpression && minuteExpression.indexOf("-") > -1 && !(minuteExpression.indexOf(",") > -1) && !(minuteExpression.indexOf("/") > -1) && !stringUtilities_1.StringUtilities.containsAny(hourExpression, ExpressionDescriptor.specialCharacters) && parseInt(minuteExpression.split("-")[0]) <= parseInt(minuteExpression.split("-")[1])) {
+                var minuteParts = minuteExpression.split("-");
+                description += stringUtilities_1.StringUtilities.format(this.i18n.everyMinuteBetweenX0AndX1(), this.formatTime(hourExpression, minuteParts[0], ""), this.formatTime(hourExpression, minuteParts[1], ""));
+              } else if (!secondsExpression && hourExpression.indexOf(",") > -1 && hourExpression.indexOf("-") == -1 && hourExpression.indexOf("/") == -1 && !stringUtilities_1.StringUtilities.containsAny(minuteExpression, ExpressionDescriptor.specialCharacters)) {
+                var hourParts = hourExpression.split(",");
+                description += this.i18n.at();
+                for (var i = 0;i < hourParts.length; i++) {
+                  if (description) {
+                    description += " ";
+                  }
+                  description += this.formatTime(hourParts[i], minuteExpression, "");
+                  if (i < hourParts.length - 2) {
+                    description += ",";
+                  }
+                  if (i == hourParts.length - 2) {
+                    description += this.i18n.spaceAnd();
+                  }
+                }
+              } else {
+                var secondsDescription = this.getSecondsDescription();
+                var minutesDescription = this.getMinutesDescription();
+                var hoursDescription = this.getHoursDescription();
+                description += secondsDescription;
+                if (description && minutesDescription) {
+                  description += ", ";
+                }
+                description += minutesDescription;
+                if (minutesDescription === hoursDescription) {
+                  return description;
+                }
+                if (description && hoursDescription) {
+                  description += ", ";
+                }
+                description += hoursDescription;
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getSecondsDescription = function() {
+              var _this = this;
+              return this.getSegmentDescription(this.expressionParts[0], {
+                all: this.i18n.everySecond(),
+                single: function(s) {
+                  return s;
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.everyX0Seconds(s), s);
+                },
+                range: function() {
+                  return _this.i18n.secondsX0ThroughX1PastTheMinute();
+                },
+                format: function(s) {
+                  var _a, _b;
+                  return parseInt(s) < 20 ? _this.i18n.atX0SecondsPastTheMinute(s) : ((_b = (_a = _this.i18n).atX0SecondsPastTheMinuteGt20) === null || _b === undefined ? undefined : _b.call(_a, s)) || _this.i18n.atX0SecondsPastTheMinute(s);
+                },
+                bounds: { min: 0, max: 59 }
+              });
+            };
+            ExpressionDescriptor.prototype.getMinutesDescription = function() {
+              var _this = this;
+              var secondsExpression = this.expressionParts[0];
+              var minuteExpression = this.expressionParts[1];
+              var hourExpression = this.expressionParts[2];
+              return this.getSegmentDescription(this.expressionParts[1], {
+                all: this.i18n.everyMinute(),
+                single: function(s) {
+                  return s;
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.everyX0Minutes(s), s);
+                },
+                range: function() {
+                  return _this.i18n.minutesX0ThroughX1PastTheHour();
+                },
+                format: function(s) {
+                  var _a, _b, _c, _d;
+                  return minuteExpression == "0" && hourExpression.indexOf("/") == -1 && secondsExpression == "" ? _this.i18n.everyHour() : s == "0" ? ((_b = (_a = _this.i18n).onTheHour) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.atX0MinutesPastTheHour(s) : parseInt(s) < 20 ? _this.i18n.atX0MinutesPastTheHour(s) : ((_d = (_c = _this.i18n).atX0MinutesPastTheHourGt20) === null || _d === undefined ? undefined : _d.call(_c, s)) || _this.i18n.atX0MinutesPastTheHour(s);
+                },
+                bounds: { min: 0, max: 59 }
+              });
+            };
+            ExpressionDescriptor.prototype.getHoursDescription = function() {
+              var _this = this;
+              return this.getSegmentDescription(this.expressionParts[2], {
+                all: this.i18n.everyHour(),
+                single: function(s, form) {
+                  return _this.formatTime(s, form === 2 && _this.expressionParts[1] !== "0" ? "59" : "0", "");
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.everyX0Hours(s), s);
+                },
+                range: function() {
+                  return _this.i18n.betweenX0AndX1();
+                },
+                format: function(s) {
+                  return _this.i18n.atX0(s);
+                },
+                bounds: { min: 0, max: 23 }
+              });
+            };
+            ExpressionDescriptor.prototype.getDayOfWeekDescription = function(dayOfWeekExpression, isFirstClause) {
+              var _this = this;
+              if (dayOfWeekExpression === undefined) {
+                dayOfWeekExpression = this.expressionParts[5];
+              }
+              if (isFirstClause === undefined) {
+                isFirstClause = true;
+              }
+              var daysOfWeekNames = this.i18n.daysOfTheWeek();
+              var description = null;
+              if (dayOfWeekExpression == "*") {
+                description = "";
+              } else {
+                var dayOfWeekItems = dayOfWeekExpression.split(",");
+                var describeSeparately = function(items, otherItems) {
+                  var _a, _b;
+                  return ((_a = _this.getDayOfWeekDescription(items.join(","), isFirstClause)) !== null && _a !== undefined ? _a : "") + "".concat(_this.i18n.spaceAnd(), " ") + ExpressionDescriptor.removeLeadingComma((_b = _this.getDayOfWeekDescription(otherItems.join(","), false)) !== null && _b !== undefined ? _b : "");
+                };
+                var nthOrLastItems = dayOfWeekItems.filter(function(s) {
+                  return /[#L]/.test(s);
+                });
+                var plainItems = dayOfWeekItems.filter(function(s) {
+                  return !/[#L]/.test(s);
+                });
+                if (plainItems.length > 0 && nthOrLastItems.some(function(s) {
+                  return s.indexOf("#") > -1;
+                })) {
+                  return describeSeparately(plainItems, nthOrLastItems);
+                }
+                var lastItems = dayOfWeekItems.filter(function(s) {
+                  return s.indexOf("L") > -1;
+                });
+                var otherItems = dayOfWeekItems.filter(function(s) {
+                  return s.indexOf("L") === -1;
+                });
+                if (lastItems.length > 0 && otherItems.length > 0) {
+                  return describeSeparately(otherItems, lastItems);
+                }
+                var startsWithAnd_1 = this.expressionParts[3] != "*" && !this.options.logicalAndDayFields && dayOfWeekExpression.indexOf(",") == -1;
+                var stepSegments = dayOfWeekExpression.split("/");
+                var hasStep_1 = stepSegments.length > 1 && parseInt(stepSegments[1]) != 1;
+                var andPrefix_1 = this.getAndPrefix();
+                var isListWithStep = dayOfWeekItems.length > 1 && dayOfWeekExpression.indexOf("/") > -1;
+                var andWord_1 = andPrefix_1 ? ExpressionDescriptor.removeLeadingComma(andPrefix_1).trim() : "";
+                var dayWithAnd_1 = ExpressionDescriptor.removeLeadingComma(this.i18n.commaAndOnX0()).replace(/^\s+/, "");
+                var dropsDayAnd_1 = isListWithStep && this.expressionParts[3] != "*" && !this.options.logicalAndDayFields && !!andWord_1 && dayWithAnd_1.indexOf(andWord_1 + " ") == 0;
+                var nthOrLastAndPrefix_1 = isFirstClause && this.expressionParts[3] != "*" && !this.options.logicalAndDayFields ? andPrefix_1 : null;
+                var withNthOrLastAnd_1 = function(format) {
+                  return nthOrLastAndPrefix_1 ? nthOrLastAndPrefix_1 + ExpressionDescriptor.removeLeadingComma(format) : format;
+                };
+                description = this.getSegmentDescription(dayOfWeekExpression, {
+                  all: this.i18n.commaEveryDay(),
+                  single: function(s, form) {
+                    var exp = s;
+                    if (s.indexOf("#") > -1) {
+                      exp = s.substring(0, s.indexOf("#"));
+                    } else if (s.indexOf("L") > -1) {
+                      exp = exp.replace("L", "");
+                    }
+                    var parsedExp = parseInt(exp);
+                    var description = _this.i18n.daysOfTheWeekInCase ? _this.i18n.daysOfTheWeekInCase(form)[parsedExp] : daysOfWeekNames[parsedExp];
+                    if (s.indexOf("#") > -1) {
+                      var dayOfWeekOfMonthNumber = parseInt(s.substring(s.indexOf("#") + 1));
+                      var dayOfWeekNumber = s.substring(0, s.indexOf("#"));
+                      var ordinal = ExpressionDescriptor.ordinals[dayOfWeekOfMonthNumber - 1];
+                      description = _this.i18n[ordinal](dayOfWeekNumber) + " " + description;
+                    }
+                    return description;
+                  },
+                  increment: function(s) {
+                    if (parseInt(s) == 1) {
+                      return "";
+                    }
+                    var format = _this.i18n.commaEveryX0DaysOfTheWeek(s);
+                    return stringUtilities_1.StringUtilities.format(startsWithAnd_1 && andPrefix_1 ? andPrefix_1 + ExpressionDescriptor.removeLeadingComma(format) : format, s);
+                  },
+                  range: function(s) {
+                    var beginFrom = s.substring(0, s.indexOf("-"));
+                    return startsWithAnd_1 && (!hasStep_1 || !andPrefix_1) ? _this.i18n.commaAndX0ThroughX1(beginFrom) : _this.i18n.commaX0ThroughX1(beginFrom);
+                  },
+                  format: function(s) {
+                    var format = null;
+                    if (s.indexOf("#") > -1) {
+                      var dayOfWeekOfMonthNumber = s.substring(s.indexOf("#") + 1);
+                      var dayOfWeek = s.substring(0, s.indexOf("#"));
+                      format = withNthOrLastAnd_1(_this.i18n.commaOnThe(dayOfWeekOfMonthNumber, dayOfWeek).trim() + _this.i18n.spaceX0OfTheMonth());
+                    } else if (s.indexOf("L") > -1) {
+                      format = withNthOrLastAnd_1(_this.i18n.commaOnTheLastX0OfTheMonth(s.split(",")[0].replace("L", "")));
+                    } else {
+                      var domSpecified = _this.expressionParts[3] != "*";
+                      if (!domSpecified) {
+                        format = _this.i18n.commaOnlyOnX0(s);
+                      } else if (_this.options.logicalAndDayFields) {
+                        format = _this.i18n.commaOnlyOnX0(s);
+                      } else if (dropsDayAnd_1) {
+                        format = dayWithAnd_1.substring(andWord_1.length).replace(/^\s+/, "");
+                      } else {
+                        format = _this.i18n.commaAndOnX0();
+                      }
+                    }
+                    return format;
+                  }
+                });
+                var firstItem = dayOfWeekItems[0];
+                if (isListWithStep && andPrefix_1 && description && this.expressionParts[3] != "*" && !this.options.logicalAndDayFields && (firstItem.indexOf("/") > -1 || firstItem.indexOf("-") > -1 || dropsDayAnd_1)) {
+                  description = andPrefix_1 + ExpressionDescriptor.removeLeadingComma(description);
+                }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getMonthDescription = function() {
+              var _this = this;
+              var monthNames = this.i18n.monthsOfTheYear();
+              return this.getSegmentDescription(this.expressionParts[4], {
+                all: "",
+                single: function(s, form) {
+                  return form && _this.i18n.monthsOfTheYearInCase ? _this.i18n.monthsOfTheYearInCase(form)[parseInt(s) - 1] : monthNames[parseInt(s) - 1];
+                },
+                increment: function(s) {
+                  return parseInt(s) == 1 ? "" : stringUtilities_1.StringUtilities.format(_this.i18n.commaEveryX0Months(s), s);
+                },
+                range: function() {
+                  var _a, _b;
+                  return ((_b = (_a = _this.i18n).commaMonthX0ThroughMonthX1) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.commaX0ThroughX1();
+                },
+                format: function(s) {
+                  return _this.i18n.commaOnlyInMonthX0 ? _this.i18n.commaOnlyInMonthX0() : _this.i18n.commaOnlyInX0(s);
+                }
+              });
+            };
+            ExpressionDescriptor.prototype.getAndPrefix = function() {
+              var plain = this.i18n.commaX0ThroughX1();
+              var withAnd = this.i18n.commaAndX0ThroughX1();
+              var body = ExpressionDescriptor.removeLeadingComma(plain);
+              if (withAnd == plain || withAnd.length <= body.length || withAnd.slice(-body.length) != body) {
+                return null;
+              }
+              return withAnd.slice(0, -body.length);
+            };
+            ExpressionDescriptor.removeLeadingComma = function(description) {
+              return description.replace(/^[,،，、] ?/, "");
+            };
+            ExpressionDescriptor.hasLeadingComma = function(description) {
+              return /^[,،，、]/.test(description);
+            };
+            ExpressionDescriptor.prototype.getDayOfMonthDescription = function(dayOfMonthExpression) {
+              var _this = this;
+              var _a, _b, _c, _d, _e, _f;
+              if (dayOfMonthExpression === undefined) {
+                dayOfMonthExpression = this.expressionParts[3];
+              }
+              var description = null;
+              var expression = dayOfMonthExpression;
+              var dayOfMonthItems = expression.split(",");
+              if (dayOfMonthItems.length > 1) {
+                var hasStep_2 = dayOfMonthItems.some(function(s) {
+                  return s.indexOf("/") > -1;
+                });
+                var isLastDayOffset_1 = function(s) {
+                  return s == "L" && !hasStep_2 || /^L-\d{1,2}$/.test(s);
+                };
+                var lastDayOffsetItems = dayOfMonthItems.filter(function(s) {
+                  return isLastDayOffset_1(s);
+                }).sort(function(a, b) {
+                  return Number(a != "L") - Number(b != "L");
+                });
+                var otherItems = dayOfMonthItems.filter(function(s) {
+                  return !isLastDayOffset_1(s);
+                }).sort(function(a, b) {
+                  return Number(a.indexOf("L") > -1) - Number(b.indexOf("L") > -1);
+                });
+                if (lastDayOffsetItems.length > 0) {
+                  var parts = (otherItems.length > 0 ? [otherItems.join(",")] : []).concat(lastDayOffsetItems);
+                  return parts.map(function(part) {
+                    var _a;
+                    return (_a = _this.getDayOfMonthDescription(part)) !== null && _a !== undefined ? _a : "";
+                  }).filter(function(partDescription) {
+                    return partDescription !== "";
+                  }).map(function(partDescription, i) {
+                    if (i === 0) {
+                      return partDescription;
+                    }
+                    return "".concat(_this.i18n.spaceAnd(), " ") + ExpressionDescriptor.removeLeadingComma(partDescription);
+                  }).join("");
+                }
+                expression = otherItems.join(",");
+              }
+              switch (expression) {
+                case "L":
+                  description = this.i18n.commaOnTheLastDayOfTheMonth();
+                  break;
+                case "WL":
+                case "LW":
+                  description = this.i18n.commaOnTheLastWeekdayOfTheMonth();
+                  break;
+                default:
+                  var weekDayNumberMatches = expression.match(/^(?:(\d{1,2})W|W(\d{1,2}))(?:([+-])(\d{1,2}))?$/);
+                  if (weekDayNumberMatches) {
+                    var dayNumber = parseInt(weekDayNumberMatches[1] || weekDayNumberMatches[2]);
+                    var dayString = dayNumber == 1 ? this.i18n.firstWeekday() : stringUtilities_1.StringUtilities.format(this.i18n.weekdayNearestDayX0(), dayNumber.toString());
+                    var offsetDays = weekDayNumberMatches[4];
+                    if (!offsetDays) {
+                      description = stringUtilities_1.StringUtilities.format(this.i18n.commaOnTheX0OfTheMonth(), dayString);
+                    } else if (weekDayNumberMatches[3] == "-") {
+                      description = stringUtilities_1.StringUtilities.format(((_b = (_a = this.i18n).commaDaysBeforeTheX0OfTheMonth) === null || _b === undefined ? undefined : _b.call(_a, offsetDays)) || english.commaDaysBeforeTheX0OfTheMonth(offsetDays), offsetDays, dayString);
+                    } else {
+                      description = stringUtilities_1.StringUtilities.format(((_d = (_c = this.i18n).commaDaysAfterTheX0OfTheMonth) === null || _d === undefined ? undefined : _d.call(_c, offsetDays)) || english.commaDaysAfterTheX0OfTheMonth(offsetDays), offsetDays, dayString);
+                    }
+                    break;
+                  } else {
+                    var lastDayOffSetMatches = expression.match(/L-(\d{1,2})(W?)/);
+                    if (lastDayOffSetMatches && lastDayOffSetMatches[2]) {
+                      var offSetDays = lastDayOffSetMatches[1];
+                      description = stringUtilities_1.StringUtilities.format(((_f = (_e = this.i18n).commaOnTheWeekdayNearestX0DaysBeforeTheLastDayOfTheMonth) === null || _f === undefined ? undefined : _f.call(_e, offSetDays)) || english.commaOnTheWeekdayNearestX0DaysBeforeTheLastDayOfTheMonth(offSetDays), offSetDays);
+                      break;
+                    } else if (lastDayOffSetMatches) {
+                      var offSetDays = lastDayOffSetMatches[1];
+                      description = stringUtilities_1.StringUtilities.format(this.i18n.commaDaysBeforeTheLastDayOfTheMonth(offSetDays), offSetDays);
+                      break;
+                    } else if (expression == "*" && this.expressionParts[5] != "*") {
+                      return "";
+                    } else {
+                      description = this.getSegmentDescription(expression, {
+                        all: this.i18n.commaEveryDay(),
+                        single: function(s) {
+                          return s == "L" ? _this.i18n.lastDay() : _this.i18n.dayX0 ? stringUtilities_1.StringUtilities.format(_this.i18n.dayX0(), s) : s;
+                        },
+                        increment: function(s) {
+                          return s == "1" ? _this.i18n.commaEveryDay() : _this.i18n.commaEveryX0Days(s);
+                        },
+                        range: function(s) {
+                          return _this.i18n.commaBetweenDayX0AndX1OfTheMonth(s);
+                        },
+                        listRange: function(s) {
+                          var _a, _b;
+                          return ((_b = (_a = _this.i18n).commaDayX0ThroughDayX1) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.commaX0ThroughX1(s);
+                        },
+                        format: function(s) {
+                          return s == "L" ? _this.i18n.commaOnTheLastDayOfTheMonth() : _this.i18n.commaOnDayX0OfTheMonth(s);
+                        }
+                      });
+                    }
+                    break;
+                  }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getYearDescription = function() {
+              var _this = this;
+              return this.getSegmentDescription(this.expressionParts[6], {
+                all: "",
+                single: function(s) {
+                  return /^\d+$/.test(s) ? new Date(parseInt(s), 1).getFullYear().toString() : s;
+                },
+                increment: function(s) {
+                  return stringUtilities_1.StringUtilities.format(_this.i18n.commaEveryX0Years(s), s);
+                },
+                range: function() {
+                  var _a, _b;
+                  return ((_b = (_a = _this.i18n).commaYearX0ThroughYearX1) === null || _b === undefined ? undefined : _b.call(_a)) || _this.i18n.commaX0ThroughX1();
+                },
+                format: function(s) {
+                  return _this.i18n.commaOnlyInYearX0 ? _this.i18n.commaOnlyInYearX0() : _this.i18n.commaOnlyInX0(s);
+                }
+              });
+            };
+            ExpressionDescriptor.prototype.getSegmentDescription = function(expression, describers) {
+              var _this = this;
+              var itemDescribers = __assign(__assign({}, describers), { bounds: undefined });
+              var description = null;
+              var doesExpressionContainIncrement = expression.indexOf("/") > -1;
+              var doesExpressionContainRange = expression.indexOf("-") > -1;
+              var doesExpressionContainMultipleValues = expression.indexOf(",") > -1;
+              if (!expression) {
+                description = "";
+              } else if (expression === "*") {
+                description = describers.all;
+              } else if (!doesExpressionContainIncrement && !doesExpressionContainRange && !doesExpressionContainMultipleValues) {
+                description = stringUtilities_1.StringUtilities.format(describers.format(expression), describers.single(expression));
+              } else if (doesExpressionContainMultipleValues) {
+                var segments = expression.split(",");
+                var descriptionContent = "";
+                var conjunction = this.i18n.spaceAnd();
+                for (var i = 0;i < segments.length; i++) {
+                  if (i > 0 && segments.length > 2) {
+                    descriptionContent += ",";
+                    if (i < segments.length - 1) {
+                      descriptionContent += " ";
+                    }
+                  }
+                  if (i > 0 && segments.length > 1 && (i == segments.length - 1 || segments.length == 2)) {
+                    descriptionContent += conjunction == "," && segments.length > 2 ? " " : "".concat(conjunction, " ");
+                  }
+                  if (segments[i].indexOf("/") > -1 || segments[i].indexOf("-") > -1) {
+                    var isBareRange = !doesExpressionContainIncrement && segments[i].indexOf("-") > -1 && segments[i].indexOf("/") == -1;
+                    var currentDescriptionContent = this.getSegmentDescription(segments[i], isBareRange ? __assign(__assign({}, itemDescribers), { range: describers.listRange || function(s) {
+                      return _this.i18n.commaX0ThroughX1(s);
+                    } }) : itemDescribers);
+                    if (isBareRange || i > 0) {
+                      currentDescriptionContent = ExpressionDescriptor.removeLeadingComma(currentDescriptionContent);
+                    }
+                    descriptionContent += currentDescriptionContent;
+                  } else if (!doesExpressionContainIncrement) {
+                    descriptionContent += describers.single(segments[i]);
+                  } else {
+                    var segmentDescription = this.getSegmentDescription(segments[i], itemDescribers);
+                    if (i > 0 && segmentDescription) {
+                      segmentDescription = ExpressionDescriptor.removeLeadingComma(segmentDescription);
+                    }
+                    descriptionContent += segmentDescription;
+                  }
+                }
+                if (!doesExpressionContainIncrement) {
+                  description = stringUtilities_1.StringUtilities.format(describers.format(expression), descriptionContent);
+                } else {
+                  description = descriptionContent;
+                }
+              } else if (doesExpressionContainIncrement) {
+                var segments = expression.split("/");
+                description = stringUtilities_1.StringUtilities.format(describers.increment(segments[1]), segments[1]);
+                if (segments[0].indexOf("-") > -1) {
+                  var rangeSegmentDescription = this.generateRangeSegmentDescription(segments[0], describers);
+                  if (!ExpressionDescriptor.hasLeadingComma(rangeSegmentDescription)) {
+                    description += ", ";
+                  }
+                  description += rangeSegmentDescription;
+                } else if (segments[0].indexOf("*") == -1) {
+                  var rangeItemDescription = stringUtilities_1.StringUtilities.format(describers.format(segments[0]), describers.single(segments[0]));
+                  rangeItemDescription = ExpressionDescriptor.removeLeadingComma(rangeItemDescription);
+                  description += stringUtilities_1.StringUtilities.format(this.i18n.commaStartingX0(), rangeItemDescription);
+                }
+                description += this.getWrappingIncrementDescription(expression, describers);
+              } else if (doesExpressionContainRange) {
+                description = this.generateRangeSegmentDescription(expression, describers);
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getWrappingIncrementDescription = function(expression, describers) {
+              var range = describers.bounds;
+              if (!this.options.verbose || !range) {
+                return "";
+              }
+              var _a = expression.split("/"), start = _a[0], stepValue = _a[1];
+              var step = parseInt(stepValue);
+              var length = range.max - range.min + 1;
+              var coversWholeField = start === "*";
+              var isUsableStep = Number.isInteger(step) && step > 1;
+              var dividesEvenly = isUsableStep && length % step === 0;
+              if (!coversWholeField || !isUsableStep || dividesEvenly) {
+                return "";
+              }
+              var values = [];
+              for (var value = range.min;value <= range.max; value += step) {
+                values.push(value);
+              }
+              if (values.length < 2) {
+                return "";
+              }
+              var valuesDescription = this.getSegmentDescription(values.join(","), __assign(__assign({}, describers), { bounds: undefined }));
+              return valuesDescription ? ", ".concat(valuesDescription) : "";
+            };
+            ExpressionDescriptor.prototype.generateRangeSegmentDescription = function(rangeExpression, describers) {
+              var rangeSegments = rangeExpression.split("-");
+              return stringUtilities_1.StringUtilities.format(describers.range(rangeExpression), describers.single(rangeSegments[0], 1), describers.single(rangeSegments[1], 2));
+            };
+            ExpressionDescriptor.prototype.formatTime = function(hourExpression, minuteExpression, secondExpression) {
+              var hour = parseInt(hourExpression);
+              var minute = parseInt(minuteExpression);
+              var period = "";
+              var setPeriodBeforeTime = false;
+              if (!this.options.use24HourTimeFormat) {
+                setPeriodBeforeTime = !!(this.i18n.setPeriodBeforeTime && this.i18n.setPeriodBeforeTime());
+                period = setPeriodBeforeTime ? "".concat(this.getPeriod(hour), " ") : " ".concat(this.getPeriod(hour));
+                if (hour > 12) {
+                  hour -= 12;
+                }
+                if (hour === 0) {
+                  hour = 12;
+                }
+              }
+              var second = "";
+              if (secondExpression) {
+                second = ":".concat(("00" + secondExpression).substring(secondExpression.length));
+              }
+              var hourStr = hour.toString();
+              var paddedHour = ("00" + hourStr).substring(hourStr.length);
+              var minuteStr = minute.toString();
+              var paddedMinute = ("00" + minuteStr).substring(minuteStr.length);
+              var displayHour = this.options.trimHoursLeadingZero ? hourStr : paddedHour;
+              return "".concat(setPeriodBeforeTime ? period : "").concat(displayHour, ":").concat(paddedMinute).concat(second).concat(!setPeriodBeforeTime ? period : "");
+            };
+            ExpressionDescriptor.prototype.transformVerbosity = function(description, useVerboseFormat) {
+              if (!useVerboseFormat) {
+                description = description.replace(new RegExp(", ".concat(this.i18n.everyMinute(), "(?!\\s*[\\p{L}\\p{N}])"), "gu"), "");
+                description = description.replace(new RegExp(", ".concat(this.i18n.everyHour(), "(?!\\s*[\\p{L}\\p{N}])"), "gu"), "");
+                description = description.replace(new RegExp("".concat(this.i18n.commaEveryDay(), "(?!\\s*[\\p{L}\\p{N}])"), "gu"), "");
+                description = description.replace(/\, ?$/, "");
+                if (this.i18n.conciseVerbosityReplacements) {
+                  for (var _i = 0, _a = Object.entries(this.i18n.conciseVerbosityReplacements());_i < _a.length; _i++) {
+                    var _b = _a[_i], key = _b[0], value = _b[1];
+                    description = description.replace(new RegExp(key, "g"), value);
+                  }
+                }
+              }
+              return description;
+            };
+            ExpressionDescriptor.prototype.getPeriod = function(hour) {
+              var _a, _b, _c, _d;
+              return hour >= 12 ? ((_b = (_a = this.i18n).pm) === null || _b === undefined ? undefined : _b.call(_a)) || english.pm() : ((_d = (_c = this.i18n).am) === null || _d === undefined ? undefined : _d.call(_c)) || english.am();
+            };
+            ExpressionDescriptor.locales = {};
+            ExpressionDescriptor.ordinals = ["first", "second", "third", "fourth", "fifth"];
+            return ExpressionDescriptor;
+          }();
+          exports2.ExpressionDescriptor = ExpressionDescriptor;
+        },
+        3747(__unused_webpack_module, exports2, __webpack_require__) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.enLocaleLoader = undefined;
+          var en_1 = __webpack_require__(9486);
+          var enLocaleLoader = function() {
+            function enLocaleLoader() {}
+            enLocaleLoader.prototype.load = function(availableLocales) {
+              availableLocales["en"] = new en_1.en;
+            };
+            return enLocaleLoader;
+          }();
+          exports2.enLocaleLoader = enLocaleLoader;
+        },
+        9486(__unused_webpack_module, exports2) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.en = undefined;
+          var isOne = function(s) {
+            return Number(s) === 1;
+          };
+          var en = function() {
+            function en() {}
+            en.prototype.use24HourTimeFormatByDefault = function() {
+              return false;
+            };
+            en.prototype.anErrorOccuredWhenGeneratingTheExpressionD = function() {
+              return "An error occurred when generating the expression description. Check the cron expression syntax.";
+            };
+            en.prototype.everyMinute = function() {
+              return "every minute";
+            };
+            en.prototype.everyHour = function() {
+              return "every hour";
+            };
+            en.prototype.atSpace = function() {
+              return "At ";
+            };
+            en.prototype.everyMinuteBetweenX0AndX1 = function() {
+              return "Every minute between %s and %s";
+            };
+            en.prototype.at = function() {
+              return "At";
+            };
+            en.prototype.spaceAnd = function() {
+              return " and";
+            };
+            en.prototype.everySecond = function() {
+              return "every second";
+            };
+            en.prototype.everyX0Seconds = function(s) {
+              return isOne(s) ? "every %s second" : "every %s seconds";
+            };
+            en.prototype.secondsX0ThroughX1PastTheMinute = function() {
+              return "seconds %s through %s past the minute";
+            };
+            en.prototype.atX0SecondsPastTheMinute = function(s) {
+              return isOne(s) ? "at %s second past the minute" : "at %s seconds past the minute";
+            };
+            en.prototype.everyX0Minutes = function(s) {
+              return isOne(s) ? "every %s minute" : "every %s minutes";
+            };
+            en.prototype.minutesX0ThroughX1PastTheHour = function() {
+              return "minutes %s through %s past the hour";
+            };
+            en.prototype.atX0MinutesPastTheHour = function(s) {
+              return isOne(s) ? "at %s minute past the hour" : "at %s minutes past the hour";
+            };
+            en.prototype.everyX0Hours = function(s) {
+              return isOne(s) ? "every %s hour" : "every %s hours";
+            };
+            en.prototype.betweenX0AndX1 = function() {
+              return "between %s and %s";
+            };
+            en.prototype.atX0 = function() {
+              return "at %s";
+            };
+            en.prototype.commaEveryDay = function() {
+              return ", every day";
+            };
+            en.prototype.commaEveryX0DaysOfTheWeek = function() {
+              return ", every %s days of the week";
+            };
+            en.prototype.commaX0ThroughX1 = function() {
+              return ", %s through %s";
+            };
+            en.prototype.commaAndX0ThroughX1 = function() {
+              return ", and %s through %s";
+            };
+            en.prototype.first = function() {
+              return "first";
+            };
+            en.prototype.second = function() {
+              return "second";
+            };
+            en.prototype.third = function() {
+              return "third";
+            };
+            en.prototype.fourth = function() {
+              return "fourth";
+            };
+            en.prototype.fifth = function() {
+              return "fifth";
+            };
+            en.prototype.commaOnThe = function() {
+              return ", on the ";
+            };
+            en.prototype.spaceX0OfTheMonth = function() {
+              return " %s of the month";
+            };
+            en.prototype.lastDay = function() {
+              return "the last day";
+            };
+            en.prototype.commaOnTheLastX0OfTheMonth = function() {
+              return ", on the last %s of the month";
+            };
+            en.prototype.commaOnlyOnX0 = function() {
+              return ", only on %s";
+            };
+            en.prototype.commaAndOnX0 = function() {
+              return ", and on %s";
+            };
+            en.prototype.commaEveryX0Months = function() {
+              return ", every %s months";
+            };
+            en.prototype.commaOnlyInX0 = function() {
+              return ", only in %s";
+            };
+            en.prototype.commaOnTheLastDayOfTheMonth = function() {
+              return ", on the last day of the month";
+            };
+            en.prototype.commaOnTheLastWeekdayOfTheMonth = function() {
+              return ", on the last weekday of the month";
+            };
+            en.prototype.commaDaysBeforeTheLastDayOfTheMonth = function(s) {
+              return isOne(s) ? ", %s day before the last day of the month" : ", %s days before the last day of the month";
+            };
+            en.prototype.commaOnTheWeekdayNearestX0DaysBeforeTheLastDayOfTheMonth = function(s) {
+              return isOne(s) ? ", on the weekday nearest %s day before the last day of the month" : ", on the weekday nearest %s days before the last day of the month";
+            };
+            en.prototype.firstWeekday = function() {
+              return "first weekday";
+            };
+            en.prototype.weekdayNearestDayX0 = function() {
+              return "weekday nearest day %s";
+            };
+            en.prototype.commaOnTheX0OfTheMonth = function() {
+              return ", on the %s of the month";
+            };
+            en.prototype.commaDaysBeforeTheX0OfTheMonth = function(s) {
+              return isOne(s) ? ", %s day before the %s of the month" : ", %s days before the %s of the month";
+            };
+            en.prototype.commaDaysAfterTheX0OfTheMonth = function(s) {
+              return isOne(s) ? ", %s day after the %s of the month" : ", %s days after the %s of the month";
+            };
+            en.prototype.commaEveryX0Days = function() {
+              return ", every %s days in a month";
+            };
+            en.prototype.commaBetweenDayX0AndX1OfTheMonth = function() {
+              return ", between day %s and %s of the month";
+            };
+            en.prototype.commaOnDayX0OfTheMonth = function() {
+              return ", on day %s of the month";
+            };
+            en.prototype.commaEveryHour = function() {
+              return ", every hour";
+            };
+            en.prototype.commaEveryX0Years = function(s) {
+              return isOne(s) ? ", every %s year" : ", every %s years";
+            };
+            en.prototype.commaStartingX0 = function() {
+              return ", starting %s";
+            };
+            en.prototype.daysOfTheWeek = function() {
+              return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+            };
+            en.prototype.monthsOfTheYear = function() {
+              return [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December"
+              ];
+            };
+            en.prototype.am = function() {
+              return "AM";
+            };
+            en.prototype.pm = function() {
+              return "PM";
+            };
+            en.prototype.atReboot = function() {
+              return "Run once, at startup";
+            };
+            en.prototype.onTheHour = function() {
+              return "on the hour";
+            };
+            return en;
+          }();
+          exports2.en = en;
+        },
+        9515(__unused_webpack_module, exports2) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          function assert(value, message) {
+            if (!value) {
+              throw new Error(message);
+            }
+          }
+          function rangeValues(part) {
+            var values = [];
+            if (!isNaN(parseInt(part, 10))) {
+              values.push(parseInt(part, 10));
+              var range = part.match(/^\d+-(-?\d+)/);
+              if (range) {
+                values.push(parseInt(range[1], 10));
+              }
+            }
+            return values;
+          }
+          function assertInRange(parse, min, max, message) {
+            for (var _i = 0, _a = parse.split(",");_i < _a.length; _i++) {
+              var part = _a[_i];
+              for (var _b = 0, _c = rangeValues(part);_b < _c.length; _b++) {
+                var value = _c[_b];
+                assert(value >= min && value <= max, message);
+              }
+            }
+          }
+          var RangeValidator = function() {
+            function RangeValidator() {}
+            RangeValidator.stepRange = function(parse) {
+              for (var _i = 0, _a = parse.split(",");_i < _a.length; _i++) {
+                var part = _a[_i];
+                var step = part.split("/")[1];
+                assert(step === undefined || !/^0+$/.test(step), "step value must be greater than 0");
+              }
+            };
+            RangeValidator.secondRange = function(parse) {
+              assertInRange(parse, 0, 59, "seconds part must be >= 0 and <= 59");
+            };
+            RangeValidator.minuteRange = function(parse) {
+              assertInRange(parse, 0, 59, "minutes part must be >= 0 and <= 59");
+            };
+            RangeValidator.hourRange = function(parse) {
+              assertInRange(parse, 0, 23, "hours part must be >= 0 and <= 23");
+            };
+            RangeValidator.dayOfMonthRange = function(parse) {
+              for (var _i = 0, _a = parse.match(/L-\d+/g) || [];_i < _a.length; _i++) {
+                var lastDayOffset = _a[_i];
+                assert(parseInt(lastDayOffset.substring(2), 10) <= 30, "DOM last day offset must be >= 0 and <= 30");
+              }
+              assertInRange(parse, 1, 31, "DOM part must be >= 1 and <= 31");
+            };
+            RangeValidator.monthRange = function(parse, monthStartIndexZero) {
+              assertInRange(parse, 1, 12, monthStartIndexZero ? "month part must be >= 0 and <= 11" : "month part must be >= 1 and <= 12");
+            };
+            RangeValidator.dayOfWeekRange = function(parse, dayOfWeekStartIndexZero) {
+              for (var _i = 0, _a = parse.split(",");_i < _a.length; _i++) {
+                var part = _a[_i];
+                if (part.indexOf("#") > -1) {
+                  var nthString = part.substring(part.indexOf("#") + 1);
+                  assert(/^[1-5]$/.test(nthString), "DOW nth weekday must be >= 1 and <= 5");
+                }
+              }
+              assertInRange(parse, 0, 6, dayOfWeekStartIndexZero ? "DOW part must be >= 0 and <= 6" : "DOW part must be >= 1 and <= 7");
+            };
+            return RangeValidator;
+          }();
+          exports2["default"] = RangeValidator;
+        },
+        1823(__unused_webpack_module, exports2) {
+          Object.defineProperty(exports2, "__esModule", { value: true });
+          exports2.StringUtilities = undefined;
+          var StringUtilities = function() {
+            function StringUtilities() {}
+            StringUtilities.format = function(template) {
+              var values = [];
+              for (var _i = 1;_i < arguments.length; _i++) {
+                values[_i - 1] = arguments[_i];
+              }
+              return template.replace(/%s/g, function(substring) {
+                var args = [];
+                for (var _i = 1;_i < arguments.length; _i++) {
+                  args[_i - 1] = arguments[_i];
+                }
+                return values.shift();
+              });
+            };
+            StringUtilities.containsAny = function(text, searchStrings) {
+              return searchStrings.some(function(c) {
+                return text.indexOf(c) > -1;
+              });
+            };
+            return StringUtilities;
+          }();
+          exports2.StringUtilities = StringUtilities;
+        }
+      };
+      var __webpack_module_cache__ = {};
+      function __webpack_require__(moduleId) {
+        var cachedModule = __webpack_module_cache__[moduleId];
+        if (cachedModule !== undefined) {
+          return cachedModule.exports;
+        }
+        var module2 = __webpack_module_cache__[moduleId] = {
+          exports: {}
+        };
+        __webpack_modules__[moduleId].call(module2.exports, module2, module2.exports, __webpack_require__);
+        return module2.exports;
+      }
+      var __webpack_exports__ = {};
+      (() => {
+        var exports2 = __webpack_exports__;
+        Object.defineProperty(exports2, "__esModule", { value: true });
+        var expressionDescriptor_1 = __webpack_require__(8333);
+        var enLocaleLoader_1 = __webpack_require__(3747);
+        expressionDescriptor_1.ExpressionDescriptor.initialize(new enLocaleLoader_1.enLocaleLoader);
+        exports2["default"] = expressionDescriptor_1.ExpressionDescriptor;
+        var cronstrue_toString = expressionDescriptor_1.ExpressionDescriptor.toString;
+        Object.defineProperty(exports2, "toString", { value: cronstrue_toString, enumerable: true });
+      })();
+      return __webpack_exports__;
+    })();
+  });
+});
+
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
@@ -5,6 +1298,7 @@ var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
+var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
 var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
@@ -42,6 +1336,16 @@ var FIXES = { outdated: "Update", setup: "Set up" };
 var harnessFixLabel = (harness) => harness.fix === undefined ? undefined : FIXES[harness.availability];
 
 // packages/state/src/start.ts
+var withTask = (draft, before, task) => {
+  const typed = (before === null ? draft : draft.replace(before.trimEnd(), "")).trim();
+  return typed === "" ? task : `${typed}
+
+${task}`;
+};
+var stillNames = (text, task) => {
+  const what = task.name.split(" ")[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![A-Za-z0-9-])${what}(?![A-Za-z0-9-])`).test(text);
+};
 var usable = (harness) => harnessProblem(harness.availability) === "";
 var chosenHarness = (harnesses, picked) => harnesses.find((h) => h.id === picked && usable(h)) ?? harnesses.find(usable) ?? null;
 var shortPath = (directory, home) => home !== "" && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory;
@@ -219,9 +1523,25 @@ var distinct = (groups) => {
 var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var withRemoteHelpers = (state) => {
+  const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
+  const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
+  const listed = new Map(state.sessions.map((s) => [sessionKey(s.session), s]));
+  return {
+    ...state,
+    sessions: state.sessions.map((s) => {
+      const by = s.session.remoteParent;
+      const starter = by && listed.get(sessionKey(by));
+      return starter && groupOfSession(starter) === groupOfSession(s) ? { ...s, parent: by.sessionId, parentEnvironmentId: by.environmentId } : s;
+    })
+  };
+};
 var projectGroups = (state) => {
   const listed = new Set(state.sessions.map((s) => sessionKey(s.session)));
-  const startedByListed = (s) => s.parent !== null && listed.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent }));
+  const startedByListed = (s) => {
+    const starter = starterOf(s);
+    return starter !== null && listed.has(sessionKey(starter));
+  };
   const sessionsOf = new Map;
   for (const s of state.sessions) {
     const key = `${s.session.environmentId}:${s.session.projectId}`;
@@ -256,7 +1576,10 @@ var leadingInHc = (state) => {
   const holding = new Set(state.sessions.filter(runningInHc).map((s) => sessionKey(s.session)));
   return {
     ...state,
-    sessions: state.sessions.map((s) => s.parent === null || holding.has(sessionKey({ environmentId: s.session.environmentId, sessionId: s.parent })) ? s : { ...s, parent: null })
+    sessions: state.sessions.map((s) => {
+      const starter = starterOf(s);
+      return starter === null || holding.has(sessionKey(starter)) ? s : { ...s, parent: null };
+    })
   };
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
@@ -421,6 +1744,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
+  openProjects: listSlot("vibest.open-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -435,10 +1759,14 @@ var SIGNAL = {
   openMenu: "vibest.open-menu",
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
+  archivePending: "vibest.archive-pending",
   projectSwitch: "vibest.project-switch",
   switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
-  hubPage: "vibest.hub-page"
+  hubPage: "vibest.hub-page",
+  hubItem: "vibest.hub-item",
+  panelIssue: "vibest.environment.panel-issue",
+  homeEnvironment: "vibest.environment.home-environment"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -478,6 +1806,7 @@ var viewState = {
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
   foldedMachines: kept(VIEW.foldedMachines),
+  openProjects: kept(VIEW.openProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -512,6 +1841,21 @@ var menuLabel = (text) => div3().flex_1().min_w(0).truncate().child(text);
 var menuHint = (t, text) => div3().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
 var selectButton = (t, id, name, open, content) => button(id, name).h(ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).flex_none().items_center().rounded(RADIUS).text_size(META).text_color(open ? t.foreground : t.muted).when(open, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().children(content).child(chevron(open));
 var menuPopover = (t, id, open, onOpenChange, trigger, width, items) => Popover.new(id).anchor("top_left").open(open).on_open_change(onOpenChange).trigger(trigger).when(open, (el) => el.content(menuSurface(t, v_flex2().w(width).rounded(RADIUS).border(1).border_color(t.border).shadow_md()).children(items)));
+
+// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
+import { focused, setShared as setShared2, shared as shared2, spaces } from "herdr";
+var SYNC_KEY = SIGNAL.projectTabsSync;
+var mainPage = () => {
+  const value = shared2(SIGNAL.starting);
+  if (!value)
+    return null;
+  const page = JSON.parse(String(value));
+  return page;
+};
+var heldConversation = () => {
+  const page = mainPage();
+  return page && "session" in page ? page : null;
+};
 
 // packages/state/src/project-mark.ts
 var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
@@ -567,21 +1911,14 @@ var FAVICONS = [
 // apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 import { appHome, exec } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/mark-style.ts
-import * as herdr from "herdr";
-var olderHerdrApp = herdr;
-var lettersOn = () => olderHerdrApp.layoutOptions?.().space_marks === "letter";
-
 // apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
 import { h_flex as h_flex3 } from "gpui-base";
 import { div as div4, image as image2 } from "gpui-kit";
-var TILE = 22;
+var TILE = 18;
+var LETTERS = 0.46;
 var BADGE = 10;
-var DOT = 9;
-var DOT_BOX = 14;
 var badged = (size, body, badge, ring, name) => div4().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div4().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
-var appTile = (mark, picture, badge, ring, name) => badged(TILE, picture === null ? tile(TILE, mark.color, div4().text_size(META).font_bold().text_color("#ffffff").child(mark.text)) : tile(TILE, "#ffffff", image2(picture).size(TILE - 2).rounded(tileRadius(TILE) - 1)), badge, ring, name);
-var markDot = (color, badge, ring, name) => badged(DOT_BOX, h_flex3().size_full().items_center().justify_center().child(div4().size(DOT).rounded(3).bg(color)), badge, ring, name);
+var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div4().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
 
 // apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 var ICONS2 = "cache/vibest-icons";
@@ -605,8 +1942,6 @@ class ProjectTiles {
     return directory === null ? null : this.favicons.get(directory) ?? null;
   }
   find(groups) {
-    if (!lettersOn())
-      return;
     for (const g of groups) {
       const directory = localDirectory(g);
       if (directory === null || this.favicons.has(directory))
@@ -621,17 +1956,68 @@ class ProjectTiles {
       });
     }
   }
-  tile(g, badge, ring, status) {
+  tile(g, badge, ring, status, size) {
     const choice = viewState.projectMarks.get()[g.key];
     const mark = chosenMark(g.label, choice);
-    if (!lettersOn())
-      return markDot(mark.color, badge, ring, status);
-    return appTile(mark, choice ? null : this.favicon(g), badge, ring, status);
+    return appTile(mark, choice ? null : this.favicon(g), badge, ring, status, size);
   }
 }
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces2 } from "herdr";
+import { hc, notify, openOverlay as openOverlay2, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces3 } from "herdr";
+
+// packages/state/src/automations.ts
+var import_cronstrue = __toESM(require_cronstrue(), 1);
+var UNITS = new Map([
+  ["ms", "millisecond"],
+  ["s", "second"],
+  ["m", "minute"],
+  ["h", "hour"],
+  ["d", "day"]
+]);
+var STATUS_TEXT = new Map([
+  ["active", "Active"],
+  ["paused", "Paused"],
+  ["done", "Done"]
+]);
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// packages/state/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
 
 // apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
 var MAIN = "main";
@@ -657,11 +2043,11 @@ var liveLayout = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
-import { openOverlay, setShared as setShared2, shared as shared2 } from "herdr";
+import { openOverlay, setShared as setShared3, shared as shared3 } from "herdr";
 var OPEN_MENU_KEY = SIGNAL.openMenu;
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
-import { setShared as setShared3, shared as shared3 } from "herdr";
+import { setShared as setShared4, shared as shared4 } from "herdr";
 var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
 
@@ -704,45 +2090,10 @@ var initial = {
 import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
-import { checking, panes, shared as shared6 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
-import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
-var SYNC_KEY = SIGNAL.projectTabsSync;
+import { checking, panes, shared as shared6, spaces as spaces2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
-
-// packages/state/src/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// packages/state/src/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome as appHome2, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/http-client.ts
@@ -941,12 +2292,21 @@ var ROUTES = routes({
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
+  "automation.create": ["POST", "/api/automation"],
   "automation.list": ["GET", "/api/automation"],
+  "automation.remove": ["DELETE", "/api/automation/:automationId"],
   "automation.pause": ["POST", "/api/automation/:automationId/pause"],
   "automation.resume": ["POST", "/api/automation/:automationId/resume"],
   "automation.runNow": ["POST", "/api/automation/:automationId/run-now"],
   "event.subscribe": ["GET", "/api/event"],
+  "experimental.session.form.list": ["GET", "/api/experimental/session/:sessionId/form"],
+  "experimental.session.form.reply": ["POST", "/api/experimental/session/:sessionId/form/:formId/reply"],
+  "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
+  "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
+  "experimental.usage.list": ["GET", "/api/experimental/usage"],
   "harness.list": ["GET", "/api/harness"],
+  "harness.models": ["GET", "/api/harness/:harness/model"],
+  "issue.create": ["POST", "/api/issue"],
   "issue.get": ["GET", "/api/issue/:issueId"],
   "issue.list": ["GET", "/api/issue"],
   "issue.update": ["PATCH", "/api/issue/:issueId"],
@@ -956,10 +2316,13 @@ var ROUTES = routes({
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
   "server.ping": ["GET", "/api/server/ping"],
+  "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
+  "session.handoff": ["POST", "/api/session/:sessionId/handoff"],
   "session.launch": ["POST", "/api/session/launch"],
   "session.list": ["GET", "/api/session"],
   "session.markSeen": ["POST", "/api/session/:sessionId/mark-seen"],
+  "session.send": ["POST", "/api/session/:sessionId/send"],
   "session.status": ["GET", "/api/session/status"],
   "session.stop": ["POST", "/api/session/:sessionId/stop"],
   "worktree.list": ["GET", "/api/worktree"]
@@ -1025,6 +2388,9 @@ var launch = async (projectId, payload, environmentId) => {
   const result = await call("session.launch", { payload, environmentId, projectId });
   return result === null ? null : { environmentId, sessionId: result.sessionId };
 };
+var linkIssue = async ({ issueId, projectId, environmentId }, session) => {
+  await call("issue.update", { params: { issueId }, payload: { addSessions: [session] }, projectId, environmentId });
+};
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -1039,7 +2405,7 @@ class SharedVibestState {
     const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
-      this.value = leadingInHc(viewOf(raw, CONNECTING));
+      this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
     return placed(this.value, sessionTerminals());
   }
@@ -1071,11 +2437,8 @@ class SharedVibestState {
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
 var startRequest = () => {
-  const value = shared6(SIGNAL.starting);
-  if (!value)
-    return null;
-  const request = JSON.parse(String(value));
-  return request;
+  const page = mainPage();
+  return page && "places" in page ? page : null;
 };
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
@@ -1089,19 +2452,23 @@ var VIEW_CHILD = new Map([
   ["space", "space-view"],
   ["hub", "hub-view"]
 ]);
-var setStart = (request) => setShared7(START, request ? JSON.stringify(request) : null);
+var setStart = (page) => setShared7(START, page ? JSON.stringify(page) : null);
 var chooseEnvironment = (environmentId) => {
   const request = startRequest();
   if (request)
     setStart({ ...request, environmentId, fresh: true, launched: null, attempt: undefined });
 };
-var startTop = async (request, harness, prompt) => {
+var takeStartTask = (request) => setStart({ ...request, task: undefined });
+var startTop = async (request, harness, prompt, issue) => {
   const place = startPlace(request);
   if (!place)
     return;
   const attempt = Math.random();
   setStart({ ...request, fresh: true, launched: null, attempt });
   const launched = await launch(place.projectId, { harness, runtime: "hc", focus: false, harnessSession: "new", ...prompt !== "" && { prompt } }, place.environmentId);
+  if (launched !== null && issue) {
+    linkIssue(issue, launched).catch(() => notify({ title: "Couldn't link the session to its issue", level: "error" }));
+  }
   const current = startRequest();
   if (launched !== null && current?.attempt === attempt && current.key === request.key && current.environmentId === launched.environmentId)
     setStart({ ...current, launched, attempt: undefined });
@@ -1171,6 +2538,7 @@ var MENU_WIDTH = 260;
 var SEND_ICON = 14;
 var INPUT_ROWS = 3;
 var INPUT_MAX_ROWS = 12;
+var SAY_STARTING_MS = 500;
 var placeName = (place) => place.label ?? "This machine";
 
 class Start extends View {
@@ -1184,7 +2552,9 @@ class Start extends View {
   menu;
   focusedFor;
   drafts;
+  begun;
   tiles;
+  heldSince;
   cx;
   init(_props, cx) {
     this.home = props()?.home === true;
@@ -1196,7 +2566,9 @@ class Start extends View {
     this.menu = null;
     this.focusedFor = null;
     this.drafts = new Map;
+    this.begun = new Map;
     this.tiles = new ProjectTiles(cx);
+    this.heldSince = null;
     this.cx = cx;
     if (checking2() || this.home)
       return;
@@ -1245,11 +2617,14 @@ class Start extends View {
     const prompt = firstPrompt(this.input.value());
     this.starting = harness.id;
     this.note = "";
-    const launching = startTop(request, harness.id, prompt);
+    const begun = this.begun.get(request.key);
+    const issue = begun && stillNames(prompt, begun) ? begun.issue : undefined;
+    const launching = startTop(request, harness.id, prompt, issue);
     cx.spawn(async (task) => {
       const started = await launching.then(() => true, () => false);
       if (started) {
         this.drafts.delete(request.key);
+        this.begun.delete(request.key);
         if (this.focusedFor === request.key)
           this.input.set_value("");
       } else
@@ -1292,6 +2667,13 @@ class Start extends View {
   sendButton(t, enabled) {
     return actionPill(t, "start-send", "Send", svg4("mods/vibest-start/arrow-up.svg").size(SEND_ICON), true, !enabled, (cx) => this.send(cx)).w(ROW_HEIGHT).px(0);
   }
+  waiting(t, since) {
+    if (this.heldSince !== since) {
+      this.heldSince = since;
+      this.cx.timer.after(SAY_STARTING_MS, (later) => later.notify());
+    }
+    return v_flex3().size_full().items_center().justify_center().bg(t.background).when(Date.now() - since >= SAY_STARTING_MS, (el) => el.child(div5().text_size(META).text_color(t.muted).child("Starting…")));
+  }
   render() {
     const t = themeColors();
     const request = startRequest();
@@ -1301,8 +2683,16 @@ class Start extends View {
       const group = groups.find((g) => g.key === key);
       return v_flex3().size_full().items_center().justify_center().gap(8).child(div5().text_size(TITLE).font_semibold().text_color(t.foreground).child(group?.label ?? "")).child(div5().text_size(META).text_color(t.muted).child("No conversation is running."));
     }
-    if (!checking2() && request && this.focusedFor !== request.key) {
-      const draft = switchDraft(this.drafts, this.focusedFor, this.input.value(), request.key);
+    const held = heldConversation();
+    if (held)
+      return this.waiting(t, held.since);
+    if (!checking2() && request && (this.focusedFor !== request.key || request.task)) {
+      let draft = this.focusedFor === request.key ? this.input.value() : switchDraft(this.drafts, this.focusedFor, this.input.value(), request.key);
+      if (request.task) {
+        draft = withTask(draft, this.begun.get(request.key)?.words ?? null, request.task.words);
+        this.begun.set(request.key, request.task);
+        takeStartTask(request);
+      }
       this.focusedFor = request.key;
       this.cx.spawn(async () => {
         if (this.input.value() !== draft)
