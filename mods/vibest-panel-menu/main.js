@@ -1399,7 +1399,7 @@ import { openOverlay, setShared, shared } from "herdr";
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var MODS_OUTDATED = "This layout doesn't match your Vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
@@ -1963,6 +1963,59 @@ var leadingInHc = (state) => {
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
+// packages/state/src/automations.ts
+var import_cronstrue = __toESM(require_cronstrue(), 1);
+var UNITS = new Map([
+  ["ms", "millisecond"],
+  ["s", "second"],
+  ["m", "minute"],
+  ["h", "hour"],
+  ["d", "day"]
+]);
+var STATUS_TEXT = new Map([
+  ["active", "Active"],
+  ["paused", "Paused"],
+  ["done", "Done"]
+]);
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// packages/state/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
 
@@ -2032,61 +2085,16 @@ var heldSession = (groups) => {
 };
 var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
-// packages/state/src/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// packages/state/src/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+// apps/vibest-herdr-app-layout/src/shared/start-places.ts
+var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
+var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
+  ...place,
+  projectId: project.project.projectId,
+  directory: project.project.directory
+}));
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
-
-// packages/state/src/automations.ts
-var import_cronstrue = __toESM(require_cronstrue(), 1);
-var UNITS = new Map([
-  ["ms", "millisecond"],
-  ["s", "second"],
-  ["m", "minute"],
-  ["h", "hour"],
-  ["d", "day"]
-]);
-var STATUS_TEXT = new Map([
-  ["active", "Active"],
-  ["paused", "Paused"],
-  ["done", "Done"]
-]);
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
-]);
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -2192,6 +2200,7 @@ var HEADERS = [
 // apps/vibest-herdr-app-layout/src/shared/vibest-api.ts
 var routes = (table) => table;
 var ROUTES = routes({
+  "agent.list": ["GET", "/api/agent"],
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
@@ -2249,13 +2258,16 @@ class SharedVibestState {
   issueList = [];
   repliesRaw = "";
   replyList = [];
-  get state() {
+  get listed() {
     const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
       this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
-    return placed(this.value, sessionTerminals());
+    return this.value;
+  }
+  get state() {
+    return placed(this.listed, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared5(HARNESSES) ?? "");
@@ -2290,12 +2302,6 @@ var startRequest = () => {
 };
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var projectPageKey = () => mainPage()?.key ?? projectHomeKey();
-var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
-var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
-  ...place,
-  projectId: project.project.projectId,
-  directory: project.project.directory
-}));
 var pagePlace = (groups) => {
   const start = startRequest();
   if (start)

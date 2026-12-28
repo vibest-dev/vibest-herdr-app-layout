@@ -1295,7 +1295,7 @@ var require_cronstrue = __commonJS(function(exports, module) {
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var MODS_OUTDATED = "This layout doesn't match your Vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var refusalNote = (tag) => tag === "ProtocolRejected" ? MODS_OUTDATED : REFUSED;
@@ -2085,7 +2085,7 @@ var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-topbar/index.ts
 import { div as div3, View } from "gpui-kit";
-import { checking as checking2, nextCommand, panes as panes3, setBadge, spaces as spaces4, window as window3 } from "herdr";
+import { checking as checking3, nextCommand, panes as panes3, setBadge, spaces as spaces5, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/hc-tabs.ts
 var leadingInHc = (state) => {
@@ -2455,270 +2455,6 @@ var lastSelection = (groups, recent, tabs) => {
   return { group, top: group.tops.find((s) => sessionTabKey(s.session) === activeKey) ?? mainSession(group.tops) };
 };
 
-// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
-import { focused, setShared as setShared3, shared as shared3, spaces } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/view-state.ts
-import { setShared as setShared2, shared as shared2 } from "herdr";
-var storedAt = (key) => {
-  const value = shared2(key);
-  if (Array.isArray(value))
-    return value.map(String);
-  return value === null || value === undefined ? null : String(value);
-};
-var kept = (slot) => {
-  let known = null;
-  return {
-    get: () => {
-      const stored = storedAt(slot.key);
-      if (known === null || known.stored !== stored)
-        known = { stored, value: slot.parse(stored) };
-      return known.value;
-    },
-    set: (value) => {
-      setShared2(slot.key, slot.serialize(value));
-    },
-    setIfChanged: (value) => {
-      const next = slot.serialize(value);
-      if (next !== storedAt(slot.key))
-        setShared2(slot.key, next);
-    }
-  };
-};
-var viewState = {
-  projectTabs: kept(VIEW.projectTabs),
-  panels: kept(VIEW.panels),
-  projectMarks: kept(VIEW.projectMarks),
-  machineKinds: kept(VIEW.machineKinds),
-  machineIcons: kept(VIEW.machineIcons),
-  hubCounts: kept(VIEW.hubCounts),
-  attention: kept(VIEW.attention),
-  hub: kept(VIEW.hub),
-  vibestdVersion: kept(VIEW.vibestdVersion),
-  foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
-  recentProjects: kept(VIEW.recentProjects),
-  recentPlaces: kept(VIEW.recentPlaces)
-};
-
-// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
-var SYNC_KEY = SIGNAL.projectTabsSync;
-var PENDING_MS = 1000;
-var EMPTY_SYNC = { pendingFullKey: null, pendingUntil: 0, observedFullKey: null };
-var fullKeyOf = (projectKey, tabKey) => `${projectKey}\x00${tabKey}`;
-var readSyncState = () => {
-  const raw = String(shared3(SYNC_KEY) ?? "");
-  if (raw === "")
-    return EMPTY_SYNC;
-  const parsed = JSON.parse(raw);
-  return {
-    pendingFullKey: parsed.pendingFullKey ? String(parsed.pendingFullKey) : null,
-    pendingUntil: Number(parsed.pendingUntil ?? 0),
-    observedFullKey: parsed.observedFullKey ? String(parsed.observedFullKey) : null
-  };
-};
-var writeSyncState = (next) => {
-  const raw = JSON.stringify(next);
-  if (String(shared3(SYNC_KEY) ?? "") !== raw)
-    setShared3(SYNC_KEY, raw);
-};
-var readProjectTabs = () => viewState.projectTabs.get();
-var writeProjectTabs = (next) => {
-  viewState.projectTabs.setIfChanged(next);
-};
-var sessionTabEntryFrom = (session) => ({
-  kind: "session",
-  environmentId: session.session.environmentId,
-  sessionId: session.session.sessionId,
-  title: session.session.title,
-  topLevel: session.parent === null,
-  running: runningInHc(session)
-});
-var recordActivatedProjectTab = (projectKey, entry) => {
-  if (!projectKey || !entry.topLevel)
-    return readProjectTabs();
-  const before = readProjectTabs();
-  const next = activateProjectTab(before, projectKey, entry);
-  const fullKey = fullKeyOf(projectKey, entryTabKey(entry));
-  if (!projectTabsEqual(before, next))
-    writeProjectTabs(next);
-  writeSyncState({ pendingFullKey: fullKey, pendingUntil: Date.now() + PENDING_MS, observedFullKey: fullKey });
-  return next;
-};
-var removeProjectTab = (projectKey, key) => {
-  const before = readProjectTabs();
-  const beforeList = projectTabList(before, projectKey);
-  const result = closeProjectTab(before, projectKey, key);
-  if (!projectTabsEqual(before, result.next))
-    writeProjectTabs(result.next);
-  if (result.focus !== null) {
-    const focusFullKey = fullKeyOf(projectKey, entryTabKey(result.focus));
-    writeSyncState({
-      pendingFullKey: focusFullKey,
-      pendingUntil: Date.now() + PENDING_MS,
-      observedFullKey: focusFullKey
-    });
-  } else if (beforeList.activeKey === key) {
-    writeSyncState({ pendingFullKey: null, pendingUntil: 0, observedFullKey: fullKeyOf(projectKey, key) });
-  }
-  return result;
-};
-var activeFocus = () => resolveActiveFocus(focused(), spaces());
-var mainPage = () => {
-  const value = shared3(SIGNAL.starting);
-  if (!value)
-    return null;
-  const page = JSON.parse(String(value));
-  return page;
-};
-var heldConversation = () => {
-  const page = mainPage();
-  return page && "session" in page ? page : null;
-};
-var heldSession = (groups) => {
-  const held = heldConversation();
-  const group = groups.find((g) => g.key === held?.key);
-  const session = group?.tops.find((s) => held && sameSession(s.session, held.session));
-  return group && session ? { kind: "session", group, session } : null;
-};
-var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
-var sessionInFront = (groups, sessions, allPanes) => heldSession(groups) ?? resolveSessionInFront(groups, sessions, allPanes, activeFocus());
-var sameSync = (a, b) => a.pendingFullKey === b.pendingFullKey && a.pendingUntil === b.pendingUntil && a.observedFullKey === b.observedFullKey;
-var liveProjectTabs = (input) => {
-  const liveSessions = [];
-  for (const group of input.groups) {
-    for (const session of group.sessions) {
-      liveSessions.push({
-        projectKey: group.key,
-        environmentId: session.session.environmentId,
-        sessionId: session.session.sessionId,
-        title: session.session.title,
-        isTop: session.parent === null,
-        running: runningInHc(session),
-        parentId: session.parent,
-        parentEnvironmentId: session.parentEnvironmentId
-      });
-    }
-  }
-  const { pendingEnvironments, downEnvironments } = input;
-  return pruneProjectTabs(readProjectTabs(), { sessions: liveSessions, pendingEnvironments, downEnvironments });
-};
-var syncProjectTabs = (input) => {
-  const now = Date.now();
-  const before = readProjectTabs();
-  let next = liveProjectTabs(input);
-  const syncBefore = readSyncState();
-  let syncNext = syncBefore;
-  const liveFocus = focusedVibestSession(input.groups, input.sessions, input.panes);
-  const ownedFocus = liveFocus !== null && liveFocus.session.parent !== null;
-  if (!input.pageActive && liveFocus !== null && !ownedFocus) {
-    const projectKey = liveFocus.group.key;
-    const entry = sessionTabEntryFrom(liveFocus.session);
-    const tabKey = entryTabKey(entry);
-    const liveFullKey = fullKeyOf(projectKey, tabKey);
-    const currentList = projectTabList(next, projectKey);
-    if (syncBefore.pendingFullKey !== null) {
-      if (liveFullKey === syncBefore.pendingFullKey) {
-        next = activateProjectTab(next, projectKey, entry);
-        syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: liveFullKey };
-      } else if (now >= syncBefore.pendingUntil) {
-        if (liveFullKey !== syncBefore.observedFullKey) {
-          next = activateProjectTab(next, projectKey, entry);
-          syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: liveFullKey };
-        } else {
-          syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: syncBefore.observedFullKey };
-        }
-      }
-    } else if (liveFullKey !== syncBefore.observedFullKey) {
-      next = activateProjectTab(next, projectKey, entry);
-      syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: liveFullKey };
-    } else if (currentList.activeKey !== tabKey && currentList.entries.some((item) => entryTabKey(item) === tabKey)) {
-      next = activateProjectTab(next, projectKey, entry);
-    }
-  }
-  if (!projectTabsEqual(before, next))
-    writeProjectTabs(next);
-  if (!sameSync(syncBefore, syncNext))
-    writeSyncState(syncNext);
-  return { tabs: next, focused: liveFocus };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
-import net from "net";
-import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/http-client.ts
-import { Buffer } from "buffer";
-var CRLF = [13, 10];
-var HEAD_END = [13, 10, 13, 10];
-var indexOf = (bytes, needle, from = 0) => {
-  for (let i = from;i + needle.length <= bytes.length; i++) {
-    if (needle.every((b, j) => bytes[i + j] === b))
-      return i;
-  }
-  return -1;
-};
-var joined = (parts) => {
-  const all = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
-  parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
-  return all;
-};
-var utf8 = (bytes) => Buffer.from(bytes.slice()).toString("utf8");
-var requestText = (path, { method = "GET", headers = {}, body }) => {
-  const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r
-`);
-  const length = body === undefined ? "" : `content-length: ${Buffer.from(body).length}\r
-`;
-  return `${method} ${path} HTTP/1.0\r
-connection: close\r
-${lines.join("")}${length}\r
-${body ?? ""}`;
-};
-var unchunked = (bytes) => {
-  const parts = [];
-  for (let at = 0;; ) {
-    const line = indexOf(bytes, CRLF, at);
-    const size = line < 0 ? 0 : parseInt(utf8(bytes.subarray(at, line)), 16);
-    if (!(size > 0))
-      return joined(parts);
-    parts.push(bytes.subarray(line + 2, line + 2 + size));
-    at = line + 2 + size + 2;
-  }
-};
-var responseOf = (bytes) => {
-  const end = indexOf(bytes, HEAD_END);
-  if (end < 0)
-    throw new Error("vibestd closed the connection before it answered");
-  const head = utf8(bytes.subarray(0, end));
-  const body = bytes.subarray(end + HEAD_END.length);
-  const chunked = /^transfer-encoding:\s*chunked\s*$/im.test(head);
-  return { status: Number(head.split(" ")[1]) || -1, text: utf8(chunked ? unchunked(body) : body) };
-};
-var httpClient = (connect) => {
-  const open = async (path, request = {}) => {
-    const socket = await connect();
-    try {
-      await socket.write(requestText(path, request));
-    } catch (error) {
-      socket.close();
-      throw error;
-    }
-    return socket;
-  };
-  const send = async (path, request = {}) => {
-    const socket = await open(path, request);
-    const read = [];
-    try {
-      for (let bytes = await socket.read();bytes !== null; bytes = await socket.read())
-        read.push(bytes);
-    } finally {
-      socket.close();
-    }
-    return responseOf(joined(read));
-  };
-  return { send, open };
-};
-
 // packages/state/src/automations.ts
 var import_cronstrue = __toESM(require_cronstrue(), 1);
 var UNITS = new Map([
@@ -2940,6 +2676,278 @@ var hubCounts = (hub, state) => ({
   automation: hub.automations.filter((a) => a.status === "active").length
 });
 
+// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
+import { focused, setShared as setShared3, shared as shared3, spaces } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/view-state.ts
+import { setShared as setShared2, shared as shared2 } from "herdr";
+var storedAt = (key) => {
+  const value = shared2(key);
+  if (Array.isArray(value))
+    return value.map(String);
+  return value === null || value === undefined ? null : String(value);
+};
+var kept = (slot) => {
+  let known = null;
+  return {
+    get: () => {
+      const stored = storedAt(slot.key);
+      if (known === null || known.stored !== stored)
+        known = { stored, value: slot.parse(stored) };
+      return known.value;
+    },
+    set: (value) => {
+      setShared2(slot.key, slot.serialize(value));
+    },
+    setIfChanged: (value) => {
+      const next = slot.serialize(value);
+      if (next !== storedAt(slot.key))
+        setShared2(slot.key, next);
+    }
+  };
+};
+var viewState = {
+  projectTabs: kept(VIEW.projectTabs),
+  panels: kept(VIEW.panels),
+  projectMarks: kept(VIEW.projectMarks),
+  machineKinds: kept(VIEW.machineKinds),
+  machineIcons: kept(VIEW.machineIcons),
+  hubCounts: kept(VIEW.hubCounts),
+  attention: kept(VIEW.attention),
+  hub: kept(VIEW.hub),
+  vibestdVersion: kept(VIEW.vibestdVersion),
+  foldedMachines: kept(VIEW.foldedMachines),
+  openProjects: kept(VIEW.openProjects),
+  recentProjects: kept(VIEW.recentProjects),
+  recentPlaces: kept(VIEW.recentPlaces)
+};
+
+// apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
+var SYNC_KEY = SIGNAL.projectTabsSync;
+var PENDING_MS = 1000;
+var EMPTY_SYNC = { pendingFullKey: null, pendingUntil: 0, observedFullKey: null };
+var fullKeyOf = (projectKey, tabKey) => `${projectKey}\x00${tabKey}`;
+var readSyncState = () => {
+  const raw = String(shared3(SYNC_KEY) ?? "");
+  if (raw === "")
+    return EMPTY_SYNC;
+  const parsed = JSON.parse(raw);
+  return {
+    pendingFullKey: parsed.pendingFullKey ? String(parsed.pendingFullKey) : null,
+    pendingUntil: Number(parsed.pendingUntil ?? 0),
+    observedFullKey: parsed.observedFullKey ? String(parsed.observedFullKey) : null
+  };
+};
+var writeSyncState = (next) => {
+  const raw = JSON.stringify(next);
+  if (String(shared3(SYNC_KEY) ?? "") !== raw)
+    setShared3(SYNC_KEY, raw);
+};
+var readProjectTabs = () => viewState.projectTabs.get();
+var writeProjectTabs = (next) => {
+  viewState.projectTabs.setIfChanged(next);
+};
+var sessionTabEntryFrom = (session) => ({
+  kind: "session",
+  environmentId: session.session.environmentId,
+  sessionId: session.session.sessionId,
+  title: session.session.title,
+  topLevel: session.parent === null,
+  running: runningInHc(session)
+});
+var recordActivatedProjectTab = (projectKey, entry) => {
+  if (!projectKey || !entry.topLevel)
+    return readProjectTabs();
+  const before = readProjectTabs();
+  const next = activateProjectTab(before, projectKey, entry);
+  const fullKey = fullKeyOf(projectKey, entryTabKey(entry));
+  if (!projectTabsEqual(before, next))
+    writeProjectTabs(next);
+  writeSyncState({ pendingFullKey: fullKey, pendingUntil: Date.now() + PENDING_MS, observedFullKey: fullKey });
+  return next;
+};
+var removeProjectTab = (projectKey, key) => {
+  const before = readProjectTabs();
+  const beforeList = projectTabList(before, projectKey);
+  const result = closeProjectTab(before, projectKey, key);
+  if (!projectTabsEqual(before, result.next))
+    writeProjectTabs(result.next);
+  if (result.focus !== null) {
+    const focusFullKey = fullKeyOf(projectKey, entryTabKey(result.focus));
+    writeSyncState({
+      pendingFullKey: focusFullKey,
+      pendingUntil: Date.now() + PENDING_MS,
+      observedFullKey: focusFullKey
+    });
+  } else if (beforeList.activeKey === key) {
+    writeSyncState({ pendingFullKey: null, pendingUntil: 0, observedFullKey: fullKeyOf(projectKey, key) });
+  }
+  return result;
+};
+var activeFocus = () => resolveActiveFocus(focused(), spaces());
+var mainPage = () => {
+  const value = shared3(SIGNAL.starting);
+  if (!value)
+    return null;
+  const page = JSON.parse(String(value));
+  return page;
+};
+var heldConversation = () => {
+  const page = mainPage();
+  return page && "session" in page ? page : null;
+};
+var heldSession = (groups) => {
+  const held = heldConversation();
+  const group = groups.find((g) => g.key === held?.key);
+  const session = group?.tops.find((s) => held && sameSession(s.session, held.session));
+  return group && session ? { kind: "session", group, session } : null;
+};
+var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
+var sessionInFront = (groups, sessions, allPanes) => heldSession(groups) ?? resolveSessionInFront(groups, sessions, allPanes, activeFocus());
+var sameSync = (a, b) => a.pendingFullKey === b.pendingFullKey && a.pendingUntil === b.pendingUntil && a.observedFullKey === b.observedFullKey;
+var liveProjectTabs = (input) => {
+  const liveSessions = [];
+  for (const group of input.groups) {
+    for (const session of group.sessions) {
+      liveSessions.push({
+        projectKey: group.key,
+        environmentId: session.session.environmentId,
+        sessionId: session.session.sessionId,
+        title: session.session.title,
+        isTop: session.parent === null,
+        running: runningInHc(session),
+        parentId: session.parent,
+        parentEnvironmentId: session.parentEnvironmentId
+      });
+    }
+  }
+  const { pendingEnvironments, downEnvironments } = input;
+  return pruneProjectTabs(readProjectTabs(), { sessions: liveSessions, pendingEnvironments, downEnvironments });
+};
+var syncProjectTabs = (input) => {
+  const now = Date.now();
+  const before = readProjectTabs();
+  let next = liveProjectTabs(input);
+  const syncBefore = readSyncState();
+  let syncNext = syncBefore;
+  const liveFocus = focusedVibestSession(input.groups, input.sessions, input.panes);
+  const ownedFocus = liveFocus !== null && liveFocus.session.parent !== null;
+  if (!input.pageActive && liveFocus !== null && !ownedFocus) {
+    const projectKey = liveFocus.group.key;
+    const entry = sessionTabEntryFrom(liveFocus.session);
+    const tabKey = entryTabKey(entry);
+    const liveFullKey = fullKeyOf(projectKey, tabKey);
+    const currentList = projectTabList(next, projectKey);
+    if (syncBefore.pendingFullKey !== null) {
+      if (liveFullKey === syncBefore.pendingFullKey) {
+        next = activateProjectTab(next, projectKey, entry);
+        syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: liveFullKey };
+      } else if (now >= syncBefore.pendingUntil) {
+        if (liveFullKey !== syncBefore.observedFullKey) {
+          next = activateProjectTab(next, projectKey, entry);
+          syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: liveFullKey };
+        } else {
+          syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: syncBefore.observedFullKey };
+        }
+      }
+    } else if (liveFullKey !== syncBefore.observedFullKey) {
+      next = activateProjectTab(next, projectKey, entry);
+      syncNext = { pendingFullKey: null, pendingUntil: 0, observedFullKey: liveFullKey };
+    } else if (currentList.activeKey !== tabKey && currentList.entries.some((item) => entryTabKey(item) === tabKey)) {
+      next = activateProjectTab(next, projectKey, entry);
+    }
+  }
+  if (!projectTabsEqual(before, next))
+    writeProjectTabs(next);
+  if (!sameSync(syncBefore, syncNext))
+    writeSyncState(syncNext);
+  return { tabs: next, focused: liveFocus };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/start-places.ts
+var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
+var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
+  ...place,
+  projectId: project.project.projectId,
+  directory: project.project.directory
+}));
+
+// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
+import net from "net";
+import { appHome, home, readTextFile, setShared as setShared4, shared as shared4, terminals } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/http-client.ts
+import { Buffer } from "buffer";
+var CRLF = [13, 10];
+var HEAD_END = [13, 10, 13, 10];
+var indexOf = (bytes, needle, from = 0) => {
+  for (let i = from;i + needle.length <= bytes.length; i++) {
+    if (needle.every((b, j) => bytes[i + j] === b))
+      return i;
+  }
+  return -1;
+};
+var joined = (parts) => {
+  const all = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
+  parts.reduce((at, part) => (all.set(part, at), at + part.length), 0);
+  return all;
+};
+var utf8 = (bytes) => Buffer.from(bytes.slice()).toString("utf8");
+var requestText = (path, { method = "GET", headers = {}, body }) => {
+  const lines = Object.entries(headers).map(([k, v]) => `${k}: ${v}\r
+`);
+  const length = body === undefined ? "" : `content-length: ${Buffer.from(body).length}\r
+`;
+  return `${method} ${path} HTTP/1.0\r
+connection: close\r
+${lines.join("")}${length}\r
+${body ?? ""}`;
+};
+var unchunked = (bytes) => {
+  const parts = [];
+  for (let at = 0;; ) {
+    const line = indexOf(bytes, CRLF, at);
+    const size = line < 0 ? 0 : parseInt(utf8(bytes.subarray(at, line)), 16);
+    if (!(size > 0))
+      return joined(parts);
+    parts.push(bytes.subarray(line + 2, line + 2 + size));
+    at = line + 2 + size + 2;
+  }
+};
+var responseOf = (bytes) => {
+  const end = indexOf(bytes, HEAD_END);
+  if (end < 0)
+    throw new Error("vibestd closed the connection before it answered");
+  const head = utf8(bytes.subarray(0, end));
+  const body = bytes.subarray(end + HEAD_END.length);
+  const chunked = /^transfer-encoding:\s*chunked\s*$/im.test(head);
+  return { status: Number(head.split(" ")[1]) || -1, text: utf8(chunked ? unchunked(body) : body) };
+};
+var httpClient = (connect) => {
+  const open = async (path, request = {}) => {
+    const socket = await connect();
+    try {
+      await socket.write(requestText(path, request));
+    } catch (error) {
+      socket.close();
+      throw error;
+    }
+    return socket;
+  };
+  const send = async (path, request = {}) => {
+    const socket = await open(path, request);
+    const read = [];
+    try {
+      for (let bytes = await socket.read();bytes !== null; bytes = await socket.read())
+        read.push(bytes);
+    } finally {
+      socket.close();
+    }
+    return responseOf(joined(read));
+  };
+  return { send, open };
+};
+
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
 class VibestdError extends Error {
   tag;
@@ -3061,6 +3069,7 @@ var bearer = (token) => `Bearer ${token}`;
 // apps/vibest-herdr-app-layout/src/shared/vibest-api.ts
 var routes = (table) => table;
 var ROUTES = routes({
+  "agent.list": ["GET", "/api/agent"],
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
@@ -3452,13 +3461,16 @@ class SharedVibestState {
   issueList = [];
   repliesRaw = "";
   replyList = [];
-  get state() {
+  get listed() {
     const raw = String(shared4(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
       this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
-    return placed(this.value, sessionTerminals());
+    return this.value;
+  }
+  get state() {
+    return placed(this.listed, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared4(HARNESSES) ?? "");
@@ -3496,14 +3508,9 @@ var startRequest = () => {
   const page = mainPage();
   return page && "places" in page ? page : null;
 };
+var hubPage = () => HUB_PAGES.find((page) => page === shared5(SIGNAL.hubPage)) ?? null;
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var projectPageKey = () => mainPage()?.key ?? projectHomeKey();
-var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
-var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
-  ...place,
-  projectId: project.project.projectId,
-  directory: project.project.directory
-}));
 var pagePlace = (groups) => {
   const start = startRequest();
   if (start)
@@ -3684,7 +3691,17 @@ var projectTerminals = (groups, spaces, panes) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, openOverlay as openOverlay2, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces3 } from "herdr";
+import {
+  checking as checking2,
+  hc,
+  notify,
+  openOverlay as openOverlay2,
+  panes as panes2,
+  run as run2,
+  setShared as setShared7,
+  shared as shared8,
+  spaces as spaces4
+} from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -3704,6 +3721,66 @@ var sessionName = (session, label) => {
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+import { machines, spaces as spaces3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/first-start.ts
+var vibestIs = ({ note, installed }) => {
+  if (note === "")
+    return "ready";
+  if (note === MODS_OUTDATED)
+    return "mismatched";
+  if (note !== NOT_CONNECTED)
+    return "waiting";
+  return installed === null ? "looking" : installed ? "stopped" : "missing";
+};
+var pageFor = (vibest, { middle, projects }) => {
+  if (middle === "terminal")
+    return null;
+  if (middle === "loading")
+    return "waiting";
+  if (vibest === "ready")
+    return middle === "page" ? null : projects === 0 ? "folder" : "last-project";
+  return vibest === "waiting" && middle === "page" ? null : vibest;
+};
+var popupFor = (vibest, { talked, usedBefore }) => {
+  if (vibest === "ready")
+    return talked === false;
+  return (vibest === "looking" || vibest === "stopped" || vibest === "missing") && !usedBefore;
+};
+var firstStart = (facts) => {
+  const vibest = vibestIs(facts);
+  const page = pageFor(vibest, facts);
+  return {
+    vibest,
+    popup: popupFor(vibest, facts),
+    page: facts.hub ? null : page,
+    pageBelowHub: facts.hub ? page : null
+  };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+var inTheMiddle = () => {
+  if (projectPageKey() !== null)
+    return "page";
+  if (spaces3().some((space) => space.active))
+    return "terminal";
+  return machines().some((machine) => machine.name === null && machine.layout === "loading") ? "loading" : "nothing";
+};
+var firstStartNow = ({ note, projects }, middle, known = {}) => firstStart({
+  note,
+  installed: known.installed ?? null,
+  talked: known.talked ?? null,
+  usedBefore: viewState.recentProjects.get().length > 0,
+  projects: projects.length,
+  middle,
+  hub: hubPage() !== null
+});
+var firstPageNow = () => {
+  const middle = inTheMiddle();
+  return middle === "terminal" ? null : firstStartNow(feed.listed, middle).page;
+};
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared as setShared6, shared as shared7 } from "herdr";
@@ -3765,14 +3842,18 @@ var syncProjectPage = (page, allSpaces) => {
 var VIEW_CHILD = new Map([
   ["project", "project-view"],
   ["space", "space-view"],
-  ["hub", "hub-view"]
+  ["hub", "hub-view"],
+  ["first", "first-view"]
 ]);
-var hubPage = () => HUB_PAGES.find((page) => page === shared8(SIGNAL.hubPage)) ?? null;
 var leaveHub = () => {
   if (hubPage() !== null)
     setShared7(SIGNAL.hubPage, null);
 };
-var viewMode = () => hubPage() === null ? viewBelowHub(projectPageKey(), spaces3()) : "hub";
+var viewMode = () => {
+  if (hubPage() !== null)
+    return "hub";
+  return !checking2() && firstPageNow() !== null ? "first" : viewBelowHub(projectPageKey(), spaces4());
+};
 var followView = () => {
   const child = VIEW_CHILD.get(viewMode());
   if (findNode(liveLayout(), WORKSPACE)?.active === child)
@@ -3789,7 +3870,7 @@ var holdConversation = (group, { environmentId, sessionId }) => setStart({
   key: group.key,
   session: { environmentId, sessionId },
   since: Date.now(),
-  originTab: activeTab(spaces3())
+  originTab: activeTab(spaces4())
 });
 var showStart = (request) => {
   clearPanelFocus();
@@ -3809,10 +3890,10 @@ var showProjectHome = (group, environmentId = group.members[0].environmentId) =>
 };
 var openTerminals = (groups) => {
   const shown = viewMode() === "project" && projectPageKey() === null;
-  return projectTerminals(groups, spaces3(), panes2()).map((t) => ({ ...t, active: t.active && shown }));
+  return projectTerminals(groups, spaces4(), panes2()).map((t) => ({ ...t, active: t.active && shown }));
 };
 var paneOf = (terminal) => panes2().find((p) => p.terminal === terminal);
-var spaceOfTab = (tab) => spaces3().find((s) => s.tabs.some((t) => t.id === tab));
+var spaceOfTab = (tab) => spaces4().find((s) => s.tabs.some((t) => t.id === tab));
 var placed2 = (pane, s, space = spaceOfTab(pane.tab)) => local(space?.id ?? "") === projectSpace(s.session.projectId) && local(pane.tab) === sessionTab(s);
 var place = (terminal, s) => {
   hc(["label", terminal, `herdr.space=${projectSpace(s.session.projectId)}`, `herdr.tab=${sessionTab(s)}`]).catch(() => {
@@ -3864,7 +3945,10 @@ var openTop = (group, top, cx) => {
   leaveFullPanel();
   showMain(top.address, group, top, cx);
 };
-var newTop = (group, fresh, environmentId = group.members[0].environmentId, task) => {
+var newTop = (group, fresh, environmentId = group.members[0].environmentId, task, behindPopup = false) => {
+  const panelKey = memberKeyOf(group.members[0]);
+  if (group.sessions.length === 0 && !(panelKey in viewState.panels.get()))
+    updatePanel({ active: "agents" }, panelKey);
   remember(group.key);
   showStart({
     key: group.key,
@@ -3873,12 +3957,13 @@ var newTop = (group, fresh, environmentId = group.members[0].environmentId, task
     places: startPlaces(group),
     environmentId,
     launched: null,
-    originTab: activeTab(spaces3()),
-    task
+    originTab: activeTab(spaces4()),
+    task,
+    opened: behindPopup ? undefined : Math.random()
   });
 };
 var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
-  const shown = projectPageKey() === null ? spaces3().find((s) => s.active) : undefined;
+  const shown = projectPageKey() === null ? spaces4().find((s) => s.active) : undefined;
   openMenu({
     mod: "vibest-new-menu",
     kind: "popup",
@@ -3987,7 +4072,7 @@ var selectTabIndex = (index, groups, sessions, cx) => {
       focusProjectTab(projectKey, entry, groups, sessions, cx);
     return;
   }
-  const space = spaces3().find((s) => s.active && !isProjectSpace(s.id));
+  const space = spaces4().find((s) => s.active && !isProjectSpace(s.id));
   const tab = space?.tabs[index - 1];
   if (tab) {
     showTabs();
@@ -3995,7 +4080,7 @@ var selectTabIndex = (index, groups, sessions, cx) => {
   }
 };
 var closeActiveTab = (groups, sessions, cx) => {
-  if (viewMode() === "hub")
+  if (viewMode() === "hub" || viewMode() === "first")
     return;
   if (viewMode() === "space") {
     run2("tab.close");
@@ -4237,7 +4322,7 @@ class Topbar extends View {
     this.shown = null;
     this.page = new ProjectPage;
     this.feed = new SharedVibestState;
-    if (checking2() || !isKeyCopy())
+    if (checking3() || !isKeyCopy())
       return;
     this.owner = startFeed(cx);
     cx.spawn(async (task) => {
@@ -4270,7 +4355,7 @@ class Topbar extends View {
     const sidebarHidden = Boolean(findNode(tree ?? undefined, "sidebar")?.hidden);
     const at = { x: sidebarHidden ? 16 : 264, y: 44 };
     const pageKey = projectPageKey();
-    if (viewBelowHub(pageKey, spaces4()) === "space")
+    if (viewBelowHub(pageKey, spaces5()) === "space")
       return openSpaceNewMenu(at);
     const live = this.feed.state;
     const groups = projectGroups2(live);
@@ -4290,7 +4375,7 @@ class Topbar extends View {
     }
   }
   showBadge() {
-    if (checking2())
+    if (checking3())
       return;
     const { attention } = viewState.hubCounts.get();
     if (attention === this.badge)
@@ -4307,12 +4392,12 @@ class Topbar extends View {
       return div3();
     }
     const tree = liveLayout();
-    const allSpaces = spaces4();
-    let page = checking2() ? null : syncProjectPage(this.page, allSpaces);
+    const allSpaces = spaces5();
+    let page = checking3() ? null : syncProjectPage(this.page, allSpaces);
     const allPanes = panes3();
     const live = this.feed.state;
     const groups = projectGroups2(live);
-    if (!checking2() && page === null && live.note === "") {
+    if (!checking3() && page === null && live.note === "") {
       const left = projectAfterLastTab(this.shown, groups, allSpaces);
       if (left && this.shown) {
         if (this.shown.session !== null)
@@ -4322,7 +4407,7 @@ class Topbar extends View {
         page = syncProjectPage(this.page, allSpaces);
       }
     }
-    const synced = checking2() ? { tabs: readProjectTabs(), focused: null } : syncProjectTabs({
+    const synced = checking3() ? { tabs: readProjectTabs(), focused: null } : syncProjectTabs({
       groups,
       sessions: live.sessions,
       pendingEnvironments: pendingEnvironments(live, this.feed.harnesses),
@@ -4330,10 +4415,10 @@ class Topbar extends View {
       panes: allPanes,
       pageActive: page !== null
     });
-    if (!checking2() && !followView())
+    if (!checking3() && !followView())
       followMain(page?.child ?? "terminals");
     const { key: activeProjectKey } = activeProject(page?.key ?? null, synced, groups);
-    const terminal = checking2() ? undefined : openTerminals(groups).find((t) => t.active);
+    const terminal = checking3() ? undefined : openTerminals(groups).find((t) => t.active);
     const space = allSpaces.find((s) => s.active);
     const tabId = space?.tabs.find((tab) => tab.active)?.id;
     if (page || !space || !isProjectSpace(space.id))
@@ -4345,7 +4430,7 @@ class Topbar extends View {
       this.shown = { projectKey: group.key, session: session.session, spaceId: space.id, tabId };
     } else if (this.shown?.spaceId !== space.id)
       this.shown = null;
-    const front = checking2() ? null : sessionInFront(groups, live.sessions, allPanes)?.session ?? null;
+    const front = checking3() ? null : sessionInFront(groups, live.sessions, allPanes)?.session ?? null;
     const lookedAt = page === null && window3()?.active ? front?.session : undefined;
     const unseen = lookedAt?.needs === "look" ? sessionKey(lookedAt) : null;
     if (unseen !== this.markedSeen) {

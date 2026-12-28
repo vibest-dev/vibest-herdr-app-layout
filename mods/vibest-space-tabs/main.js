@@ -1294,7 +1294,7 @@ var require_cronstrue = __commonJS(function(exports, module) {
 // apps/vibest-herdr-app-layout/src/mods/vibest-space-tabs/index.ts
 import { ScrollHandle } from "gpui-base";
 import { View } from "gpui-kit";
-import { checking as checking2, panes as panes3, run as run6, spaces as spaces5, window as window4 } from "herdr";
+import { checking as checking3, panes as panes3, run as run6, spaces as spaces6, window as window4 } from "herdr";
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
 var ALL_TABS = [
@@ -1320,7 +1320,7 @@ var openTabs = (saved) => {
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var MODS_OUTDATED = "This layout doesn't match your Vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
@@ -1454,7 +1454,7 @@ var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
 var serializeProjectTabs = (state) => JSON.stringify(state);
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared9, spaces as spaces4, terminals as terminals2, window as window3 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared9, spaces as spaces5, terminals as terminals2, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -1781,6 +1781,63 @@ var leadingInHc = (state) => {
   };
 };
 
+// packages/state/src/automations.ts
+var import_cronstrue = __toESM(require_cronstrue(), 1);
+var UNITS = new Map([
+  ["ms", "millisecond"],
+  ["s", "second"],
+  ["m", "minute"],
+  ["h", "hour"],
+  ["d", "day"]
+]);
+var STATUS_TEXT = new Map([
+  ["active", "Active"],
+  ["paused", "Paused"],
+  ["done", "Done"]
+]);
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// packages/state/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
+// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
+var HUB_PAGES = ["attention", "automation"];
+
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
 
@@ -1837,65 +1894,8 @@ var mainPage = () => {
   return page;
 };
 
-// packages/state/src/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// packages/state/src/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
-
-// packages/state/src/automations.ts
-var import_cronstrue = __toESM(require_cronstrue(), 1);
-var UNITS = new Map([
-  ["ms", "millisecond"],
-  ["s", "second"],
-  ["m", "minute"],
-  ["h", "hour"],
-  ["d", "day"]
-]);
-var STATUS_TEXT = new Map([
-  ["active", "Active"],
-  ["paused", "Paused"],
-  ["done", "Done"]
-]);
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
-var HUB_PAGES = ["attention", "automation"];
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -2001,6 +2001,7 @@ var HEADERS = [
 // apps/vibest-herdr-app-layout/src/shared/vibest-api.ts
 var routes = (table) => table;
 var ROUTES = routes({
+  "agent.list": ["GET", "/api/agent"],
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
@@ -2058,13 +2059,16 @@ class SharedVibestState {
   issueList = [];
   repliesRaw = "";
   replyList = [];
-  get state() {
+  get listed() {
     const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
       this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
-    return placed(this.value, sessionTerminals());
+    return this.value;
+  }
+  get state() {
+    return placed(this.listed, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared5(HARNESSES) ?? "");
@@ -2093,6 +2097,7 @@ class SharedVibestState {
 }
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
+var hubPage = () => HUB_PAGES.find((page) => page === shared6(SIGNAL.hubPage)) ?? null;
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var projectPageKey = () => mainPage()?.key ?? projectHomeKey();
 var feed = new SharedVibestState;
@@ -2132,13 +2137,83 @@ var spaceTabsState = (spaces, panes) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, openOverlay as openOverlay2, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces3 } from "herdr";
+import {
+  checking as checking2,
+  hc,
+  notify,
+  openOverlay as openOverlay2,
+  panes as panes2,
+  run as run2,
+  setShared as setShared7,
+  shared as shared8,
+  spaces as spaces4
+} from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 var tabItem = (id, name, selected) => Tab.new(id).accessibility_label(name).selected(selected).justify_start().line_height(GPUI_LINE_HEIGHT);
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+import { machines, spaces as spaces3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/first-start.ts
+var vibestIs = ({ note, installed }) => {
+  if (note === "")
+    return "ready";
+  if (note === MODS_OUTDATED)
+    return "mismatched";
+  if (note !== NOT_CONNECTED)
+    return "waiting";
+  return installed === null ? "looking" : installed ? "stopped" : "missing";
+};
+var pageFor = (vibest, { middle, projects }) => {
+  if (middle === "terminal")
+    return null;
+  if (middle === "loading")
+    return "waiting";
+  if (vibest === "ready")
+    return middle === "page" ? null : projects === 0 ? "folder" : "last-project";
+  return vibest === "waiting" && middle === "page" ? null : vibest;
+};
+var popupFor = (vibest, { talked, usedBefore }) => {
+  if (vibest === "ready")
+    return talked === false;
+  return (vibest === "looking" || vibest === "stopped" || vibest === "missing") && !usedBefore;
+};
+var firstStart = (facts) => {
+  const vibest = vibestIs(facts);
+  const page = pageFor(vibest, facts);
+  return {
+    vibest,
+    popup: popupFor(vibest, facts),
+    page: facts.hub ? null : page,
+    pageBelowHub: facts.hub ? page : null
+  };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+var inTheMiddle = () => {
+  if (projectPageKey() !== null)
+    return "page";
+  if (spaces3().some((space) => space.active))
+    return "terminal";
+  return machines().some((machine) => machine.name === null && machine.layout === "loading") ? "loading" : "nothing";
+};
+var firstStartNow = ({ note, projects }, middle, known = {}) => firstStart({
+  note,
+  installed: known.installed ?? null,
+  talked: known.talked ?? null,
+  usedBefore: viewState.recentProjects.get().length > 0,
+  projects: projects.length,
+  middle,
+  hub: hubPage() !== null
+});
+var firstPageNow = () => {
+  const middle = inTheMiddle();
+  return middle === "terminal" ? null : firstStartNow(feed.listed, middle).page;
+};
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
 var STATIC_HARNESS_ICONS = new Map([
@@ -2173,14 +2248,18 @@ var START = SIGNAL.starting;
 var VIEW_CHILD = new Map([
   ["project", "project-view"],
   ["space", "space-view"],
-  ["hub", "hub-view"]
+  ["hub", "hub-view"],
+  ["first", "first-view"]
 ]);
-var hubPage = () => HUB_PAGES.find((page) => page === shared8(SIGNAL.hubPage)) ?? null;
 var leaveHub = () => {
   if (hubPage() !== null)
     setShared7(SIGNAL.hubPage, null);
 };
-var viewMode = () => hubPage() === null ? viewBelowHub(projectPageKey(), spaces3()) : "hub";
+var viewMode = () => {
+  if (hubPage() !== null)
+    return "hub";
+  return !checking2() && firstPageNow() !== null ? "first" : viewBelowHub(projectPageKey(), spaces4());
+};
 var followView = () => {
   const child = VIEW_CHILD.get(viewMode());
   if (findNode(liveLayout(), WORKSPACE)?.active === child)
@@ -2384,11 +2463,11 @@ class SpaceTabs extends View {
     this.selectedIndex = -1;
   }
   render() {
-    if (!checking2()) {
+    if (!checking3()) {
       followView();
     }
     const tree = liveLayout();
-    const state = namedTabs(spaces5(), panes3());
+    const state = namedTabs(spaces6(), panes3());
     const active = state.tabs.findIndex((tab) => tab.active);
     if (active !== this.selectedIndex) {
       this.selectedIndex = active;

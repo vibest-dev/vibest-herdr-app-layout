@@ -1312,7 +1312,7 @@ var githubRepositories = (repositories) => repositories.flatMap(({ path, identit
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var MODS_OUTDATED = "This layout doesn't match your Vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
@@ -1917,7 +1917,7 @@ var compareBase = (forEachRef) => {
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/index.ts
 import { TextareaState } from "gpui-base";
 import { View } from "gpui-kit";
-import { checking as checking2, exec as exec2, notify as notify3, readTextFile as readTextFile2, watchFolder } from "herdr";
+import { checking as checking3, exec as exec2, notify as notify3, readTextFile as readTextFile2, watchFolder } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/errands.ts
 import { notify as notify2 } from "herdr";
@@ -2202,6 +2202,63 @@ var leadingInHc = (state) => {
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
+// packages/state/src/automations.ts
+var import_cronstrue = __toESM(require_cronstrue(), 1);
+var UNITS = new Map([
+  ["ms", "millisecond"],
+  ["s", "second"],
+  ["m", "minute"],
+  ["h", "hour"],
+  ["d", "day"]
+]);
+var STATUS_TEXT = new Map([
+  ["active", "Active"],
+  ["paused", "Paused"],
+  ["done", "Done"]
+]);
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// packages/state/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
+// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
+var HUB_PAGES = ["attention", "automation"];
+
 // apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
 var MAIN = "main";
 var PROJECT_HOME = "project-home";
@@ -2416,39 +2473,16 @@ var heldSession = (groups) => {
 };
 var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
+// apps/vibest-herdr-app-layout/src/shared/start-places.ts
+var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
+var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
+  ...place,
+  projectId: project.project.projectId,
+  directory: project.project.directory
+}));
+
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
-
-// packages/state/src/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// packages/state/src/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-
-// apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared3, shared as shared3, terminals } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/http-client.ts
@@ -2522,34 +2556,6 @@ var httpClient = (connect) => {
   };
   return { send, open };
 };
-
-// packages/state/src/automations.ts
-var import_cronstrue = __toESM(require_cronstrue(), 1);
-var UNITS = new Map([
-  ["ms", "millisecond"],
-  ["s", "second"],
-  ["m", "minute"],
-  ["h", "hour"],
-  ["d", "day"]
-]);
-var STATUS_TEXT = new Map([
-  ["active", "Active"],
-  ["paused", "Paused"],
-  ["done", "Done"]
-]);
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
-]);
-
-// apps/vibest-herdr-app-layout/src/shared/hub-data.ts
-var HUB_PAGES = ["attention", "automation"];
 
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
 class VibestdError extends Error {
@@ -2672,6 +2678,7 @@ var bearer = (token) => `Bearer ${token}`;
 // apps/vibest-herdr-app-layout/src/shared/vibest-api.ts
 var routes = (table) => table;
 var ROUTES = routes({
+  "agent.list": ["GET", "/api/agent"],
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
@@ -2784,13 +2791,16 @@ class SharedVibestState {
   issueList = [];
   repliesRaw = "";
   replyList = [];
-  get state() {
+  get listed() {
     const raw = String(shared3(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
       this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
-    return placed(this.value, sessionTerminals());
+    return this.value;
+  }
+  get state() {
+    return placed(this.listed, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared3(HARNESSES) ?? "");
@@ -2823,14 +2833,9 @@ var startRequest = () => {
   const page = mainPage();
   return page && "places" in page ? page : null;
 };
+var hubPage = () => HUB_PAGES.find((page) => page === shared4(SIGNAL.hubPage)) ?? null;
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var projectPageKey = () => mainPage()?.key ?? projectHomeKey();
-var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
-var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
-  ...place,
-  projectId: project.project.projectId,
-  directory: project.project.directory
-}));
 var pagePlace = (groups) => {
   const start = startRequest();
   if (start)
@@ -2869,7 +2874,17 @@ var panelProject = (state = feed.state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, openOverlay as openOverlay2, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces3 } from "herdr";
+import {
+  checking as checking2,
+  hc,
+  notify,
+  openOverlay as openOverlay2,
+  panes as panes2,
+  run as run2,
+  setShared as setShared7,
+  shared as shared8,
+  spaces as spaces4
+} from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -2884,6 +2899,9 @@ var controlName = (action, target, environment) => {
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+import { machines, spaces as spaces3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared as setShared4, shared as shared5 } from "herdr";
@@ -3105,9 +3123,9 @@ var activeTab = (allSpaces) => allSpaces.find((s) => s.active)?.tabs.find((t) =>
 var VIEW_CHILD = new Map([
   ["project", "project-view"],
   ["space", "space-view"],
-  ["hub", "hub-view"]
+  ["hub", "hub-view"],
+  ["first", "first-view"]
 ]);
-var hubPage = () => HUB_PAGES.find((page) => page === shared8(SIGNAL.hubPage)) ?? null;
 var leaveHub = () => {
   if (hubPage() !== null)
     setShared7(SIGNAL.hubPage, null);
@@ -3120,7 +3138,7 @@ var showStart = (request) => {
   run2("layout.select", { stack: MAIN, child: request ? "start" : "terminals" });
 };
 var paneOf = (terminal) => panes2().find((p) => p.terminal === terminal);
-var spaceOfTab = (tab) => spaces3().find((s) => s.tabs.some((t) => t.id === tab));
+var spaceOfTab = (tab) => spaces4().find((s) => s.tabs.some((t) => t.id === tab));
 var rememberPlace = (key) => {
   const places = viewState.recentPlaces.get();
   if (places[0] !== key)
@@ -3131,7 +3149,10 @@ var remember = (key) => {
   viewState.recentProjects.set([key, ...viewState.recentProjects.get().filter((k) => k !== key)].slice(0, RECENT_KEEP));
   rememberPlace(key);
 };
-var newTop = (group, fresh, environmentId = group.members[0].environmentId, task) => {
+var newTop = (group, fresh, environmentId = group.members[0].environmentId, task, behindPopup = false) => {
+  const panelKey = memberKeyOf(group.members[0]);
+  if (group.sessions.length === 0 && !(panelKey in viewState.panels.get()))
+    updatePanel({ active: "agents" }, panelKey);
   remember(group.key);
   showStart({
     key: group.key,
@@ -3140,8 +3161,9 @@ var newTop = (group, fresh, environmentId = group.members[0].environmentId, task
     places: startPlaces(group),
     environmentId,
     launched: null,
-    originTab: activeTab(spaces3()),
-    task
+    originTab: activeTab(spaces4()),
+    task,
+    opened: behindPopup ? undefined : Math.random()
   });
 };
 var startWithTask = (group, task, environmentId) => {
@@ -3194,10 +3216,7 @@ class Errands {
 // packages/state/src/changed-files.ts
 var statusOf = (letter) => letter === "A" || letter === "D" || letter === "U" ? letter : "M";
 var statOf = (a, d) => ({ add: Number(a) || 0, del: Number(d) || 0, binary: a === "-" });
-var newFileStat = (numstat) => {
-  const [a = "", d = ""] = numstat.split("\t");
-  return statOf(a, d);
-};
+var lineCounts = (listing) => new Map([...listing.matchAll(/(.+?):(\d+)\n/gs)].map(([, path = "", lines]) => [path, Number(lines)]));
 var changedFiles = (nameStatus, numstat, untracked) => {
   const stats = new Map;
   for (const entry of numstat.split("\x00")) {
@@ -3227,19 +3246,23 @@ var git = async (cwd, on, args) => {
     throw new Error(r.stderr);
   return r.stdout;
 };
+var COUNT_LINES = `git "$@" ls-files --others --exclude-standard -z |
+  LC_ALL=C xargs -0 grep -cIs -- '' /dev/null
+true`;
+var untrackedFiles = async (cwd, on) => {
+  const [names, counted] = await Promise.all([
+    git(cwd, on, ["ls-files", "--others", "--exclude-standard", "-z"]),
+    exec("sh", ["-c", COUNT_LINES, "count", ...READ], { cwd, on })
+  ]);
+  const counts = lineCounts(counted.stdout);
+  return names.split("\x00").filter(Boolean).map((path) => ({ path, stat: { add: counts.get(path) ?? 0, del: 0, binary: !counts.has(path) } }));
+};
 var readChanged = async (path, on, against, untracked) => {
-  const [names, stats, others] = await Promise.all([
+  const [names, stats, fresh] = await Promise.all([
     git(path, on, ["diff", ...against, "--name-status", "-z", "--no-renames", "--"]),
     git(path, on, ["diff", ...against, "--numstat", "-z", "--no-renames", "--"]),
-    untracked ? git(path, on, ["ls-files", "--others", "--exclude-standard", "-z"]) : ""
+    untracked ? untrackedFiles(path, on) : []
   ]);
-  const fresh = await Promise.all(others.split("\x00").filter(Boolean).map(async (file) => {
-    const stat = await exec("git", [...READ, "diff", "--no-index", "--numstat", "--", "/dev/null", file], {
-      cwd: path,
-      on
-    });
-    return { path: file, stat: newFileStat(stat.stdout) };
-  }));
   return changedFiles(names, stats, fresh);
 };
 
@@ -3295,6 +3318,92 @@ class GitHub {
   }
   diff(place, repository, number) {
     return this.api(place, [`repos/${repository}/pulls/${number}`, "-H", "Accept: application/vnd.github.v3.diff"]);
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/row-list.ts
+import { Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { div } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/row-selection.ts
+class RowSelection {
+  keyOf;
+  rows = [];
+  index = 0;
+  constructor(keyOf) {
+    this.keyOf = keyOf;
+  }
+  get row() {
+    return this.rows[this.index];
+  }
+  follow(rows) {
+    if (rows === this.rows)
+      return;
+    const key = this.row && this.keyOf(this.row);
+    this.rows = rows;
+    this.select(key === undefined ? 0 : rows.findIndex((row) => this.keyOf(row) === key));
+  }
+  select(index) {
+    this.index = Math.max(0, Math.min(index, this.rows.length - 1));
+  }
+  pick(key) {
+    const index = this.rows.findIndex((row) => this.keyOf(row) === key);
+    if (index >= 0)
+      this.index = index;
+    return this.rows[index];
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/row-list.ts
+class RowList {
+  handle;
+  scroll = VirtualListScrollHandle.new();
+  selection;
+  clicks = 0;
+  constructor(handle, keyOf) {
+    this.handle = handle;
+    this.selection = new RowSelection(keyOf);
+  }
+  get focused() {
+    return this.handle.is_focused();
+  }
+  close() {
+    this.handle.release();
+    this.scroll.release();
+  }
+  onKeyDown(e, activate, cx) {
+    const { selection } = this;
+    const { row } = selection;
+    if (row === undefined || !["up", "down", "enter"].includes(e.keystroke))
+      return;
+    cx.stop_propagation();
+    if (e.key === "enter")
+      activate(row, cx, false);
+    else
+      selection.select(selection.index + (e.key === "down" ? 1 : -1));
+    this.scroll.scroll_to_item(selection.index);
+    cx.notify();
+  }
+  view({ id, label, rows, height, draw, activate, menu }) {
+    const { selection } = this;
+    selection.follow(rows);
+    const selected = this.focused ? selection.row : undefined;
+    return div().id(`${id}-rows`).role("list_box").accessibility_label(label).track_focus(this.handle).tab_index(0).on_key_down((e, cx) => this.onKeyDown(e, activate, cx)).on_mouse_down("left", (e) => {
+      this.clicks = e.click_count;
+    }).relative().flex_1().min_h(0).child(v_virtual_list(id, rows.length, height, (index) => selection.keyOf(rows[index]), ({ start, end }) => rows.slice(start, end).map((row) => draw(row, row === selected).role("list_box_option").aria_selected(row === selected).when(row === selected, (el) => el.aria_active_descendant()))).size_full().track_scroll(this.scroll).on_item_click((key, cx) => {
+      const row = selection.pick(key);
+      if (row === undefined)
+        return;
+      this.handle.focus();
+      activate(row, cx, this.clicks === 2);
+      cx.notify();
+    }).when(menu !== undefined, (el) => el.on_item_secondary_click((key, _e, cx) => {
+      const row = selection.pick(key);
+      if (row === undefined)
+        return;
+      cx.stop_propagation();
+      menu(row);
+    }))).child(Scrollbar.vertical(id).absolute().inset_0());
   }
 }
 
@@ -3412,6 +3521,28 @@ class ListFold {
   }
 }
 
+// packages/state/src/branch.ts
+var changeTotals = (files) => ({
+  files: files.length,
+  add: files.reduce((n, f) => n + f.add, 0),
+  del: files.reduce((n, f) => n + f.del, 0)
+});
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-changes/rows.ts
+var changeRowKey = (row) => "group" in row ? row.group.kind : `${row.kind}:${row.file.path}`;
+var keptFile = (groups, open) => {
+  const kept = keptSelection(groups, open && { group: open.kind, path: open.file.path });
+  const file = groups.find((g) => g.kind === kept?.group)?.files.find((f) => f.path === kept?.path);
+  return kept && file ? { kind: kept.group, file } : null;
+};
+var changeRows = (groups, folded) => groups.flatMap((group) => {
+  const { add, del } = changeTotals(group.files);
+  return [
+    { group, add, del },
+    ...folded.has(group.kind) ? [] : group.files.map((file) => ({ kind: group.kind, file }))
+  ];
+});
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/view.ts
 import {
   Checkbox,
@@ -3419,15 +3550,14 @@ import {
   h_resizable,
   Popover as Popover2,
   resizable_panel,
-  Scrollbar as Scrollbar2,
   Textarea,
   v_flex as v_flex3
 } from "gpui-base";
-import { div as div5, svg as svg4 } from "gpui-kit";
+import { div as div6, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div2, svg as svg3 } from "gpui-kit";
+import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 import { svg as svg2 } from "gpui-kit";
@@ -3456,7 +3586,7 @@ var MENU_ROW_H = 30;
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
-import { div, image, svg } from "gpui-kit";
+import { div as div2, image, svg } from "gpui-kit";
 var FILLS = new Map([
   ["claude", "#d97757"],
   ["codex", "#000000"],
@@ -3495,17 +3625,17 @@ var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, 
 })).child(label);
 
 // apps/vibest-herdr-app-layout/src/shared/diff-view.ts
-import { h_flex as h_flex3, Scrollbar } from "gpui-base";
-import { div as div3, list } from "gpui-kit";
+import { h_flex as h_flex3, Scrollbar as Scrollbar2 } from "gpui-base";
+import { div as div4, list } from "gpui-kit";
 var LINE_HEIGHT = 1.8;
 var DIGIT_WIDTH = 0.64;
 var GUTTER_GAP = 10;
-var lineNumber = (t, value, width) => div3().w(width).flex_none().text_right().text_color(t.dim).child(value === undefined ? "" : String(value));
+var lineNumber = (t, value, width) => div4().w(width).flex_none().text_right().text_color(t.dim).child(value === undefined ? "" : String(value));
 var TINTS = {
   "+": (t) => `${t.ansi2}18`,
   "-": (t) => `${t.ansi1}18`
 };
-var wrappedLine = (row) => button("line", `${row.kind} ${row.text}`).role("label").tab_stop(false).flex_1().min_w(0).line_height(LINE_HEIGHT).child(div3().flex_1().min_w(0).whitespace_normal().child(row.text));
+var wrappedLine = (row) => button("line", `${row.kind} ${row.text}`).role("label").tab_stop(false).flex_1().min_w(0).line_height(LINE_HEIGHT).child(div4().flex_1().min_w(0).whitespace_normal().child(row.text));
 var diffRow = (t, row, numbers) => {
   if (row.kind === "file")
     return readable("file", row.text).w_full().px(CONTROL_INSET_X).line_height(LINE_HEIGHT).truncate().bg(t.selected).font_medium().text_color(t.foreground);
@@ -3517,15 +3647,15 @@ var diffRow = (t, row, numbers) => {
 var diffView = (t, id, diff) => {
   const size = terminalFontSize();
   const numbers = Math.ceil(diff.digits * size * DIGIT_WIDTH) + 2;
-  return div3().flex_1().min_h(0).w_full().relative().font_family(monoFont()).text_size(size).child(list(id, diff.rows.length, String, (index) => diffRow(t, diff.rows[index], numbers)).size_full()).child(Scrollbar.vertical(id).absolute().inset_0());
+  return div4().flex_1().min_h(0).w_full().relative().font_family(monoFont()).text_size(size).child(list(id, diff.rows.length, String, (index) => diffRow(t, diff.rows[index], numbers)).size_full()).child(Scrollbar2.vertical(id).absolute().inset_0());
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu.ts
 import { Popover, v_flex as v_flex2 } from "gpui-base";
-import { div as div4 } from "gpui-kit";
+import { div as div5 } from "gpui-kit";
 var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
-var menuLabel = (text) => div4().flex_1().min_w(0).truncate().child(text);
-var menuSeparator = (t, id) => div4().id(id).h(1).mx(4).my(4).flex_none().bg(t.border);
+var menuLabel = (text) => div5().flex_1().min_w(0).truncate().child(text);
+var menuSeparator = (t, id) => div5().id(id).h(1).mx(4).my(4).flex_none().bg(t.border);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/view.ts
 var HEADER_H = 36;
@@ -3535,10 +3665,10 @@ var REFUSED_MAX_H = 160;
 var PICKER_W = 320;
 var PICKER_MAX_H = 360;
 var statusColor = (t, status) => ({ A: t.ansi2, D: t.ansi1, U: t.ansi1, M: t.blocked })[status];
-var branchLabel = (t, option) => v_flex3().min_w(0).child(div5().truncate().text_size(BODY).text_color(t.foreground).child(option.title ?? option.name)).when(option.title !== null, (el) => el.child(div5().truncate().text_size(META).text_color(t.dim).child(option.name)));
+var branchLabel = (t, option) => v_flex3().min_w(0).child(div6().truncate().text_size(BODY).text_color(t.foreground).child(option.title ?? option.name)).when(option.title !== null, (el) => el.child(div6().truncate().text_size(META).text_color(t.dim).child(option.name)));
 var picker = (t, ui) => {
   const shown = ui.shown;
-  const trigger = button("changes-branch", "Choose branch or worktree").h(HIT_BOX).min_w(0).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => ui.setPickerOpen(!ui.pickerOpen, cx)).child(svg4(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div5().min_w(0).truncate().text_size(BODY).font_medium().child(shown === null ? "Branch" : shown.title ?? shown.name)).when(shown?.title != null, (el) => el.child(div5().min_w(0).truncate().text_size(META).text_color(t.dim).child(shown.name))).child(svg4(icon("chevron-down")).size(INLINE_ICON).flex_none().text_color(t.dim));
+  const trigger = button("changes-branch", "Choose branch or worktree").h(HIT_BOX).min_w(0).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => ui.setPickerOpen(!ui.pickerOpen, cx)).child(svg4(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div6().min_w(0).truncate().text_size(BODY).font_medium().child(shown === null ? "Branch" : shown.title ?? shown.name)).when(shown?.title != null, (el) => el.child(div6().min_w(0).truncate().text_size(META).text_color(t.dim).child(shown.name))).child(svg4(icon("chevron-down")).size(INLINE_ICON).flex_none().text_color(t.dim));
   const list = v_flex3().id("changes-branches").role("menu").w(PICKER_W).max_h(PICKER_MAX_H).overflow_y_scroll().p(INLINE_GAP_TIGHT).gap(2).rounded(RADIUS).border_1().border_color(t.border).bg(t.popover).shadow_lg().children(ui.options.map((option) => Checkbox.new(`changes-branch-${option.key}`).role("menu_item_radio").checked(option.key === shown?.key).accessibility_label([option.title, option.name].filter(Boolean).join(", ")).px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).rounded(RADIUS).cursor_pointer().when(option.key === shown?.key, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).on_change((_checked, cx) => ui.pickBranch(option.key, cx)).child(branchLabel(t, option)))).when(!!shown?.ref, (el) => el.child(menuSeparator(t, "changes-start-separator")).child(menuRow(t, "changes-start-agent", "Start an agent on", false, true, shown.ref).on_click((_e, cx) => ui.startAgent(shown.ref, cx)).child(svg4(icon("terminal")).size(INLINE_ICON).flex_none().text_color(t.muted)).child(menuLabel(`Start an agent on ${shown.ref}`))));
   return Popover2.new("changes-branch-picker").anchor("top_left").open(ui.pickerOpen).on_open_change((open, cx) => ui.setPickerOpen(open, cx)).trigger(trigger).content(list);
 };
@@ -3553,44 +3683,52 @@ var emptyNote = (ui) => {
     return NO_BASE;
   return "No changes on this branch";
 };
-var lineCounts = (t, el, add, del) => el.when(add > 0, (row) => row.child(div5().flex_none().text_size(META).text_color(t.ansi2).child(`+${add}`))).when(del > 0, (row) => row.child(div5().flex_none().text_size(META).text_color(t.ansi1).child(`−${del}`)));
-var groupHeader = (t, ui, group) => lineCounts(t, button(`changes-group-${group.kind}`, ui.folded.has(group.kind) ? "Expand" : "Collapse", group.title).h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(group.title).on_click((_e, cx) => ui.toggleGroup(group.kind, cx)).text_size(META).child(chevron(!ui.folded.has(group.kind)).text_color(t.dim)).child(div5().min_w(0).truncate().font_medium().text_color(t.muted).child(group.title)).child(div5().flex_none().text_color(t.dim).child(String(group.files.length))).child(div5().flex_1()), group.files.reduce((n, f) => n + f.add, 0), group.files.reduce((n, f) => n + f.del, 0));
-var fileRow = (t, ui, group, f) => {
+var lineCounts2 = (t, el, add, del) => el.when(add > 0, (row) => row.child(div6().flex_none().text_size(META).text_color(t.ansi2).child(`+${add}`))).when(del > 0, (row) => row.child(div6().flex_none().text_size(META).text_color(t.ansi1).child(`−${del}`)));
+var listRow = (t, id, name, selected, open = false) => h_flex4().id(id).accessibility_label(name).w_full().h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().when(open, (el) => el.bg(t.border)).when(selected, (el) => el.bg(t.selected)).when(!open && !selected, (el) => el.hover((s) => s.bg(t.hover)));
+var groupHeader = (t, ui, { group, add, del }, selected) => {
+  const folded = ui.folded.has(group.kind);
+  return lineCounts2(t, listRow(t, `changes-group-${group.kind}`, controlName(folded ? "Expand" : "Collapse", group.title), selected).tooltip(group.title).text_size(META).child(chevron(!folded).text_color(t.dim)).child(div6().min_w(0).truncate().font_medium().text_color(t.muted).child(group.title)).child(div6().flex_none().text_color(t.dim).child(String(group.files.length))).child(div6().flex_1()), add, del);
+};
+var fileRow = (t, ui, { kind, file: f }, selected) => {
   const parts = f.path.split("/");
   const name = parts.pop() ?? f.path;
-  const open = ui.open?.group === group.kind && ui.open.path === f.path;
-  const row = button(`change-${group.kind}-${f.path}`, "Show diff for", f.path).h(FILE_ROW_H).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().tooltip(f.path).selected(open).when(open, (el) => el.bg(t.border)).when(!open, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => ui.pickFile({ group: group.kind, path: f.path }, cx)).child(div5().w(INLINE_ICON).flex_none().text_size(META).text_color(statusColor(t, f.status)).child(f.status)).child(h_flex4().flex_1().min_w(0).child(div5().min_w(0).text_color(t.dim).truncate().child(parts.length > 0 ? `${parts.join("/")}/` : "")).child(div5().flex_shrink_0().max_w_full().truncate().child(name)));
-  return lineCounts(t, row, f.add, f.del);
+  const open = ui.open?.kind === kind && ui.open.file.path === f.path;
+  const row = listRow(t, `change-${kind}-${f.path}`, controlName("Show diff for", f.path), selected, open).tooltip(f.path).child(div6().w(INLINE_ICON).flex_none().text_size(META).text_color(statusColor(t, f.status)).child(f.status)).child(h_flex4().flex_1().min_w(0).child(div6().min_w(0).text_color(t.dim).truncate().child(parts.length > 0 ? `${parts.join("/")}/` : "")).child(div6().flex_shrink_0().max_w_full().truncate().child(name)));
+  return lineCounts2(t, row, f.add, f.del);
 };
 var statusName = { A: "Added", M: "Modified", D: "Deleted", U: "Unmerged" };
-var fileHeader = (t, file) => h_flex4().h(FILE_ROW_H).flex_none().px(PANEL_INSET + CONTROL_INSET_X).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).text_size(META).tooltip(file.path).child(div5().flex_none().text_color(statusColor(t, file.status)).child(statusName[file.status])).child(div5().min_w(0).truncate().font_medium().text_color(t.foreground).child(file.path));
-var fileList = (t, ui) => div5().size_full().relative().child(v_flex3().id("changes-list").absolute().inset_0().overflow_y_scroll().p(PANEL_INSET).children(ui.groups.flatMap((group) => [
-  groupHeader(t, ui, group),
-  ...ui.folded.has(group.kind) ? [] : group.files.map((f) => fileRow(t, ui, group, f))
-])).when(ui.noBase, (el) => el.child(readable("changes-no-base", NO_BASE).flex_none().p(CONTROL_INSET_X).text_size(META).text_color(t.dim)))).child(Scrollbar2.vertical("changes-list").absolute().inset_0());
+var fileHeader = (t, file) => h_flex4().h(FILE_ROW_H).flex_none().px(PANEL_INSET + CONTROL_INSET_X).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).text_size(META).tooltip(file.path).child(div6().flex_none().text_color(statusColor(t, file.status)).child(statusName[file.status])).child(div6().min_w(0).truncate().font_medium().text_color(t.foreground).child(file.path));
+var fileList = (t, ui) => v_flex3().size_full().p(PANEL_INSET).child(ui.rowList.view({
+  id: "changes-list",
+  label: "Changed files",
+  rows: ui.rows,
+  height: FILE_ROW_H,
+  draw: (row, selected) => "group" in row ? groupHeader(t, ui, row, selected) : fileRow(t, ui, row, selected),
+  activate: (row, cx) => "group" in row ? ui.toggleGroup(row.group.kind, cx) : ui.pickFile(row, cx)
+})).when(ui.noBase, (el) => el.child(readable("changes-no-base", NO_BASE).flex_none().p(CONTROL_INSET_X).text_size(META).text_color(t.dim)));
 var openDiff = (t, ui) => {
-  const file = ui.groups.find((g) => g.kind === ui.open?.group)?.files.find((f) => f.path === ui.open?.path);
-  return v_flex3().size_full().min_w(0).when(file !== undefined, (el) => el.child(fileHeader(t, file))).child(diffView(t, `changes-diff-${ui.open?.group}-${ui.open?.path}`, ui.diff));
+  const file = ui.open?.file;
+  return v_flex3().size_full().min_w(0).when(file !== undefined, (el) => el.child(fileHeader(t, file))).child(diffView(t, `changes-diff-${ui.open?.kind}-${file?.path}`, ui.diff));
 };
 var commitLabel = (ui) => {
   if (ui.committing)
     return "Committing…";
   return ui.toCommit?.staged ? `Commit ${ui.toCommit.count} staged` : `Commit all ${ui.toCommit?.count}`;
 };
-var commitBox = (t, ui) => h_flex4().gap(INLINE_GAP).items_center().child(div5().flex_1().min_w(0).px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).rounded(RADIUS).border_1().border_color(t.border).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(ui.message).accessibility_label("Commit message").w_full().border_0().bg(CLEAR).text_size(BODY).text_color(t.foreground))).child(actionPill(t, "changes-commit", commitLabel(ui), commitLabel(ui), false, ui.committing || ui.message.value().trim() === "", ui.commit));
-var commitRefused = (t, why) => div5().id("changes-refused").max_h(REFUSED_MAX_H).overflow_y_scroll().px(CONTROL_INSET_X).text_size(META).text_color(t.ansi1).whitespace_normal().child(`Commit failed: ${why}`);
+var commitBox = (t, ui) => h_flex4().gap(INLINE_GAP).items_center().child(div6().flex_1().min_w(0).px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).rounded(RADIUS).border_1().border_color(t.border).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Textarea.new(ui.message).accessibility_label("Commit message").w_full().border_0().bg(CLEAR).text_size(BODY).text_color(t.foreground))).child(actionPill(t, "changes-commit", commitLabel(ui), commitLabel(ui), false, ui.committing || ui.message.value().trim() === "", ui.commit));
+var commitRefused = (t, why) => div6().id("changes-refused").max_h(REFUSED_MAX_H).overflow_y_scroll().px(CONTROL_INSET_X).text_size(META).text_color(t.ansi1).whitespace_normal().child(`Commit failed: ${why}`);
 var foot = (t, ui) => v_flex3().flex_none().gap(INLINE_GAP_TIGHT).px(PANEL_INSET).py(CARD_INSET_Y).border_t(1).border_color(t.border).when(ui.refused !== null, (el) => el.child(commitRefused(t, ui.refused))).when(ui.toCommit !== null, (el) => el.child(commitBox(t, ui))).when(ui.next !== null, (el) => {
   const { label, disabled } = ui.next;
-  return el.child(h_flex4().justify_end().child(actionPill(t, "changes-next", label, div5().min_w(0).truncate().child(label), true, disabled, ui.goOn).flex_initial().min_w(0).tooltip(label)));
+  return el.child(h_flex4().justify_end().child(actionPill(t, "changes-next", label, div6().min_w(0).truncate().child(label), true, disabled, ui.goOn).flex_initial().min_w(0).tooltip(label)));
 });
 var changesView = (t, ui) => {
-  const hasFiles = ui.groups.length > 0;
-  return v_flex3().id("changes").size_full().on_size_change((size, cx) => ui.resize(size.width, cx)).min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(BODY).child(h_flex4().h(HEADER_H).flex_none().px(PANEL_INSET).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).when(ui.hasProject, (el) => el.child(picker(t, ui))).child(div5().flex_1()).when(ui.hasProject, (el) => el.child(iconButton(t, "changes-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh changes", ui.refresh).tooltip("Refresh changes"))).when(hasFiles, (el) => {
+  const hasFiles = ui.rows.length > 0;
+  return v_flex3().id("changes").size_full().on_size_change((size, cx) => ui.resize(size.width, cx)).min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(BODY).child(h_flex4().h(HEADER_H).flex_none().px(PANEL_INSET).gap(INLINE_GAP).items_center().border_b(1).border_color(t.border).when(ui.hasProject, (el) => el.child(picker(t, ui))).child(div6().flex_1()).when(ui.hasProject, (el) => el.child(iconButton(t, "changes-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh changes", ui.refresh).tooltip("Refresh changes"))).when(hasFiles, (el) => {
     const label = ui.listShown ? "Hide files" : "Show files";
     return el.child(iconButton(t, "changes-toggle-list", "sidebar", label, (cx) => ui.showList(!ui.listShown, cx), {
       on: ui.listShown
     }).tooltip(label));
-  })).when(!hasFiles, (el) => el.child(readable("changes-note", emptyNote(ui)).px(PANEL_INSET + INLINE_GAP).py(10).text_color(t.dim))).when(hasFiles && ui.listShown, (el) => el.child(h_resizable("changes-body").flex_1().min_h(0).child(resizable_panel().child(openDiff(t, ui))).child(resizable_panel().size(ui.list.size).size_range(LIST_MIN_W, ui.list.max).child(fileList(t, ui))))).when(hasFiles && !ui.listShown, (el) => el.child(div5().flex_1().min_h(0).size_full().child(openDiff(t, ui)))).when(ui.toCommit !== null || ui.next !== null, (el) => el.child(foot(t, ui)));
+  })).when(!hasFiles, (el) => el.child(readable("changes-note", emptyNote(ui)).px(PANEL_INSET + INLINE_GAP).py(10).text_color(t.dim))).when(hasFiles && ui.listShown, (el) => el.child(h_resizable("changes-body").flex_1().min_h(0).child(resizable_panel().child(openDiff(t, ui))).child(resizable_panel().size(ui.list.size).size_range(LIST_MIN_W, ui.list.max).child(fileList(t, ui))))).when(hasFiles && !ui.listShown, (el) => el.child(div6().flex_1().min_h(0).size_full().child(openDiff(t, ui)))).when(ui.toCommit !== null || ui.next !== null, (el) => el.child(foot(t, ui)));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-changes/index.ts
@@ -3612,6 +3750,9 @@ class Changes extends View {
   lists = [];
   shown = null;
   groups = [];
+  rows = [];
+  rowList;
+  writing = false;
   open = null;
   base = null;
   diff = diffOf([]);
@@ -3629,6 +3770,7 @@ class Changes extends View {
   errands = new Errands;
   init(_props, cx) {
     this.cx = cx;
+    this.rowList = new RowList(cx.focus_handle(), changeRowKey);
     this.feed = new SharedVibestState;
     this.message = TextareaState.new({ placeholder: "Commit message", rows: 1 });
     this.message.set_auto_grow(1, MESSAGE_ROWS);
@@ -3637,9 +3779,15 @@ class Changes extends View {
       if (!e.shift)
         this.commit(submitted);
     });
-    this.message.on("focus", () => setPanelFocus(CHILD, true));
-    this.message.on("blur", () => setPanelFocus(CHILD, false));
-    if (checking2())
+    this.message.on("focus", () => {
+      this.writing = true;
+      setPanelFocus(CHILD, true);
+    });
+    this.message.on("blur", () => {
+      this.writing = false;
+      setPanelFocus(CHILD, this.rowList.focused);
+    });
+    if (checking3())
       return;
     cx.timer.every(TICK_MS, (tick) => {
       if (this.target !== null && panelShows(CHILD) && !this.loading && this.due())
@@ -3649,6 +3797,7 @@ class Changes extends View {
   close() {
     this.unwatch();
     this.message.release();
+    this.rowList.close();
     setPanelFocus(CHILD, false);
   }
   due() {
@@ -3667,13 +3816,17 @@ class Changes extends View {
     this.unwatch();
     this.lists = [];
     this.shown = null;
-    this.groups = [];
+    this.setGroups([]);
     this.open = null;
     this.setLines([]);
     this.loading = false;
     this.error = null;
     this.refused = null;
     this.at = 0;
+  }
+  setGroups(groups) {
+    this.groups = groups;
+    this.rows = changeRows(groups, this.folded);
   }
   refresh() {
     const target = this.target;
@@ -3710,10 +3863,10 @@ class Changes extends View {
           return;
         this.lists = lists;
         this.shown = { key: branch.key, ...where, commits: commits?.range ?? null, unpushed: unpushed.trim() !== "0" };
-        this.groups = fileGroups(staged, unstaged, commits === null || base === null ? null : { count: commits.count, base, files: committed });
+        this.setGroups(fileGroups(staged, unstaged, commits === null || base === null ? null : { count: commits.count, base, files: committed }));
         this.base = base;
         this.findPull();
-        this.open = keptSelection(this.groups, this.open);
+        this.open = keptFile(this.groups, this.open);
         if (this.open === null)
           this.setLines([]);
         else
@@ -3745,12 +3898,12 @@ class Changes extends View {
   }
   async load(open, target) {
     const shown = this.shown;
-    const file = this.groups.find((g) => g.kind === open.group)?.files.find((f) => f.path === open.path);
-    if (shown === null || file === undefined)
+    const { file } = open;
+    if (shown === null)
       return;
     const lines = file.fresh ? newFileLines(await readTextFile2(`${shown.path}/${file.path}`, { on: shown.on }).catch(() => null)) : hunkLines(await git(shown.path, shown.on, [
       "diff",
-      ...this.against(open.group),
+      ...this.against(open.kind),
       "--no-ext-diff",
       "--no-textconv",
       "--no-color",
@@ -3818,7 +3971,7 @@ class Changes extends View {
   }
   pickFile(open, cx) {
     const target = this.target;
-    if (target === null || this.open?.group === open.group && this.open.path === open.path)
+    if (target === null || this.open !== null && changeRowKey(this.open) === changeRowKey(open))
       return;
     this.open = open;
     this.setLines([]);
@@ -3958,8 +4111,9 @@ class Changes extends View {
     cx.notify();
   }
   render() {
-    if (!checking2()) {
+    if (!checking3()) {
       this.follow(worktreePlace(this.feed.state));
+      setPanelFocus(CHILD, this.rowList.focused || this.writing);
       if (this.errands.someEnded(this.feed.state))
         this.readAgain();
       if (this.target !== null && panelShows(CHILD) && this.due())
@@ -3980,7 +4134,8 @@ class Changes extends View {
       hasProject: this.target !== null,
       options,
       shown: options.find((o) => o.key === this.shown?.key) ?? null,
-      groups: this.groups,
+      rows: this.rows,
+      rowList: this.rowList,
       noBase: this.shown !== null && this.base === null,
       open: this.open,
       diff: this.diff,
@@ -4006,6 +4161,7 @@ class Changes extends View {
       toggleGroup: (kind, cx) => {
         if (!this.folded.delete(kind))
           this.folded.add(kind);
+        this.setGroups(this.groups);
         cx.notify();
       },
       showList: (listShown, cx) => {

@@ -1640,7 +1640,7 @@ var closeItem = (state, item) => {
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "The vibest layout needs updating to match vibest";
+var MODS_OUTDATED = "This layout doesn't match your Vibest";
 var REFUSED = "vibest refused the connection";
 var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
@@ -1763,12 +1763,12 @@ var hasRepositories = (member) => member === null || member.project.project.repo
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/index.ts
 import { Editor, h_flex as h_flex4, h_resizable, Input, InputState, resizable_panel, v_flex as v_flex3 } from "gpui-base";
 import {
-  div as div3,
+  div as div4,
   image as image2,
   svg as svg5,
   View
 } from "gpui-kit";
-import { appHome as appHome2, checking as checking2, exec as exec4, nextCommand, openOverlay as openOverlay4, readTextFile as readTextFile2 } from "herdr";
+import { appHome as appHome2, checking as checking3, exec as exec4, nextCommand, openOverlay as openOverlay4, readTextFile as readTextFile2 } from "herdr";
 
 // packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -1878,7 +1878,7 @@ var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
 var serializeProjectTabs = (state) => JSON.stringify(state);
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared9, spaces as spaces4, terminals as terminals2, window as window3 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared9, spaces as spaces5, terminals as terminals2, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -2308,6 +2308,60 @@ var leadingInHc = (state) => {
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
+// packages/state/src/automations.ts
+var import_cronstrue = __toESM(require_cronstrue(), 1);
+var UNITS = new Map([
+  ["ms", "millisecond"],
+  ["s", "second"],
+  ["m", "minute"],
+  ["h", "hour"],
+  ["d", "day"]
+]);
+var STATUS_TEXT = new Map([
+  ["active", "Active"],
+  ["paused", "Paused"],
+  ["done", "Done"]
+]);
+
+// packages/state/src/turn-replies.ts
+var TURN_ENDED = new Set([
+  "session.execution.completed",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.execution.unresolved"
+]);
+
+// packages/state/src/watch-state.ts
+var emptyState = (note) => ({
+  projects: [],
+  sessions: [],
+  localEnvironmentId: null,
+  environments: [],
+  localKind: null,
+  harnesses: [],
+  issues: [],
+  replies: [],
+  note
+});
+var placed = (state, live) => ({
+  ...state,
+  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
+});
+var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
+var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+
+// packages/state/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
 
@@ -2377,62 +2431,16 @@ var heldSession = (groups) => {
 };
 var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
 
-// packages/state/src/turn-replies.ts
-var TURN_ENDED = new Set([
-  "session.execution.completed",
-  "session.execution.failed",
-  "session.execution.interrupted",
-  "session.execution.unresolved"
-]);
-
-// packages/state/src/watch-state.ts
-var emptyState = (note) => ({
-  projects: [],
-  sessions: [],
-  localEnvironmentId: null,
-  environments: [],
-  localKind: null,
-  harnesses: [],
-  issues: [],
-  replies: [],
-  note
-});
-var placed = (state, live) => ({
-  ...state,
-  sessions: state.sessions.map((s) => runningInHc(s) ? { ...s, address: live.get(s.session.sessionId) ?? null } : s)
-});
-var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
-var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
+// apps/vibest-herdr-app-layout/src/shared/start-places.ts
+var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
+var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
+  ...place,
+  projectId: project.project.projectId,
+  directory: project.project.directory
+}));
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import { appHome, home, readTextFile, setShared as setShared5, shared as shared5, terminals } from "herdr";
-
-// packages/state/src/automations.ts
-var import_cronstrue = __toESM(require_cronstrue(), 1);
-var UNITS = new Map([
-  ["ms", "millisecond"],
-  ["s", "second"],
-  ["m", "minute"],
-  ["h", "hour"],
-  ["d", "day"]
-]);
-var STATUS_TEXT = new Map([
-  ["active", "Active"],
-  ["paused", "Paused"],
-  ["done", "Done"]
-]);
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
-]);
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -2538,6 +2546,7 @@ var HEADERS = [
 // apps/vibest-herdr-app-layout/src/shared/vibest-api.ts
 var routes = (table) => table;
 var ROUTES = routes({
+  "agent.list": ["GET", "/api/agent"],
   "attention.list": ["GET", "/api/attention"],
   "attention.resolve": ["POST", "/api/attention/resolve"],
   "experimental.attention.ui": ["GET", "/api/experimental/attention/:attentionId/ui"],
@@ -2595,13 +2604,16 @@ class SharedVibestState {
   issueList = [];
   repliesRaw = "";
   replyList = [];
-  get state() {
+  get listed() {
     const raw = String(shared5(STATE) ?? "");
     if (raw !== this.raw) {
       this.raw = raw;
       this.value = leadingInHc(withRemoteHelpers(viewOf(raw, CONNECTING)));
     }
-    return placed(this.value, sessionTerminals());
+    return this.value;
+  }
+  get state() {
+    return placed(this.listed, sessionTerminals());
   }
   get harnesses() {
     const raw = String(shared5(HARNESSES) ?? "");
@@ -2636,12 +2648,6 @@ var startRequest = () => {
 };
 var projectHomeKey = () => findNode(liveLayout(), MAIN)?.active === PROJECT_HOME ? viewState.recentProjects.get()[0] ?? null : null;
 var projectPageKey = () => mainPage()?.key ?? projectHomeKey();
-var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
-var startPlaces = (group) => group.members.map(({ project, ...place }) => ({
-  ...place,
-  projectId: project.project.projectId,
-  directory: project.project.directory
-}));
 var pagePlace = (groups) => {
   const start = startRequest();
   if (start)
@@ -2718,13 +2724,26 @@ var closeActivePanelTab = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import { hc, notify, openOverlay as openOverlay2, panes as panes2, run as run2, setShared as setShared7, shared as shared8, spaces as spaces3 } from "herdr";
+import {
+  checking as checking2,
+  hc,
+  notify,
+  openOverlay as openOverlay2,
+  panes as panes2,
+  run as run2,
+  setShared as setShared7,
+  shared as shared8,
+  spaces as spaces4
+} from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+import { machines, spaces as spaces3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
 var STATIC_HARNESS_ICONS = new Map([
@@ -2755,7 +2774,8 @@ var START = SIGNAL.starting;
 var VIEW_CHILD = new Map([
   ["project", "project-view"],
   ["space", "space-view"],
-  ["hub", "hub-view"]
+  ["hub", "hub-view"],
+  ["first", "first-view"]
 ]);
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
@@ -2903,6 +2923,92 @@ var editorState = (path, text, options) => {
   });
 };
 
+// apps/vibest-herdr-app-layout/src/shared/row-list.ts
+import { Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { div as div2 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/row-selection.ts
+class RowSelection {
+  keyOf;
+  rows = [];
+  index = 0;
+  constructor(keyOf) {
+    this.keyOf = keyOf;
+  }
+  get row() {
+    return this.rows[this.index];
+  }
+  follow(rows) {
+    if (rows === this.rows)
+      return;
+    const key = this.row && this.keyOf(this.row);
+    this.rows = rows;
+    this.select(key === undefined ? 0 : rows.findIndex((row) => this.keyOf(row) === key));
+  }
+  select(index) {
+    this.index = Math.max(0, Math.min(index, this.rows.length - 1));
+  }
+  pick(key) {
+    const index = this.rows.findIndex((row) => this.keyOf(row) === key);
+    if (index >= 0)
+      this.index = index;
+    return this.rows[index];
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/row-list.ts
+class RowList {
+  handle;
+  scroll = VirtualListScrollHandle.new();
+  selection;
+  clicks = 0;
+  constructor(handle, keyOf) {
+    this.handle = handle;
+    this.selection = new RowSelection(keyOf);
+  }
+  get focused() {
+    return this.handle.is_focused();
+  }
+  close() {
+    this.handle.release();
+    this.scroll.release();
+  }
+  onKeyDown(e, activate, cx) {
+    const { selection } = this;
+    const { row } = selection;
+    if (row === undefined || !["up", "down", "enter"].includes(e.keystroke))
+      return;
+    cx.stop_propagation();
+    if (e.key === "enter")
+      activate(row, cx, false);
+    else
+      selection.select(selection.index + (e.key === "down" ? 1 : -1));
+    this.scroll.scroll_to_item(selection.index);
+    cx.notify();
+  }
+  view({ id, label, rows, height, draw, activate, menu }) {
+    const { selection } = this;
+    selection.follow(rows);
+    const selected = this.focused ? selection.row : undefined;
+    return div2().id(`${id}-rows`).role("list_box").accessibility_label(label).track_focus(this.handle).tab_index(0).on_key_down((e, cx) => this.onKeyDown(e, activate, cx)).on_mouse_down("left", (e) => {
+      this.clicks = e.click_count;
+    }).relative().flex_1().min_h(0).child(v_virtual_list(id, rows.length, height, (index) => selection.keyOf(rows[index]), ({ start, end }) => rows.slice(start, end).map((row) => draw(row, row === selected).role("list_box_option").aria_selected(row === selected).when(row === selected, (el) => el.aria_active_descendant()))).size_full().track_scroll(this.scroll).on_item_click((key, cx) => {
+      const row = selection.pick(key);
+      if (row === undefined)
+        return;
+      this.handle.focus();
+      activate(row, cx, this.clicks === 2);
+      cx.notify();
+    }).when(menu !== undefined, (el) => el.on_item_secondary_click((key, _e, cx) => {
+      const row = selection.pick(key);
+      if (row === undefined)
+        return;
+      cx.stop_propagation();
+      menu(row);
+    }))).child(Scrollbar.vertical(id).absolute().inset_0());
+  }
+}
+
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme as theme2 } from "herdr";
 var THEME_COLORS = [
@@ -2963,7 +3069,7 @@ var themeColors = () => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/breadcrumbs.ts
 import { h_flex as h_flex3, Popover, v_flex as v_flex2 } from "gpui-base";
-import { div as div2, svg as svg4 } from "gpui-kit";
+import { div as div3, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/tree.ts
 import { exec as exec2 } from "herdr";
@@ -3012,7 +3118,7 @@ class Breadcrumbs {
   }
   list(t, file, menu, root) {
     const { path, trigger } = menu;
-    return v_flex2().id("siblings-" + path).w(300).max_h(320).overflow_y_scroll().p(4).rounded(RADIUS).bg(t.popover).shadow_lg().text_size(BODY).when(path !== root, (el) => el.child(button("crumb-up", "Up one folder").gap(6).items_center().h(28).px(8).rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(file, trigger, path.slice(0, path.lastIndexOf("/")) || "/", cx)).child(svg4(icon("chevron-left")).size(INLINE_ICON)).child(fileName(path)))).when(menu.message !== "", (el) => el.child(div2().p(8).text_color(t.muted).child(menu.message))).children(menu.entries.map((entry) => {
+    return v_flex2().id("siblings-" + path).w(300).max_h(320).overflow_y_scroll().p(4).rounded(RADIUS).bg(t.popover).shadow_lg().text_size(BODY).when(path !== root, (el) => el.child(button("crumb-up", "Up one folder").gap(6).items_center().h(28).px(8).rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.browse(file, trigger, path.slice(0, path.lastIndexOf("/")) || "/", cx)).child(svg4(icon("chevron-left")).size(INLINE_ICON)).child(fileName(path)))).when(menu.message !== "", (el) => el.child(div3().p(8).text_color(t.muted).child(menu.message))).children(menu.entries.map((entry) => {
       const full = (path === "/" ? "" : path) + "/" + entry.name;
       return button("sibling-" + full, entry.name).role("menu_item").h(28).flex_none().gap(8).px(8).items_center().rounded(RADIUS).cursor_pointer().when(full === trigger, (el) => el.bg(t.border)).hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
         if (entry.dir)
@@ -3020,7 +3126,7 @@ class Breadcrumbs {
         this.menu = null;
         showPanelFile({ ...file, path: full });
         cx.notify();
-      }).child(entry.dir ? svg4(icon("folder")).size(INLINE_ICON).text_color(t.muted) : fileGlyph(t, entry.name)).child(div2().flex_1().min_w(0).truncate().child(entry.name));
+      }).child(entry.dir ? svg4(icon("folder")).size(INLINE_ICON).text_color(t.muted) : fileGlyph(t, entry.name)).child(div3().flex_1().min_w(0).truncate().child(entry.name));
     }));
   }
   view(t, file, cwd) {
@@ -3035,14 +3141,14 @@ class Breadcrumbs {
           this.menu = null;
         cx.notify();
       };
-      const trigger = button("crumb-" + index, label).px(3).py(4).min_w(0).rounded(RADIUS).cursor_pointer().tooltip(path).text_size(isFile ? BODY : META).text_color(isFile ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => change(!menu, cx)).child(div2().flex_initial().min_w(0).max_w(isFile ? 176 : 106).truncate().child(label));
-      return h_flex3().flex_none().items_center().when(index > 0, (el) => el.child(svg4(icon("chevron-right")).size(INLINE_ICON).text_color(t.dim))).child(Popover.new("crumb-popup-" + index).anchor("top_left").open(menu !== null).on_open_change(change).trigger(trigger).content(menu ? this.list(t, file, menu, root) : div2()));
+      const trigger = button("crumb-" + index, label).px(3).py(4).min_w(0).rounded(RADIUS).cursor_pointer().tooltip(path).text_size(isFile ? BODY : META).text_color(isFile ? t.foreground : t.muted).hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => change(!menu, cx)).child(div3().flex_initial().min_w(0).max_w(isFile ? 176 : 106).truncate().child(label));
+      return h_flex3().flex_none().items_center().when(index > 0, (el) => el.child(svg4(icon("chevron-right")).size(INLINE_ICON).text_color(t.dim))).child(Popover.new("crumb-popup-" + index).anchor("top_left").open(menu !== null).on_open_change(change).trigger(trigger).content(menu ? this.list(t, file, menu, root) : div3()));
     }));
   }
 }
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/folder.ts
-import { exec as exec3, focused as focused2, panes as panes3, spaces as spaces5, watchFolder } from "herdr";
+import { exec as exec3, focused as focused2, panes as panes3, spaces as spaces6, watchFolder } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/file-index.ts
 var FILES_UNDER = "\\( -name .git -o -name node_modules -o -name dist -o -name build -o -name target -o -name .turbo -o -name .next -o -name .cache \\) -prune -o -type f -print";
@@ -3069,6 +3175,33 @@ var fileIndex = async (run, cwd, on, roots) => {
   return found?.code === 0 ? foundFiles(found.stdout) : { files: [], more: 0 };
 };
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-files/rows.ts
+var DEEPEST = 40;
+var CHANGED_LIMIT = 60;
+var treeRows = (entries, open) => {
+  const rows = [];
+  const add = (folder, depth) => {
+    if (depth > DEEPEST)
+      return;
+    for (const { name, dir } of entries.get(folder) ?? []) {
+      if (rows.length >= TOTAL)
+        return;
+      const path = folder ? `${folder}/${name}` : name;
+      rows.push({ path, name, dir, depth });
+      if (dir && open.has(path))
+        add(path, depth + 1);
+    }
+  };
+  add("", 0);
+  return rows;
+};
+var changedMarks = (marks, root) => {
+  if (!root)
+    return { shown: [], more: 0 };
+  const prefix = `${root.replace(/\/+$/, "")}/`;
+  return cap(Object.entries(marks).flatMap(([full, mark]) => full.startsWith(prefix) ? [{ full, rel: full.slice(prefix.length), mark }] : []).sort((a, b) => a.rel.localeCompare(b.rel)), CHANGED_LIMIT);
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-files/folder.ts
 var REFRESH_MS = 1e4;
 var WATCH_MS = 2000;
@@ -3083,6 +3216,9 @@ class Folder {
   pending = new Set;
   marks = {};
   marksMore = 0;
+  folderMarks = {};
+  changed = { shown: [], more: 0 };
+  rows = [];
   allFiles = [];
   allFilesMore = 0;
   allFilesLoaded = false;
@@ -3114,13 +3250,22 @@ class Folder {
     const pane = f?.pane ? panes3().find((p) => p.pane === f.pane) : null;
     if (pane?.mod || heldConversation())
       return this.repo;
-    const space = spaces5().find((s) => s.active);
+    const space = spaces6().find((s) => s.active);
     const on = space?.machine ?? null;
     const cwd = pane?.cwd || f?.cwd || space?.folder || null;
     return { key: JSON.stringify([cwd, on, space?.id]), cwd, on };
   }
   index(where) {
     return fileIndex(exec3, where.cwd, where.on, where.project ? libraryRoots : undefined);
+  }
+  arrange() {
+    this.rows = treeRows(this.entries, this.open);
+  }
+  mark({ marks, more }) {
+    this.marks = marks;
+    this.marksMore = more;
+    this.folderMarks = dirtyFolderMarks(marks, this.where.cwd);
+    this.changed = changedMarks(marks, this.where.cwd);
   }
   due() {
     return Date.now() - this.at > (this.touched ? WATCH_MS : REFRESH_MS);
@@ -3170,8 +3315,8 @@ class Folder {
       this.entries = new Map;
       this.open = new Set(this.saved.get(next.key));
       this.pending = new Set;
-      this.marks = {};
-      this.marksMore = 0;
+      this.mark({ marks: {}, more: 0 });
+      this.arrange();
       this.allFiles = [];
       this.allFilesMore = 0;
       this.allFilesLoaded = false;
@@ -3196,11 +3341,10 @@ class Folder {
             return;
           await this.loadFolder(path, where);
         }
-        const { marks, more } = await gitMarks(where.cwd, where.on);
+        const marks = await gitMarks(where.cwd, where.on);
         if (!this.current(where))
           return;
-        this.marks = marks;
-        this.marksMore = more;
+        this.mark(marks);
         if (reloadIndex) {
           const { files, more: filesMore } = await this.index(where);
           if (!this.current(where))
@@ -3217,6 +3361,7 @@ class Folder {
       } finally {
         if (this.where === where)
           this.loading = false;
+        this.arrange();
         spawned.notify();
       }
     });
@@ -3247,12 +3392,15 @@ class Folder {
       return;
     const parts = relFolder.split("/").filter(Boolean);
     const missing = [];
+    const before = this.open.size;
     for (let i = 1;i <= parts.length; i++) {
       const folder = parts.slice(0, i).join("/");
       this.open.add(folder);
       if (!this.entries.has(folder) && !this.pending.has(folder))
         missing.push(folder);
     }
+    if (this.open.size > before)
+      this.arrange();
     if (missing.length === 0)
       return;
     for (const folder of missing)
@@ -3272,6 +3420,7 @@ class Folder {
           for (const folder of missing)
             this.pending.delete(folder);
         }
+        this.arrange();
         spawned.notify();
       }
     });
@@ -3292,6 +3441,7 @@ class Folder {
     for (const folder of this.open)
       this.entries.delete(folder);
     this.open.clear();
+    this.arrange();
     cx.notify();
   }
   toggle(path, cx) {
@@ -3315,11 +3465,13 @@ class Folder {
           } finally {
             if (this.where === where)
               this.pending.delete(path);
+            this.arrange();
             spawned.notify();
           }
         });
       }
     }
+    this.arrange();
     cx.notify();
   }
 }
@@ -3352,7 +3504,6 @@ var TOOLBAR_H = 44;
 var TREE_ROW_H = 29;
 var TREE_INDENT = 16;
 var FILTER_LIMIT = 80;
-var CHANGED_LIMIT = 60;
 var emptyLoaded = (message = "") => ({
   state: null,
   markdown: null,
@@ -3376,6 +3527,7 @@ var tool = (t, id, name, label, click, on = false) => iconButton(t, id, name, la
 class Files extends View {
   folder;
   handle;
+  tree;
   filterInput;
   inputFocused = false;
   editorFocused = false;
@@ -3389,6 +3541,7 @@ class Files extends View {
   init(_props, cx) {
     this.folder = new Folder;
     this.handle = cx.focus_handle();
+    this.tree = new RowList(cx.focus_handle(), (row) => row.path);
     this.inputFocused = false;
     this.editorFocused = false;
     this.filter = "";
@@ -3404,7 +3557,7 @@ class Files extends View {
     });
     this.filterInput.on("blur", (_e, blurred) => {
       this.inputFocused = false;
-      setPanelFocus("files", this.handle.is_focused() || this.editorFocused);
+      setPanelFocus("files", this.listFocused() || this.editorFocused);
       blurred.notify();
     });
     this.filterInput.on("change", (_e, changed) => {
@@ -3421,7 +3574,7 @@ class Files extends View {
       const root = cwd.length > 1 ? cwd.replace(/\/+$/, "") : cwd;
       showPanelFile(this.folder.file(`${root}/${first}`));
     });
-    if (checking2())
+    if (checking3())
       return;
     cx.spawn(async () => {
       for (;; ) {
@@ -3443,6 +3596,10 @@ class Files extends View {
     this.loaded.state?.release();
     this.filterInput.release();
     this.handle.release();
+    this.tree.close();
+  }
+  listFocused() {
+    return this.handle.is_focused() || this.tree.focused;
   }
   attachEditor(state) {
     state.on("focus", (_e, focused) => {
@@ -3452,7 +3609,7 @@ class Files extends View {
     });
     state.on("blur", (_e, blurred) => {
       this.editorFocused = false;
-      setPanelFocus("files", this.handle.is_focused() || this.inputFocused);
+      setPanelFocus("files", this.listFocused() || this.inputFocused);
       blurred.notify();
     });
     return state;
@@ -3479,7 +3636,7 @@ class Files extends View {
   }
   follow(file, cx) {
     const key = file ? `${file.on ?? ""}:${file.path}:${file.shownAt ?? ""}` : "";
-    if (key === this.key || checking2())
+    if (key === this.key || checking3())
       return;
     this.key = key;
     this.crumbs.menu = null;
@@ -3552,13 +3709,13 @@ class Files extends View {
     const hasEditor = this.loaded.state !== null && (!isMd || this.mdSource);
     const machine = file ? file.on : folder.where.on;
     const git = hasRepositories(panelProject().member);
-    return h_flex4().id("files-toolbar").h(TOOLBAR_H).w_full().flex_none().px(10).gap(4).items_center().bg(t.background).map((el) => panelDivider(t, el)).child(file ? this.crumbs.view(t, file, folder.where.cwd) : h_flex4().flex_1().min_w(0).gap(6).items_center().child(svg5(icon("folder")).size(CHROME_ICON).text_color(t.muted)).child(div3().truncate().font_medium().child(rootLabelOf(folder.where.cwd)))).when(machine !== null, (el) => el.child(div3().max_w(80).truncate().text_size(META).text_color(t.muted).child(machine ?? ""))).when(isMd, (el) => el.child(h_flex4().flex_none().items_center().children(["Preview", "Source"].map((label) => {
+    return h_flex4().id("files-toolbar").h(TOOLBAR_H).w_full().flex_none().px(10).gap(4).items_center().bg(t.background).map((el) => panelDivider(t, el)).child(file ? this.crumbs.view(t, file, folder.where.cwd) : h_flex4().flex_1().min_w(0).gap(6).items_center().child(svg5(icon("folder")).size(CHROME_ICON).text_color(t.muted)).child(div4().truncate().font_medium().child(rootLabelOf(folder.where.cwd)))).when(machine !== null, (el) => el.child(div4().max_w(80).truncate().text_size(META).text_color(t.muted).child(machine ?? ""))).when(isMd, (el) => el.child(h_flex4().flex_none().items_center().children(["Preview", "Source"].map((label) => {
       const active = this.mdSource === (label === "Source");
       return button("files-md-" + label, label).selected(active).h(26).px(8).rounded_full().items_center().text_size(BODY).cursor_pointer().when(active, (row) => row.bg(t.border)).when(!active, (row) => row.text_color(t.muted).hover((s) => s.bg(t.hover))).on_click((_e, cx) => {
         if (file && !active)
           this.toggleMarkdownMode(file, cx);
       }).child(label);
-    })))).when(file !== null || git, (el) => el.child(file ? tool(t, "files-more-actions", "mods/vibest-files/ellipsis.svg", "File actions", () => openFileToolbarContextMenu({
+    })))).when(file !== null || git && folder.changed.shown.length === 0, (el) => el.child(file ? tool(t, "files-more-actions", "mods/vibest-files/ellipsis.svg", "File actions", () => openFileToolbarContextMenu({
       fullPath: file.path,
       relPath: relativeFilePath(file, folder.where.cwd),
       on: file.on,
@@ -3573,30 +3730,17 @@ class Files extends View {
       this.filterInput.focus();
     })).when(file !== null, (el) => el.child(tool(t, "files-toggle-tree", "sidebar", treeVisible ? "Hide files" : "Show files", (cx) => this.setTreeOpen(!treeVisible, cx), treeVisible)));
   }
-  rows(prefix, depth, out, t, shown, folderMarks) {
-    if (out.length >= TOTAL || depth > 40)
-      return out;
-    const folder = this.folder;
-    const cwd = folder.where.cwd ?? "";
-    const root = cwd.length > 1 ? cwd.replace(/\/+$/, "") : cwd;
-    for (const entry of folder.entries.get(prefix) ?? []) {
-      if (out.length >= TOTAL)
-        break;
-      const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-      const open = folder.open.has(path);
-      const full = `${root}/${path}`;
-      const mark = folder.marks[full];
-      const dirMark = entry.dir ? folderMarks[path] : undefined;
-      const on = !entry.dir && shown?.path === full && shown.on === folder.where.on;
-      const muted = !on && isMutedTreeEntry(entry.name);
-      out.push(button(`file-${path}`, path).selected(on).h(TREE_ROW_H).flex_none().pl(10 + depth * TREE_INDENT).pr(ROW_X).gap(8).items_center().rounded(RADIUS).cursor_pointer().when(on, (el) => el.bg(t.border).text_color(t.foreground)).when(!on, (el) => el.text_color(muted ? t.dim : t.foreground).hover((s) => s.bg(t.hover))).on_mouse_down("right", (_e, cx) => {
-        cx.stop_propagation();
-        openFileTreeContextMenu({ file: folder.file(full), relPath: path, isDir: entry.dir });
-      }).on_click((event, cx) => entry.dir ? folder.toggle(path, cx) : showPanelFile(folder.file(full), event.click_count === 2)).child(entry.dir ? svg5(icon(open ? "chevron-down" : "folder")).size(INLINE_ICON).flex_none().text_color(muted ? t.dim : t.muted) : fileGlyph(t, entry.name)).child(div3().flex_1().min_w(0).truncate().child(entry.name)).when(Boolean(mark), (el) => el.child(div3().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? ""))).when(!mark && Boolean(dirMark), (el) => el.child(div3().size(6).flex_none().rounded_full().bg(markColor(t, dirMark ?? "")))));
-      if (entry.dir && open)
-        this.rows(path, depth + 1, out, t, shown, folderMarks);
-    }
-    return out;
+  row(t, { path, name, dir, depth }, shown, selected) {
+    const { folder } = this;
+    const full = this.fullPath(path);
+    const mark = folder.marks[full];
+    const dirMark = dir ? folder.folderMarks[path] : undefined;
+    const on = !dir && shown?.path === full && shown.on === folder.where.on;
+    const muted = !on && isMutedTreeEntry(name);
+    return h_flex4().id(`file-${path}`).accessibility_label(path).w_full().h(TREE_ROW_H).flex_none().pl(10 + depth * TREE_INDENT).pr(ROW_X).gap(8).items_center().rounded(RADIUS).cursor_pointer().text_color(muted ? t.dim : t.foreground).when(on, (el) => el.bg(t.border)).when(selected, (el) => el.bg(t.selected)).when(!on && !selected, (el) => el.hover((s) => s.bg(t.hover))).child(dir ? svg5(icon(folder.open.has(path) ? "chevron-down" : "folder")).size(INLINE_ICON).flex_none().text_color(muted ? t.dim : t.muted) : fileGlyph(t, name)).child(div4().flex_1().min_w(0).truncate().child(name)).when(Boolean(mark), (el) => el.child(div4().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? ""))).when(!mark && Boolean(dirMark), (el) => el.child(div4().size(6).flex_none().rounded_full().bg(markColor(t, dirMark ?? ""))));
+  }
+  fullPath(path) {
+    return `${(this.folder.where.cwd ?? "").replace(/\/+$/, "")}/${path}`;
   }
   filteredRows(t, shown) {
     const folder = this.folder;
@@ -3606,9 +3750,9 @@ class Files extends View {
     const notes = [
       ...more > 0 ? [`Showing the first ${FILTER_LIMIT} matches; type more to narrow them`] : [],
       ...folder.allFilesMore > 0 ? [`Search covers the first ${REPO_FILES_LIMIT.toLocaleString("en-US")} files of this folder`] : []
-    ].map((note) => div3().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(note));
+    ].map((note) => div4().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(note));
     if (folder.allFilesLoading && folder.allFiles.length === 0) {
-      return [div3().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child("Indexing files…")];
+      return [div4().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child("Indexing files…")];
     }
     if (matches.length === 0) {
       return [
@@ -3624,38 +3768,42 @@ class Files extends View {
       return button(`filter-${relPath}`, relPath).selected(on).h(TREE_ROW_H).flex_none().px(ROW_X).gap(6).items_center().rounded(RADIUS).cursor_pointer().tooltip(relPath).when(on, (el) => el.bg(t.border).text_color(t.foreground)).when(!on, (el) => el.text_color(t.foreground).hover((s) => s.bg(t.hover))).on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         openFileTreeContextMenu({ file: folder.file(full), relPath, isDir: false });
-      }).on_click((event) => showPanelFile(folder.file(full), event.click_count === 2)).child(fileGlyph(t, relPath)).child(div3().flex_none().child(fileName(relPath))).when(parent !== "", (el) => el.child(div3().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div3().flex_1().min_w(0))).when(Boolean(mark), (el) => el.child(div3().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? "")));
+      }).on_click((event) => showPanelFile(folder.file(full), event.click_count === 2)).child(fileGlyph(t, relPath)).child(div4().flex_none().child(fileName(relPath))).when(parent !== "", (el) => el.child(div4().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div4().flex_1().min_w(0))).when(Boolean(mark), (el) => el.child(div4().flex_none().text_size(META).font_semibold().text_color(markColor(t, mark ?? "")).child(mark ?? "")));
     });
     return [...rows, ...notes];
   }
   treePanel(t, file) {
     const folder = this.folder;
     const filtering = this.filter.trim() !== "";
-    const folderMarks = filtering ? {} : dirtyFolderMarks(folder.marks, folder.where.cwd);
     const empty = folder.error || (folder.loading ? "Loading files…" : folder.where.cwd ? "No files" : "No folder");
-    const listChildren = filtering ? this.filteredRows(t, file) : this.rows("", 0, [], t, file, folderMarks);
-    return v_flex3().size_full().min_h(0).map((el) => panelDivider(t, el, "left")).child(h_flex4().px(8).h(36).gap(4).flex_none().items_center().when(!this.searching, (el) => el.child(div3().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child("workspace"))).when(this.searching, (el) => el.child(h_flex4().flex_1().min_w(0).h(28).pl(6).items_center().rounded(RADIUS).bg(t.hover).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).accessibility_label("Search files").flex_1().min_w(0).h_full().text_size(META).text_color(t.foreground)).child(tool(t, "files-filter-clear", "x", "Close search", (cx) => {
+    return v_flex3().size_full().min_h(0).map((el) => panelDivider(t, el, "left")).child(h_flex4().px(8).h(36).gap(4).flex_none().items_center().when(!this.searching, (el) => el.child(div4().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child("workspace"))).when(this.searching, (el) => el.child(h_flex4().flex_1().min_w(0).h(28).pl(6).items_center().rounded(RADIUS).bg(t.hover).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input.new(this.filterInput).accessibility_label("Search files").flex_1().min_w(0).h_full().text_size(META).text_color(t.foreground)).child(tool(t, "files-filter-clear", "x", "Close search", (cx) => {
       this.filterInput.set_value("");
       this.filter = "";
       this.searching = false;
       cx.notify();
-    })))).when(!filtering && folder.open.size > 0, (el) => el.child(tool(t, "files-collapse-all", "minus", "Collapse all folders", (cx) => folder.collapseAll(cx)))).child(tool(t, "files-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh files", (cx) => folder.refresh(cx)))).child(v_flex3().id("files-tree").role("list").flex_1().min_h(0).overflow_y_scrollbar().p(PANE_INSET).children(listChildren).when(!filtering && (Boolean(folder.error) || !folder.entries.get("")?.length), (el) => el.child(readable("files-empty", empty).px(ROW_X).py(ROW_Y).text_size(BODY).text_color(t.dim))).when(!filtering && folder.limited, (el) => el.child(div3().px(ROW_X).py(ROW_Y).text_size(META).text_color(t.dim).child(`File list limited to ${PER_FOLDER} entries per folder and ${TOTAL.toLocaleString("en-US")} total`))));
+    })))).when(!filtering && folder.open.size > 0, (el) => el.child(tool(t, "files-collapse-all", "minus", "Collapse all folders", (cx) => folder.collapseAll(cx)))).child(tool(t, "files-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh files", (cx) => folder.refresh(cx)))).when(filtering, (el) => el.child(v_flex3().id("files-tree").role("list").flex_1().min_h(0).overflow_y_scrollbar().p(PANE_INSET).children(this.filteredRows(t, file)))).when(!filtering && (folder.error !== null || folder.rows.length === 0), (el) => el.child(readable("files-empty", empty).px(PANE_TEXT_X).py(PANE_TEXT_Y).text_size(BODY).text_color(t.dim))).when(!filtering && folder.rows.length > 0, (el) => el.child(v_flex3().flex_1().min_h(0).p(PANE_INSET).child(this.tree.view({
+      id: "files-tree",
+      label: "Files",
+      rows: folder.rows,
+      height: TREE_ROW_H,
+      draw: (row, selected) => this.row(t, row, file, selected),
+      activate: ({ path, dir }, cx, doubleClick) => dir ? folder.toggle(path, cx) : showPanelFile(folder.file(this.fullPath(path)), doubleClick),
+      menu: ({ path, dir }) => openFileTreeContextMenu({ file: folder.file(this.fullPath(path)), relPath: path, isDir: dir })
+    })))).when(!filtering && folder.limited, (el) => el.child(div4().flex_none().px(PANE_TEXT_X).py(ROW_Y).text_size(META).text_color(t.dim).child(`File list limited to ${PER_FOLDER} entries per folder and ${TOTAL.toLocaleString("en-US")} total`)));
   }
   emptyViewer(t) {
     const folder = this.folder;
     const cwd = folder.where.cwd;
-    const root = cwd ? cwd.length > 1 ? cwd.replace(/\/+$/, "") : cwd : "";
-    const prefix = root ? `${root}/` : "";
-    const { shown: changed, more } = cap(root ? Object.entries(folder.marks).filter(([full]) => full.startsWith(prefix)).map(([full, mark]) => ({ full, rel: full.slice(prefix.length), mark })).sort((a, b) => a.rel.localeCompare(b.rel)) : [], CHANGED_LIMIT);
+    const { shown: changed, more } = folder.changed;
     const total = changed.length + more;
     const counted = folder.marksMore > 0 ? `${total}+` : `${total}`;
     if (changed.length > 0) {
-      return v_flex3().id("files-empty-changed").size_full().min_h(0).overflow_y_scrollbar().p(20).gap(10).child(h_flex4().items_center().justify_between().gap(8).child(h_flex4().gap(6).items_center().child(svg5(icon("git-compare")).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div3().font_semibold().text_size(BODY).text_color(t.foreground).child(`Uncommitted changes (${counted})`))).child(button("files-empty-open-changes", "Open diff").text_size(META).text_color(t.accent ?? t.ansi4).hover((s) => s.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab("changes")).child("Open diff →"))).child(v_flex3().gap(2).children(changed.map((item) => {
+      return v_flex3().id("files-empty-changed").size_full().min_h(0).overflow_y_scrollbar().p(20).gap(10).child(h_flex4().items_center().justify_between().gap(8).child(h_flex4().gap(6).items_center().child(svg5(icon("git-compare")).size(CHROME_ICON).flex_none().text_color(t.muted)).child(div4().font_semibold().text_size(BODY).text_color(t.foreground).child(`Uncommitted changes (${counted})`))).child(button("files-empty-open-changes", "Open diff").text_size(META).text_color(t.accent ?? t.ansi4).hover((s) => s.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab("changes")).child("Open diff →"))).child(v_flex3().gap(2).children(changed.map((item) => {
         const parent = dirOf(item.rel);
-        return button(`changed-${item.rel}`, "Open changed file", item.rel).h(TREE_ROW_H).px(8).gap(6).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => showPanelFile(folder.file(item.full))).child(fileGlyph(t, item.rel)).child(div3().min_w(0).truncate().text_color(t.foreground).child(fileName(item.rel))).when(parent !== "", (el) => el.child(div3().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div3().flex_1().min_w(0))).child(div3().flex_none().text_size(META).font_semibold().text_color(markColor(t, item.mark)).child(item.mark));
-      }))).when(more > 0 || folder.marksMore > 0, (el) => el.child(div3().px(8).text_size(META).text_color(t.dim).child(`Showing ${changed.length} of ${counted}; Open diff shows them all`)));
+        return button(`changed-${item.rel}`, "Open changed file", item.rel).h(TREE_ROW_H).px(8).gap(6).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => showPanelFile(folder.file(item.full))).child(fileGlyph(t, item.rel)).child(div4().min_w(0).truncate().text_color(t.foreground).child(fileName(item.rel))).when(parent !== "", (el) => el.child(div4().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(parent))).when(parent === "", (el) => el.child(div4().flex_1().min_w(0))).child(div4().flex_none().text_size(META).font_semibold().text_color(markColor(t, item.mark)).child(item.mark));
+      }))).when(more > 0 || folder.marksMore > 0, (el) => el.child(div4().px(8).text_size(META).text_color(t.dim).child(`Showing ${changed.length} of ${counted}; Open diff shows them all`)));
     }
-    return v_flex3().size_full().gap(8).items_center().justify_center().px(20).text_color(t.dim).child(svg5("mods/files/folder.svg").size(EMPTY_STATE_ICON).text_color(t.muted)).child(div3().font_semibold().text_size(BODY).text_color(t.foreground).child(rootLabelOf(cwd))).child(readable("file-hint", "Pick or filter a file on the right").text_size(META));
+    return v_flex3().size_full().gap(8).items_center().justify_center().px(20).text_color(t.dim).child(svg5("mods/files/folder.svg").size(EMPTY_STATE_ICON).text_color(t.muted)).child(div4().font_semibold().text_size(BODY).text_color(t.foreground).child(rootLabelOf(cwd))).child(readable("file-hint", "Pick or filter a file on the right").text_size(META));
   }
   viewer(file, t) {
     if (file === null)
@@ -3674,13 +3822,13 @@ class Files extends View {
       return markdownView(`file-${this.key}`, this.loaded.markdown, t.foreground, terminalFontSize());
     }
     if (this.loaded.state !== null) {
-      return div3().size_full().on_mouse_down("left", (_e, clicked) => clicked.stop_propagation()).child(Editor.new(this.loaded.state).font_family(terminalFont() || "JetBrains Mono").text_size(terminalFontSize()).size_full());
+      return div4().size_full().on_mouse_down("left", (_e, clicked) => clicked.stop_propagation()).child(Editor.new(this.loaded.state).font_family(terminalFont() || "JetBrains Mono").text_size(terminalFontSize()).size_full());
     }
-    return div3().size_full().px(PANE_TEXT_X).py(PANE_TEXT_Y).text_color(t.dim).child(this.loaded.message);
+    return div4().size_full().px(PANE_TEXT_X).py(PANE_TEXT_Y).text_color(t.dim).child(this.loaded.message);
   }
   render(cx) {
     const folder = this.folder;
-    if (!checking2() && panelShows(FILE_CHILD)) {
+    if (!checking3() && panelShows(FILE_CHILD)) {
       if (folder.moved() || folder.due())
         folder.refresh(cx);
       if (this.filter.trim() !== "")
@@ -3691,8 +3839,8 @@ class Files extends View {
     const file = visibleFile(panel);
     this.mdSource = panel.mdSource;
     this.follow(file, cx);
-    if (!checking2()) {
-      setPanelFocus("files", this.handle.is_focused() || this.inputFocused || this.editorFocused);
+    if (!checking3()) {
+      setPanelFocus("files", this.listFocused() || this.inputFocused || this.editorFocused);
       const action = consumeFilesAction();
       if (action === "files-toggle-md" && file !== null)
         this.toggleMarkdownMode(file, cx);
@@ -3713,7 +3861,7 @@ class Files extends View {
         this.handle.focus();
         keyed.notify();
       }
-    }).child(this.toolbar(file, treeVisible, t)).when(treeVisible, (el) => el.child(h_resizable("vibest-files-body").flex_1().min_h(0).child(resizable_panel().child(this.viewer(file, t))).child(resizable_panel().size(211).size_range(176, 420).child(this.treePanel(t, file))))).when(!treeVisible, (el) => el.child(div3().flex_1().min_h(0).size_full().child(this.viewer(file, t))));
+    }).child(this.toolbar(file, treeVisible, t)).when(treeVisible, (el) => el.child(h_resizable("vibest-files-body").flex_1().min_h(0).child(resizable_panel().child(this.viewer(file, t))).child(resizable_panel().size(211).size_range(176, 420).child(this.treePanel(t, file))))).when(!treeVisible, (el) => el.child(div4().flex_1().min_h(0).size_full().child(this.viewer(file, t))));
   }
 }
 export {
