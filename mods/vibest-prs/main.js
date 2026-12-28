@@ -1293,7 +1293,27 @@ var require_cronstrue = __commonJS(function(exports, module) {
 
 // packages/schema/src/text.ts
 var MARK = "…";
-var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
+var LAST_ASCII = 127;
+var CLUSTER = /\r\n|\p{RI}{2}|.(?:[\p{M}\p{Emoji_Modifier}\u{1160}-\u{11ff}\u{200c}\u{e0020}-\u{e007f}]|\u{200d}\p{Extended_Pictographic}?)*/gsu;
+var clusterStartWithoutIntl = (text, index) => {
+  let from = index;
+  while (from > 0 && (text.charCodeAt(from) > LAST_ASCII || text[from] === `
+`))
+    from--;
+  for (const match of text.slice(from, index + 2).matchAll(CLUSTER)) {
+    const start = from + match.index;
+    if (start + match[0].length > index)
+      return start;
+  }
+  return index;
+};
+var clusterStart = (text, index) => {
+  const Segmenter = globalThis.Intl?.Segmenter;
+  if (Segmenter === undefined)
+    return clusterStartWithoutIntl(text, index);
+  const segments = new Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2));
+  return segments.containing(index)?.index ?? index;
+};
 var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
 var cap = (items, max) => ({
   shown: items.slice(0, max),
@@ -1326,7 +1346,8 @@ var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var inHc = (environment) => environment.here?.find((item) => item.runtime === "hc");
+var hcMachine = (environment) => inHc(environment)?.as;
 var environmentPlace = (state, environmentId) => {
   if (environmentId === state.localEnvironmentId)
     return { environmentId, label: null, machine: null };
@@ -1336,7 +1357,7 @@ var environmentPlace = (state, environmentId) => {
   return {
     environmentId,
     label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
+    machine: inHc(environment)?.visible === true ? hcMachine(environment) : undefined
   };
 };
 var relativeTime = (at, now) => {
@@ -1349,6 +1370,20 @@ var relativeTime = (at, now) => {
     return `${minutes}m`;
   const hours = Math.floor(minutes / 60);
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
+};
+
+// packages/state/src/start.ts
+var pullTask = (number, title, branch) => ({
+  name: `#${number} ${title}`,
+  words: `Work on pull request #${number}: ${title}
+Start from its branch, ${branch}, in a worktree of its own.
+`
+});
+
+// packages/state/src/project-card.ts
+var folderEnd = (folder) => {
+  const parts = folder.split("/").filter((part) => part !== "");
+  return parts.length <= 2 ? folder : `…/${parts.slice(-2).join("/")}`;
 };
 
 // packages/state/src/project-groups.ts
@@ -1364,7 +1399,7 @@ var singleIdentity = (key, p) => {
   const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
   return single === key ? single : null;
 };
-var labelOf = (key, p) => {
+var nameOf = (key, p) => {
   const single = singleIdentity(key, p);
   const folder = lastSegment(p.project.directory);
   if (!single)
@@ -1372,15 +1407,22 @@ var labelOf = (key, p) => {
   const name = lastSegment(single);
   return folder.toLowerCase() === name.toLowerCase() ? folder : name;
 };
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
+var ownerAndName = (identity) => identity.split("/").filter(Boolean).slice(-2).join("/");
+var sharesMachine = (a, b) => a.members.some((m) => b.members.some((other) => other.environmentId === m.environmentId));
 var distinct = (groups) => {
-  const count = new Map;
+  const named = new Map;
   for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+    named.set(g.name, [...named.get(g.name) ?? [], g]);
+  return groups.map((g) => {
+    const others = named.get(g.name).filter((other) => other !== g);
+    const near = others.some((other) => sharesMachine(g, other));
+    const far = others.some((other) => !sharesMachine(g, other));
+    const { project, label: machine } = g.members[0];
+    const identity = singleIdentity(g.key, project);
+    const name = near && identity ? ownerAndName(identity) : g.name;
+    const label = near && !identity ? folderEnd(project.project.directory) : name;
+    return { ...g, name, label, machine: far ? machine : null };
+  });
 };
 var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
@@ -1425,9 +1467,12 @@ var projectGroups = (state) => {
   }
   return distinct([...groups].map(([key, { members, sessions }]) => {
     const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    const name = nameOf(key, sorted[0].project);
     return {
       key,
-      label: labelOf(key, sorted[0].project),
+      label: name,
+      name,
+      machine: null,
       members: sorted,
       tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
       sessions: sessions.sort(recent)
@@ -1455,6 +1500,10 @@ var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
 var samePath = (a, b) => trimmed(a) === trimmed(b);
 var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
 var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
+var soleTitle = (owners, worktree) => {
+  const [first, ...rest] = owners.filter((s) => ownsWorktree(s.directory, worktree));
+  return rest.every((s) => s.sessionId === first?.sessionId) ? first?.title || null : null;
+};
 var parseWorktrees = (porcelain) => porcelain.split(`
 
 `).flatMap((block) => {
@@ -1474,7 +1523,7 @@ var placeIn = (chosen, focus, page) => {
     return null;
   const { directory: root, repositories } = member.project.project;
   const wanted = session?.session.directory ?? root;
-  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ directory: s.session.directory, title: s.session.title }));
+  const owners = chosen.group.sessions.filter((s) => s.session.environmentId === member.environmentId && s.session.projectId === member.project.project.projectId).map((s) => ({ sessionId: s.session.sessionId, directory: s.session.directory, title: s.session.title }));
   const project = JSON.stringify([member.environmentId, root, member.machine]);
   return {
     session: session?.session,
@@ -1549,18 +1598,20 @@ var PROGRESS_LABELS = {
   approved: "Approved"
 };
 var isDone = (progress) => progress === "checksPassed" || progress === "approved";
-var ROW = `fragment Row on PullRequest {
-  number title url state isDraft additions deletions updatedAt headRefName mergeable reviewDecision
-  commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-}`;
+var ROW = "number title url state isDraft additions deletions updatedAt headRefName";
+var STEPS = "mergeable reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
 var repositoryQuery = (name, index, fields) => {
   const [owner, repo] = name.split("/");
   return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${fields} }`;
 };
-var connection = (state) => `${state.toLowerCase()}: pullRequests(first: 100, states: ${state}, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ...Row } }`;
-var listQuery = (names) => `query { ${names.map((name, i) => repositoryQuery(name, i, ["OPEN", "MERGED", "CLOSED"].map(connection).join(" "))).join(" ")} } ${ROW}`;
+var CONNECTIONS = ["open", "merged", "closed"];
+var listQuery = (names, of) => {
+  const row = of === "open" ? `${ROW} ${STEPS}` : ROW;
+  const newest = `pullRequests(first: 100, states: ${of.toUpperCase()}, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ${row} } }`;
+  return `query { ${names.map((name, i) => repositoryQuery(name, i, newest)).join(" ")} }`;
+};
 var pullState = (state, draft) => state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : draft ? "draft" : "open";
-var checksOf = (pull) => pull.commits.nodes[0]?.commit.statusCheckRollup?.state;
+var checksOf = (pull) => pull.commits?.nodes[0]?.commit.statusCheckRollup?.state;
 var progress = (pull) => {
   if (pull.state !== "OPEN")
     return [];
@@ -1573,6 +1624,8 @@ var progress = (pull) => {
   ];
 };
 var blockers = (pull) => {
+  if (pull.state !== "OPEN")
+    return [];
   const checks = checksOf(pull);
   return [
     ...checks === "FAILURE" || checks === "ERROR" ? ["checks"] : [],
@@ -1586,21 +1639,18 @@ var reply = (json) => {
     throw new Error(parsed.errors[0].message);
   return parsed.data;
 };
-var CONNECTIONS = ["open", "merged", "closed"];
-var pullRows = (json, repos, owners) => {
+var NONE = { loaded: 0, total: 0 };
+var NO_PULLS = { rows: [], totals: { open: NONE, merged: NONE, closed: NONE } };
+var connectionOf = (state) => state === "draft" ? "open" : state;
+var pullRows = (json, repos, owners, of, known) => {
   const data = reply(json);
-  const page = (index, c) => data[`r${index}`][c];
-  const sum = (c) => ({
-    loaded: repos.reduce((n, _, i) => n + page(i, c).nodes.length, 0),
-    total: repos.reduce((n, _, i) => n + page(i, c).totalCount, 0)
-  });
+  const pages = repos.map((_, index) => data[`r${index}`].pullRequests);
   const rows = repos.flatMap(({ name, worktrees }, index) => {
     const agent = (branch) => {
       const tree = worktrees.find((w) => w.branch === branch);
-      return tree && owners.find((owner) => ownsWorktree(owner.directory, tree.path))?.title || null;
+      return tree ? soleTitle(owners, tree.path) : null;
     };
-    const { open, merged, closed } = data[`r${index}`];
-    return [...open.nodes, ...merged.nodes, ...closed.nodes].map((pull) => ({
+    return pages[index].nodes.map((pull) => ({
       url: pull.url,
       repository: name,
       number: pull.number,
@@ -1614,10 +1664,12 @@ var pullRows = (json, repos, owners) => {
       agent: agent(pull.headRefName)
     }));
   });
-  return { rows, totals: { open: sum("open"), merged: sum("merged"), closed: sum("closed") } };
+  const fresh = new Set(rows.map((row) => row.url));
+  const kept = known.rows.filter((row) => connectionOf(row.state) !== of && !fresh.has(row.url));
+  const total = pages.reduce((n, page) => n + page.totalCount, 0);
+  return { rows: [...kept, ...rows], totals: { ...known.totals, [of]: { loaded: rows.length, total } } };
 };
 var filtering = ({ query, states, blockers, agents }) => query.trim() !== "" || states.size + blockers.size + agents.size > 0;
-var connectionOf = (state) => state === "draft" ? "open" : state;
 var truncated = ({ loaded, total }) => loaded < total;
 var groupCount = (state, shown, totals, filtered) => {
   const page = totals[connectionOf(state)];
@@ -1728,21 +1780,22 @@ var pullDetail = (json) => {
   };
 };
 var OFFLINE = "Offline";
-var install = (machine) => `Install the GitHub CLI on ${machine ?? "this machine"}`;
-var ghNotStarted = (error, machine) => /no such file|not found|not installed|enoent/i.test(error) ? install(machine) : OFFLINE;
+var NO_ANSWER = "GitHub did not answer";
+var AWAY = /is unreachable|still connecting to|lost the line to|didn't answer within|needs a login/i;
+var CORE_GONE = /lost the core|no reply from core|the core (stopped|restarted)/i;
+var install = (machine) => `Install the GitHub CLI on ${machine ?? "this computer"}`;
+var ghNotStarted = (error, machine) => {
+  if (AWAY.test(error) || CORE_GONE.test(error))
+    return OFFLINE;
+  return /no such file|not found|not installed|enoent/i.test(error) ? install(machine) : NO_ANSWER;
+};
 var ghFailed = (code, stderr, machine) => {
   if (code === 127)
     return install(machine);
-  return code === 4 || /gh auth login|HTTP 401|bad credentials/i.test(stderr) ? `Run gh auth login on ${machine ?? "this machine"}` : OFFLINE;
+  if (code === 4 || /gh auth login|HTTP 401|bad credentials/i.test(stderr))
+    return `Run gh auth login on ${machine ?? "this computer"}`;
+  return /error connecting|dial tcp|no such host|network is unreachable/i.test(stderr) ? OFFLINE : NO_ANSWER;
 };
-
-// packages/state/src/start.ts
-var pullTask = (number, title, branch) => ({
-  name: `#${number} ${title}`,
-  words: `Work on pull request #${number}: ${title}
-Start from its branch, ${branch}, in a worktree of its own.
-`
-});
 
 // packages/state/src/finish.ts
 var branchQuery = (repository, branch) => `query { ${repositoryQuery(repository, 0, `pullRequests(headRefName: ${JSON.stringify(branch)}, first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number url state isDraft headRefOid isCrossRepository } }`)} }`;
@@ -1806,14 +1859,14 @@ var pullNext = (now, pull) => {
   if (!isOpen(pull.state))
     return null;
   const { id, headRefOid, mergeable, mergeStateStatus, reviewDecision } = now.pullRequest;
-  if (pull.state === "draft")
-    return { kind: "do", act: ready(id) };
   const ask = (label, words) => ({ kind: "ask", errand: pullErrand(now, pull, label, words) });
   if (mergeable === "CONFLICTING")
     return ask("Resolve the conflicts", `Resolve the conflicts with ${pull.base} of ${pull.url}`);
   const failing = pull.checks.filter((check) => check.state === "fail").map((check) => check.name);
   if (failing.length > 0)
     return ask("Fix the failing checks", `Fix the failing checks (${failing.join(", ")}) of ${pull.url}`);
+  if (pull.state === "draft")
+    return { kind: "do", act: ready(id) };
   if (pull.checks.some((check) => check.state === "pending"))
     return wait(PROGRESS_LABELS.checksRunning);
   const last = pull.commits.length < pull.commitCount ? undefined : pull.commits.at(-1);
@@ -1855,7 +1908,7 @@ var isFollowed = (url, automations) => {
 var ghRefused = (code, stderr, machine) => {
   const what = ghFailed(code, stderr, machine);
   const why = /^gh: ([^]*)$/.exec(stderr.trim())?.[1];
-  return why !== undefined && what === OFFLINE ? why : what;
+  return why !== undefined && what === NO_ANSWER ? why : what;
 };
 var holding = (folders, folder) => folders.filter((each) => `${trimmed(folder)}/`.startsWith(`${trimmed(each)}/`)).sort((a, b) => b.length - a.length)[0];
 var workerOf = (sessions, environmentId, worktrees, folder) => {
@@ -1874,8 +1927,10 @@ var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on =
 
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
+var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
 var ALL_TABS = [
   "overview",
+  "attention",
   "agents",
   "issues",
   "notes",
@@ -1887,7 +1942,7 @@ var ALL_TABS = [
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
+  ...open.filter((tab) => !isPinnedTab(tab))
 ];
 var openTabs = (saved) => {
   const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
@@ -1916,10 +1971,14 @@ var patchPanel = (panels, key, patch) => ({
   [key]: { ...projectPanel(panels, key), ...patch }
 });
 var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var isInspectorTab = (item) => isPanelTab(item) && item !== "attention" && item !== "files" && item !== "changes" && item !== "prs";
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
-    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
+    return {
+      ...state,
+      active: item,
+      open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
+    };
   const { files, preview } = state;
   const existing = files.find((file) => sameFile(file, item));
   if (existing)
@@ -2360,7 +2419,7 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
-var noCounts = { attention: 0, automation: 0 };
+var noCounts = { attention: 0, automation: 0, projects: {} };
 var noAttention = [];
 var VIEW = {
   projectTabs: {
@@ -2372,7 +2431,11 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
-  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  hubCounts: {
+    key: "vibest.hub-counts",
+    parse: (stored) => ({ ...noCounts, ...json(stored, noCounts) }),
+    serialize: (value) => JSON.stringify(value)
+  },
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
   vibestdVersion: {
@@ -2407,13 +2470,13 @@ var SIGNAL = {
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
   archivePending: "vibest.archive-pending",
-  projectSwitch: "vibest.project-switch",
-  switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
-  homeEnvironment: "vibest.environment.home-environment"
+  homeEnvironment: "vibest.environment.home-environment",
+  startAsked: "vibest.environment.start-asked",
+  shownTab: "vibest.environment.shown-tab"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -2485,10 +2548,9 @@ var recordActivatedProjectTab = (projectKey, entry) => {
     return readProjectTabs();
   const before = readProjectTabs();
   const next = activateProjectTab(before, projectKey, entry);
-  const fullKey = fullKeyOf(projectKey, entryTabKey(entry));
   if (!projectTabsEqual(before, next))
     writeProjectTabs(next);
-  writeSyncState({ pendingFullKey: fullKey, pendingUntil: Date.now() + PENDING_MS, observedFullKey: fullKey });
+  writeSyncState({ pendingUntil: Date.now() + PENDING_MS, observedFullKey: fullKeyOf(projectKey, entryTabKey(entry)) });
   return next;
 };
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
@@ -2916,12 +2978,13 @@ import {
   panes as panes2,
   run as run2,
   setShared as setShared7,
-  shared as shared8,
+  shared as shared9,
   spaces as spaces4
 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
+import { div } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/control-name.ts
 var controlName = (action, target, environment) => {
@@ -2934,16 +2997,18 @@ var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 var tabItem = (id, name, selected) => Tab.new(id).accessibility_label(name).selected(selected).justify_start().line_height(GPUI_LINE_HEIGHT);
 var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
+var oneLine = (text) => div().min_w(0).truncate().child(text);
+var readableLine = (id, text, name = text) => button(id, name).role("label").tab_stop(false).min_w(0).child(oneLine(text));
 
 // apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
-import { machines, spaces as spaces3 } from "herdr";
+import { machines, shared as shared5, spaces as spaces3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
-import { openOverlay, setShared as setShared4, shared as shared5 } from "herdr";
+import { openOverlay, setShared as setShared4, shared as shared6 } from "herdr";
 var OPEN_MENU_KEY = SIGNAL.openMenu;
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
-import { setShared as setShared5, shared as shared6 } from "herdr";
+import { setShared as setShared5, shared as shared7 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus-state.ts
 var parsePanelFocus = (raw) => {
@@ -2983,7 +3048,7 @@ var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
 var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
-var readFocusMap = () => parsePanelFocus(String(shared6(FOCUS_KEY) ?? ""));
+var readFocusMap = () => parsePanelFocus(String(shared7(FOCUS_KEY) ?? ""));
 var setPanelFocus = (mod, focused) => {
   const current = readFocusMap();
   const { next, changed } = updatePanelFocus(current, mod, focused);
@@ -2999,7 +3064,7 @@ var clearPanelFocus = () => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
+import { run, setShared as setShared6, shared as shared8, window as window2 } from "herdr";
 var readPanel = (key = panelProject().key) => projectPanel(viewState.panels.get(), key);
 var updatePanel = (patch, key = panelProject().key) => {
   viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
@@ -3092,6 +3157,8 @@ var VIEW_CHILD = new Map([
   ["first", "first-view"]
 ]);
 var leaveHub = () => {
+  if (shared9(SIGNAL.startAsked))
+    setShared7(SIGNAL.startAsked, null);
   if (hubPage() !== null)
     setShared7(SIGNAL.hubPage, null);
 };
@@ -3138,6 +3205,11 @@ var startWithTask = (group, task, environmentId) => {
 
 // apps/vibest-herdr-app-layout/src/shared/errands.ts
 var ASKED = "The agent is at it…";
+var workerAt = (state, { place, worktrees, folder }) => {
+  const sessions = panelProject(state).chosen?.group.sessions ?? [];
+  const shown = sessions.filter((each) => place.session && sameSession(each.session, place.session));
+  return folder === null ? null : workerOf([...shown, ...sessions], place.environmentId, worktrees, folder);
+};
 
 class Errands {
   underWay = [];
@@ -3149,15 +3221,13 @@ class Errands {
     this.underWay = stillUnderWay(this.underWay, state.sessions);
     return this.underWay.length < before;
   }
-  ask(errand, state, { place, worktrees, folder }, cx) {
+  ask(errand, state, where, cx) {
     const { chosen } = panelProject(state);
     if (chosen === null)
       return;
-    const sessions = chosen.group.sessions;
-    const shown = sessions.filter((each) => place.session && sameSession(each.session, place.session));
-    const worker = folder === null ? null : workerOf([...shown, ...sessions], place.environmentId, worktrees, folder);
+    const worker = workerAt(state, where);
     if (worker === null) {
-      startWithTask(chosen.group, { name: errand.name, words: errand.task }, place.environmentId);
+      startWithTask(chosen.group, { name: errand.name, words: errand.task }, where.place.environmentId);
       return;
     }
     const { session } = worker;
@@ -3208,9 +3278,20 @@ class GitHub {
     const trees = await this.exec(place, "git", ["worktree", "list", "--porcelain"], path).catch(() => null);
     return trees?.code === 0 ? parseWorktrees(trees.stdout) : [];
   }
-  async list(place) {
+  async list(place, known, show) {
     const repos = await Promise.all(place.repositories.map(async ({ path, name }) => ({ name, worktrees: await this.worktrees(place, path) })));
-    return pullRows(await this.graphql(place, listQuery(repos.map((r) => r.name))), repos, place.owners);
+    const names = repos.map((r) => r.name);
+    let list = known;
+    const asked = await Promise.allSettled(CONNECTIONS.map(async (of) => {
+      const reply = await this.graphql(place, listQuery(names, of));
+      const before = new Set(list.rows);
+      list = pullRows(reply, repos, place.owners, of, list);
+      show(list, list.rows.filter((row) => !before.has(row)));
+    }));
+    const failed = asked.find((each) => each.status === "rejected");
+    if (failed)
+      throw failed.reason;
+    return list;
   }
   async pull(place, repository, number) {
     const folder = place.repositories.find((each) => each.name.toLowerCase() === repository.toLowerCase());
@@ -3303,12 +3384,12 @@ var worktreePlace = (state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/pull-view.ts
-import { h_flex as h_flex5, HoverCard, TextView, v_flex as v_flex3 } from "gpui-base";
-import { div as div5, svg as svg5 } from "gpui-kit";
+import { h_flex as h_flex6, HoverCard, TextView, v_flex as v_flex4 } from "gpui-base";
+import { div as div7, svg as svg5 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div2, svg as svg3 } from "gpui-kit";
+import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 import { svg as svg2 } from "gpui-kit";
@@ -3326,6 +3407,7 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+var CLEAR = "#00000000";
 var PANEL_INSET = 6;
 var CARD_INSET_X = 12;
 var CARD_INSET_Y = 6;
@@ -3342,7 +3424,7 @@ var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected)
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
-import { div, image, svg } from "gpui-kit";
+import { div as div2, image, svg } from "gpui-kit";
 var FILLS = new Map([
   ["claude", "#d97757"],
   ["codex", "#000000"],
@@ -3368,47 +3450,66 @@ var HIT_BOX = 24;
 var CHROME_ICON = 16;
 var INLINE_ICON = 14;
 var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
-var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
 }).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.selected))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
 
+// apps/vibest-herdr-app-layout/src/shared/changed-file.ts
+import { h_flex as h_flex3 } from "gpui-base";
+import { div as div4 } from "gpui-kit";
+var lineCounts = (t, el, add, del) => el.when(add > 0, (row) => row.child(div4().flex_none().text_size(META).text_color(t.ansi2).child(`+${add}`))).when(del > 0, (row) => row.child(div4().flex_none().text_size(META).text_color(t.ansi1).child(`−${del}`)));
+var fileLine = (t, row, path, add, del) => {
+  const at = path.lastIndexOf("/") + 1;
+  const words = h_flex3().flex_1().min_w(0).child(div4().min_w(0).text_color(t.dim).truncate().text_ellipsis_start().child(path.slice(0, at))).child(div4().flex_shrink_0().max_w_full().truncate().text_color(t.foreground).child(path.slice(at)));
+  return lineCounts(t, row.child(words), add, del);
+};
+
 // apps/vibest-herdr-app-layout/src/shared/diff-view.ts
-import { h_flex as h_flex3, Scrollbar } from "gpui-base";
-import { div as div3, list } from "gpui-kit";
+import { h_flex as h_flex4, Scrollbar, v_flex as v_flex2 } from "gpui-base";
+import { div as div5, list } from "gpui-kit";
 var LINE_HEIGHT = 1.8;
 var DIGIT_WIDTH = 0.64;
 var GUTTER_GAP = 10;
-var lineNumber = (t, value, width) => div3().w(width).flex_none().text_right().text_color(t.dim).child(value === undefined ? "" : String(value));
+var lineNumber = (t, value, width) => div5().w(width).flex_none().text_right().text_color(t.dim).child(value === undefined ? "" : String(value));
 var TINTS = {
   "+": (t) => `${t.ansi2}18`,
   "-": (t) => `${t.ansi1}18`
 };
-var wrappedLine = (row) => button("line", `${row.kind} ${row.text}`).role("label").tab_stop(false).flex_1().min_w(0).line_height(LINE_HEIGHT).child(div3().flex_1().min_w(0).whitespace_normal().child(row.text));
-var diffRow = (t, row, numbers) => {
+var wrappedLine = (row) => button("line", `${row.kind} ${row.text}`).role("label").tab_stop(false).flex_1().min_w(0).line_height(LINE_HEIGHT).child(div5().flex_1().min_w(0).whitespace_normal().child(row.text));
+var diffRow = (t, row, numbers, marked = false) => {
   if (row.kind === "file")
-    return readable("file", row.text).w_full().px(CONTROL_INSET_X).line_height(LINE_HEIGHT).truncate().bg(t.selected).font_medium().text_color(t.foreground);
+    return readableLine("file", row.text).w_full().px(CONTROL_INSET_X).line_height(LINE_HEIGHT).bg(t.hover).font_medium().text_color(t.foreground);
   if (row.kind === "@")
-    return readable("hunk", row.text).w_full().pl(numbers * 2 + GUTTER_GAP * 2).line_height(LINE_HEIGHT).truncate().bg(t.raised).text_color(t.dim);
-  const tint = TINTS[row.kind];
-  return h_flex3().w_full().items_start().gap(GUTTER_GAP).pr(INLINE_GAP).line_height(LINE_HEIGHT).when(tint !== undefined, (el) => el.bg(tint(t))).child(lineNumber(t, row.before, numbers)).child(lineNumber(t, row.after, numbers)).child(wrappedLine(row));
+    return readableLine("hunk", row.text).w_full().pl(numbers * 2 + GUTTER_GAP * 2).line_height(LINE_HEIGHT).bg(t.raised).text_color(t.dim);
+  const tint = marked ? t.border : TINTS[row.kind]?.(t) ?? CLEAR;
+  return h_flex4().w_full().items_start().gap(GUTTER_GAP).pr(INLINE_GAP).line_height(LINE_HEIGHT).bg(tint).child(lineNumber(t, row.before, numbers)).child(lineNumber(t, row.after, numbers)).child(wrappedLine(row));
 };
-var diffView = (t, id, diff) => {
+var note = (t, text, inset) => div5().ml(inset).mr(INLINE_GAP).my(INLINE_GAP_TIGHT).px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).rounded(RADIUS).border_1().border_color(t.border).bg(t.raised).child(button("note", text).role("label").tab_stop(false).w_full().min_w(0).child(div5().flex_1().min_w(0).whitespace_normal().child(text)));
+var diffView = (t, id, diff, lines) => {
   const size = terminalFontSize();
   const numbers = Math.ceil(diff.digits * size * DIGIT_WIDTH) + 2;
-  return div3().flex_1().min_h(0).w_full().relative().font_family(monoFont()).text_size(size).child(list(id, diff.rows.length, String, (index) => diffRow(t, diff.rows[index], numbers)).size_full()).child(Scrollbar.vertical(id).absolute().inset_0());
+  const line = (index, { marked, notes }) => {
+    const row = diff.rows[index];
+    const drawn = diffRow(t, row, numbers, marked === index);
+    if (row.before === undefined && row.after === undefined)
+      return drawn;
+    return v_flex2().w_full().cursor_pointer().child(drawn.id("row").hover((s) => s.bg(t.hover))).children((notes.get(index) ?? []).map((text) => note(t, text, numbers * 2 + GUTTER_GAP * 2)));
+  };
+  const rows = list(id, diff.rows.length, String, (index) => lines ? line(index, lines) : diffRow(t, diff.rows[index], numbers)).size_full();
+  return div5().flex_1().min_h(0).w_full().relative().font_family(monoFont()).text_size(size).child(lines ? rows.on_item_click((key, cx) => lines.press(Number(key), cx)) : rows).child(Scrollbar.vertical(id).absolute().inset_0());
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/view.ts
-import { Checkbox, h_flex as h_flex4, Input, Popover, v_flex as v_flex2 } from "gpui-base";
-import { div as div4, svg as svg4 } from "gpui-kit";
+import { Checkbox, h_flex as h_flex5, Input, Popover, v_flex as v_flex3 } from "gpui-base";
+import { div as div6, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
 var PULL_ICONS = {
@@ -3420,7 +3521,8 @@ var PULL_ICONS = {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/view.ts
 var pullIcon = (t, state) => svg4(PULL_ICONS[state]).size(INLINE_ICON).flex_none().text_color(pullColor(t, state));
-var lineCounts = (t, additions, deletions, size = BODY) => h_flex4().flex_none().gap(INLINE_GAP_TIGHT).text_size(size).child(div4().text_color(t.ansi2).child(`+${additions}`)).child(div4().text_color(t.ansi1).child(`-${deletions}`));
+var lineCounts2 = (t, additions, deletions) => h_flex5().flex_none().gap(INLINE_GAP_TIGHT).text_size(BODY).child(div6().text_color(t.ansi2).child(`+${additions}`)).child(div6().text_color(t.ansi1).child(`-${deletions}`));
+var refreshButton = (t, refresh) => iconButton(t, "prs-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh", refresh).tooltip("Refresh");
 var row = (t, ui, pull) => {
   const done = pull.state === "merged" || pull.state === "closed";
   const number = ui.manyRepositories ? `${pull.repository} #${pull.number}` : `#${pull.number}`;
@@ -3432,17 +3534,17 @@ var row = (t, ui, pull) => {
   return button("pull-" + pull.url, controlName(`#${pull.number}`, [pull.title, pull.agent, ...states.map((state) => state.label)].filter(Boolean).join(", "))).w_full().min_w(0).flex_none().min_h(58).px(CONTROL_INSET_X).py(CARD_INSET_Y).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().hover((el) => el.bg(t.hover)).tooltip(`#${pull.number} · ${pull.title}`).on_click((event, cx) => {
     ui.open(pull, event.click_count === 2);
     cx.notify();
-  }).child(div4().w(CHROME_ICON).flex_none().child(pullIcon(t, pull.state))).child(v_flex2().flex_1().min_w(0).child(div4().min_w(0).truncate().text_size(BODY).text_color(done ? t.muted : t.foreground).when(done, (el) => el.line_through()).child(pull.title)).child(h_flex4().min_w(0).gap(INLINE_GAP).overflow_hidden().text_size(META).child(div4().min_w(0).truncate().text_color(t.dim).child(about)).children(states.map(({ label, color }) => div4().flex_none().text_color(color).child(label))))).child(lineCounts(t, pull.additions, pull.deletions)).child(div4().flex_none().min_w(36).text_size(BODY).text_color(t.dim).text_right().child(relativeTime(pull.updatedAt, ui.now)));
+  }).child(div6().w(CHROME_ICON).flex_none().child(pullIcon(t, pull.state))).child(v_flex3().flex_1().min_w(0).child(div6().min_w(0).truncate().text_size(BODY).text_color(done ? t.muted : t.foreground).when(done, (el) => el.line_through()).child(pull.title)).child(h_flex5().min_w(0).gap(INLINE_GAP).overflow_hidden().text_size(META).child(div6().min_w(0).truncate().text_color(t.dim).child(about)).children(states.map(({ label, color }) => div6().flex_none().text_color(color).child(label))))).child(lineCounts2(t, pull.additions, pull.deletions)).child(div6().flex_none().min_w(36).text_size(BODY).text_color(t.dim).text_right().child(relativeTime(pull.updatedAt, ui.now)));
 };
-var heading = (t, ui, group) => button("prs-group-" + group.state, group.folded ? "Expand" : "Collapse", PULL_LABELS[group.state]).flex_none().h(CARD_ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).bg(t.hover).text_size(SECTION).hover((s) => s.bg(hoverFill(t))).cursor_pointer().on_click((_, cx) => ui.toggleGroup(group.state, cx)).child(chevron(!group.folded).text_color(t.dim)).child(pullIcon(t, group.state)).child(div4().font_semibold().text_color(t.foreground).child(PULL_LABELS[group.state])).child(readable("count", group.count).text_size(META).text_color(t.dim));
-var menuBox = (t) => v_flex2().w(208).p(PANEL_INSET).rounded(RADIUS).border_1().border_color(t.border).shadow_md().bg(t.popover).text_color(t.foreground).text_size(BODY).on_mouse_down("left", (_, cx) => cx.stop_propagation());
+var heading = (t, ui, group) => button("prs-group-" + group.state, group.folded ? "Expand" : "Collapse", PULL_LABELS[group.state]).flex_none().h(CARD_ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).bg(t.hover).text_size(SECTION).hover((s) => s.bg(hoverFill(t))).cursor_pointer().on_click((_, cx) => ui.toggleGroup(group.state, cx)).child(chevron(!group.folded).text_color(t.dim)).child(pullIcon(t, group.state)).child(div6().font_semibold().text_color(t.foreground).child(PULL_LABELS[group.state])).child(readable("count", group.count).text_size(META).text_color(t.dim));
+var menuBox = (t) => v_flex3().w(208).p(PANEL_INSET).rounded(RADIUS).border_1().border_color(t.border).shadow_md().bg(t.popover).text_color(t.foreground).text_size(BODY).on_mouse_down("left", (_, cx) => cx.stop_propagation());
 var menuItem = (t, el) => el.h(32).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover));
 var choices = (t, ui, kind, options) => menuBox(t).id("prs-filter-" + kind).role("menu").child(menuItem(t, button("prs-filter-back", "Back to filters").role("menu_item")).text_color(t.muted).on_click((_, cx) => ui.setMenu("filter", cx)).child(svg4(icon("chevron-left")).size(INLINE_ICON)).child("Filter")).when(!options.length, (el) => el.child(readable("prs-filter-none", "No agents").px(CONTROL_INSET_X).text_color(t.muted))).children(options.map(({ value, label, mark }) => {
   const on = ui[kind].has(value);
   return menuItem(t, Checkbox.new(`prs-choice-${kind}-${value}`).h_flex().role("menu_item_check_box").checked(on).accessibility_label(controlName("Filter by", label))).on_change((_, cx) => {
     cx.stop_propagation();
     ui.toggleFilter(kind, value, cx);
-  }).when(!!mark, (el) => el.child(mark)).child(div4().flex_1().min_w(0).truncate().child(label)).child(div4().size(INLINE_ICON).rounded(3).border_1().border_color(t.border).when(on, (el) => el.child(svg4(icon("check")).size_full().text_color(t.foreground))));
+  }).when(!!mark, (el) => el.child(mark)).child(div6().flex_1().min_w(0).truncate().child(label)).child(div6().size(INLINE_ICON).rounded(3).border_1().border_color(t.border).when(on, (el) => el.child(svg4(icon("check")).size_full().text_color(t.foreground))));
 }));
 var filterMenu = (t, ui) => {
   if (ui.menu === "status")
@@ -3451,26 +3553,26 @@ var filterMenu = (t, ui) => {
     return choices(t, ui, "blockers", BLOCKERS.map((b) => ({ value: b, label: BLOCKER_LABELS[b] })));
   if (ui.menu === "agent")
     return choices(t, ui, "agents", ui.agentNames.map((name) => ({ value: name, label: name })));
-  const section = (menu, label, count) => menuItem(t, button("prs-filter-" + menu, label).role("menu_item")).on_click((_, cx) => ui.setMenu(menu, cx)).child(div4().flex_1().child(label)).when(count > 0, (el) => el.child(div4().text_size(META).text_color(t.muted).child(String(count)))).child(svg4(icon("chevron-right")).size(INLINE_ICON).text_color(t.muted));
+  const section = (menu, label, count) => menuItem(t, button("prs-filter-" + menu, label).role("menu_item")).on_click((_, cx) => ui.setMenu(menu, cx)).child(div6().flex_1().child(label)).when(count > 0, (el) => el.child(div6().text_size(META).text_color(t.muted).child(String(count)))).child(svg4(icon("chevron-right")).size(INLINE_ICON).text_color(t.muted));
   return menuBox(t).id("prs-filter").role("menu").child(readable("prs-filter-title", "Filter").px(CONTROL_INSET_X).py(CARD_INSET_Y).text_size(META).text_color(t.muted)).child(section("status", "Status", ui.states.size)).child(section("blockers", "Blockers", ui.blockers.size)).child(section("agent", "Agent", ui.agents.size));
 };
 var toolbar = (t, ui) => {
   const filtered = ui.states.size + ui.blockers.size + ui.agents.size > 0;
   const open = ui.menu !== "";
-  const trigger = button("prs-filter-button", "Filter pull requests").size(HIT_BOX).flex_none().items_center().justify_center().cursor_pointer().rounded(RADIUS).tooltip("Filter").when(filtered, (el) => el.bg(t.selected)).hover((el) => el.bg(t.selected)).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => {
+  const trigger = button("prs-filter-button", "Filter pull requests").size(HIT_BOX).flex_none().items_center().justify_center().cursor_pointer().rounded(RADIUS).tooltip("Filter").when(filtered, (el) => el.bg(t.border)).hover((el) => el.bg(t.hover)).on_mouse_down("left", (_, cx) => cx.stop_propagation()).on_click((_, cx) => {
     cx.stop_propagation();
     ui.setMenu(open ? "" : "filter", cx);
   }).child(svg4("mods/vibest-agents/filter.svg").size(CHROME_ICON).text_color(filtered ? t.accent : t.muted));
-  return h_flex4().flex_none().h(CARD_ROW_HEIGHT).gap(INLINE_GAP_TIGHT).items_center().child(h_flex4().flex_1().max_w(320).min_w(0).h(HEADING_HEIGHT).px(PANEL_INSET).items_center().gap(INLINE_GAP_TIGHT).rounded(RADIUS).border_1().border_color(t.border).text_size(META).text_color(t.muted).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(button("prs-search-icon", "Search pull requests").size(INLINE_ICON).flex_none().on_click(() => ui.search.focus()).child(svg4(icon("search")).size(INLINE_ICON))).child(Input.new(ui.search).accessibility_label("Search pull requests").flex_1().min_w(0).h_full().text_size(BODY).text_color(t.foreground))).child(div4().flex_grow(1)).child(Popover.new("prs-filter-popover").anchor("top_right").open(open).on_open_change((next, cx) => {
+  return h_flex5().flex_none().h(CARD_ROW_HEIGHT).gap(INLINE_GAP_TIGHT).items_center().child(h_flex5().flex_1().max_w(320).min_w(0).h(HEADING_HEIGHT).px(PANEL_INSET).items_center().gap(INLINE_GAP_TIGHT).rounded(RADIUS).border_1().border_color(t.border).text_size(META).text_color(t.muted).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(button("prs-search-icon", "Search pull requests").size(INLINE_ICON).flex_none().on_click(() => ui.search.focus()).child(svg4(icon("search")).size(INLINE_ICON))).child(Input.new(ui.search).accessibility_label("Search pull requests").flex_1().min_w(0).h_full().text_size(BODY).text_color(t.foreground))).child(div6().flex_grow(1)).child(Popover.new("prs-filter-popover").anchor("top_right").open(open).on_open_change((next, cx) => {
     if (!next && open)
       ui.setMenu("", cx);
-  }).trigger(trigger).when(open, (el) => el.content(filterMenu(t, ui))));
+  }).trigger(trigger).when(open, (el) => el.content(filterMenu(t, ui)))).when(ui.refresh !== null, (el) => el.child(refreshButton(t, ui.refresh)));
 };
 var pullListView = (t, ui) => {
-  const body = v_flex2().id("prs").size_full().min_h(0).p(PANEL_INSET).gap(CARD_STACK_GAP).bg(t.background).text_size(BODY).text_color(t.muted);
+  const body = v_flex3().id("prs").size_full().min_h(0).p(PANEL_INSET).gap(CARD_STACK_GAP).bg(t.background).text_size(BODY).text_color(t.muted);
   if (!ui.total) {
     if (ui.notice)
-      return body.child(readable("prs-note", ui.notice).px(CONTROL_INSET_X));
+      return body.child(h_flex5().items_center().gap(INLINE_GAP_TIGHT).child(readable("prs-note", ui.notice).flex_1().min_w(0).px(CONTROL_INSET_X)).when(ui.refresh !== null, (el) => el.child(refreshButton(t, ui.refresh))));
     if (ui.loading)
       return body.child(readable("prs-loading", "Loading pull requests…").px(CONTROL_INSET_X));
     return body.items_center().justify_center().child(readable("prs-empty", "No pull requests yet").font_semibold().text_color(t.foreground)).child(readable("prs-empty-help", "Pull requests opened on GitHub for this project show up here.").px(CARD_INSET_X).text_center());
@@ -3481,16 +3583,16 @@ var pullListView = (t, ui) => {
     if (!group.folded)
       rows.push(...group.rows.map((pull) => row(t, ui, pull)));
   }
-  return body.child(toolbar(t, ui)).when(!!ui.notice, (el) => el.child(readable("prs-note", ui.notice).px(CONTROL_INSET_X).text_size(META))).child(rows.length ? v_flex2().id("prs-list").role("list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().children(rows) : readable("prs-no-hits", "No matching pull requests").px(CONTROL_INSET_X)).when(!!ui.searched, (el) => el.child(readable("prs-searched", ui.searched).px(CONTROL_INSET_X).text_size(META).text_color(t.dim)));
+  return body.child(toolbar(t, ui)).when(!!ui.notice, (el) => el.child(readable("prs-note", ui.notice).px(CONTROL_INSET_X).text_size(META))).child(rows.length ? v_flex3().id("prs-list").role("list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().children(rows) : readable("prs-no-hits", "No matching pull requests").px(CONTROL_INSET_X)).when(!!ui.searched, (el) => el.child(readable("prs-searched", ui.searched).px(CONTROL_INSET_X).text_size(META).text_color(t.dim)));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/pull-view.ts
 var CARD_DELAY = 300;
-var copy = (t, id, label, text, color = t.muted) => button(id, controlName("Copy", label)).flex_none().min_w(0).px(INLINE_GAP_TIGHT).rounded(RADIUS).text_color(color).cursor_pointer().hover((el) => el.bg(t.hover).text_color(t.foreground)).tooltip("Copy " + label).on_click((_, cx) => cx.write_to_clipboard(text)).child(div5().truncate().child(text));
+var copy = (t, id, label, text, color = t.muted) => button(id, controlName("Copy", label)).flex_none().min_w(0).px(INLINE_GAP_TIGHT).rounded(RADIUS).text_color(color).cursor_pointer().hover((el) => el.bg(t.hover).text_color(t.foreground)).tooltip("Copy " + label).on_click((_, cx) => cx.write_to_clipboard(text)).child(div7().truncate().child(text));
 var partial = (t, id, text) => (el) => text ? el.child(readable(id, text).px(CONTROL_INSET_X).text_size(META).text_color(t.dim)) : el;
-var fileRows = (t, detail, id) => detail.files.map((file) => h_flex5().id(`${id}-${file.path}`).min_w(0).h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().child(svg5(icon("file-text")).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div5().flex_1().min_w(0).truncate().text_color(t.foreground).child(file.path)).child(lineCounts(t, file.additions, file.deletions, META)));
-var changedFilesCard = (t, detail) => v_flex3().w(360).max_h(320).p(PANEL_INSET).rounded(RADIUS).border_1().border_color(t.border).shadow_md().bg(t.popover).text_size(BODY).child(readable("pull-files-title", "Changed Files").px(CONTROL_INSET_X).py(CARD_INSET_Y).text_size(META).text_color(t.muted)).child(v_flex3().id("pull-files-card").min_h(0).overflow_y_scrollbar().children(fileRows(t, detail, "pull-card-file"))).map(partial(t, "pull-card-more", shownOf(detail.files.length, detail.fileCount, "files")));
-var sectionTab = (t, ui, section, label, extra) => tabItem("pull-section-" + section, label, ui.section === section).flex_none().on_click((_, cx) => ui.select(section, cx)).child(h_flex5().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().text_size(BODY).map((el) => cardTab(t, el, ui.section === section)).cursor_pointer().child(label).when(!!extra, (el) => el.child(extra)));
+var fileRows = (t, detail, id) => detail.files.map((file) => fileLine(t, h_flex6().id(`${id}-${file.path}`).min_w(0).h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().child(svg5(icon("file-text")).size(INLINE_ICON).flex_none().text_color(t.muted)), file.path, file.additions, file.deletions));
+var changedFilesCard = (t, detail) => v_flex4().w(360).max_h(320).p(PANEL_INSET).rounded(RADIUS).border_1().border_color(t.border).shadow_md().bg(t.popover).text_size(BODY).child(readable("pull-files-title", "Changed Files").px(CONTROL_INSET_X).py(CARD_INSET_Y).text_size(META).text_color(t.muted)).child(v_flex4().id("pull-files-card").min_h(0).overflow_y_scrollbar().children(fileRows(t, detail, "pull-card-file"))).map(partial(t, "pull-card-more", shownOf(detail.files.length, detail.fileCount, "files")));
+var sectionTab = (t, ui, section, label, extra) => tabItem("pull-section-" + section, label, ui.section === section).flex_none().on_click((_, cx) => ui.select(section, cx)).child(h_flex6().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().text_size(BODY).map((el) => cardTab(t, el, ui.section === section)).cursor_pointer().child(label).when(!!extra, (el) => el.child(extra)));
 var SECTIONS = [
   { section: "description", label: "Description" },
   { section: "changes", label: "Changes" },
@@ -3518,16 +3620,16 @@ var sections = (t, ui, detail) => {
     const words = countWords(section, detail);
     if (words.length === 0 || dropped.includes(section))
       return;
-    return section === "changes" ? lineCounts(t, detail.additions, detail.deletions) : div5().text_color(t.dim).child(words.join(" "));
+    return section === "changes" ? lineCounts2(t, detail.additions, detail.deletions) : div7().text_color(t.dim).child(words.join(" "));
   };
   const tab = ({ section, label }) => {
     const el = sectionTab(t, ui, section, label, counts(section));
-    return section === "changes" && detail.files.length > 0 ? HoverCard.new("pull-changes-card").anchor("bottom_left").open_delay(CARD_DELAY).close_delay(0).trigger(el).content(changedFilesCard(t, detail)) : el;
+    return section === "changes" && ui.section !== "changes" && detail.files.length > 0 ? HoverCard.new("pull-changes-card").anchor("top_left").open_delay(CARD_DELAY).close_delay(0).trigger(el).content(changedFilesCard(t, detail)) : el;
   };
-  return h_flex5().id("pull-sections").w_full().flex_none().gap(INLINE_GAP_TIGHT).items_center().overflow_x_scroll().on_size_change((size, cx) => ui.resize(size.width, cx)).children(SECTIONS.map(tab));
+  return h_flex6().id("pull-sections").w_full().flex_none().gap(INLINE_GAP_TIGHT).items_center().overflow_x_scroll().on_size_change((size, cx) => ui.resize(size.width, cx)).children(SECTIONS.map(tab));
 };
 var markdown = (id, text) => TextView.markdown(id, text).selectable(true).on_link_click((url, cx) => cx.open_url(url));
-var listRow = (t, id) => h_flex5().id(id).min_w(0).min_h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center();
+var listRow = (t, id) => h_flex6().id(id).min_w(0).min_h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center();
 var empty = (t, text) => readable("pull-empty", text).px(CONTROL_INSET_X).text_color(t.muted);
 var CHECK_MARKS = {
   pass: { name: "check", tone: "ansi2" },
@@ -3552,33 +3654,31 @@ var sectionBody = (t, ui, detail) => {
         return [empty(t, "Loading changes…")];
       return detail.files.length ? [empty(t, "Cannot preview this diff"), ...fileRows(t, detail, "pull-file")] : [empty(t, "No changed files.")];
     case "commits":
-      return detail.commits.length ? detail.commits.map((commit) => listRow(t, "pull-commit-" + commit.oid).child(div5().flex_none().text_size(META).text_color(t.dim).child(commit.oid)).child(div5().flex_1().min_w(0).truncate().text_color(t.foreground).child(commit.headline)).when(!!commit.author, (el) => el.child(div5().flex_none().text_size(META).text_color(t.muted).child(commit.author))).child(div5().flex_none().text_size(META).text_color(t.dim).child(relativeTime(commit.at, ui.now)))) : [empty(t, "No commits.")];
+      return detail.commits.length ? detail.commits.map((commit) => listRow(t, "pull-commit-" + commit.oid).child(div7().flex_none().text_size(META).text_color(t.dim).child(commit.oid)).child(div7().flex_1().min_w(0).truncate().text_color(t.foreground).child(commit.headline)).when(!!commit.author, (el) => el.child(div7().flex_none().text_size(META).text_color(t.muted).child(commit.author))).child(div7().flex_none().text_size(META).text_color(t.dim).child(relativeTime(commit.at, ui.now)))) : [empty(t, "No commits.")];
     case "checks":
-      return detail.checks.length ? detail.checks.map((check, i) => listRow(t, "pull-check-" + i).child(svg5(icon(CHECK_MARKS[check.state].name)).size(INLINE_ICON).flex_none().text_color(t[CHECK_MARKS[check.state].tone])).child(div5().flex_1().min_w(0).truncate().text_color(t.foreground).child(check.name))) : [empty(t, "No checks.")];
+      return detail.checks.length ? detail.checks.map((check, i) => listRow(t, "pull-check-" + i).child(svg5(icon(CHECK_MARKS[check.state].name)).size(INLINE_ICON).flex_none().text_color(t[CHECK_MARKS[check.state].tone])).child(div7().flex_1().min_w(0).truncate().text_color(t.foreground).child(check.name))) : [empty(t, "No checks.")];
     case "reviews":
-      return detail.reviews.length ? detail.reviews.map((review, i) => v_flex3().id("pull-review-" + i).gap(INLINE_GAP_TIGHT).px(CONTROL_INSET_X).py(CARD_INSET_Y).child(h_flex5().gap(INLINE_GAP).items_center().child(div5().font_semibold().text_color(t.foreground).child(review.author ?? "ghost")).child(div5().text_color(t.muted).child(review.state)).child(div5().text_size(META).text_color(t.dim).child(relativeTime(review.at, ui.now)))).when(!!review.body.trim(), (el) => el.child(markdown("pull-review-body-" + i, review.body)))) : [empty(t, "No reviews yet.")];
+      return detail.reviews.length ? detail.reviews.map((review, i) => v_flex4().id("pull-review-" + i).gap(INLINE_GAP_TIGHT).px(CONTROL_INSET_X).py(CARD_INSET_Y).child(h_flex6().gap(INLINE_GAP).items_center().child(div7().font_semibold().text_color(t.foreground).child(review.author ?? "ghost")).child(div7().text_color(t.muted).child(review.state)).child(div7().text_size(META).text_color(t.dim).child(relativeTime(review.at, ui.now)))).when(!!review.body.trim(), (el) => el.child(markdown("pull-review-body-" + i, review.body)))) : [empty(t, "No reviews yet.")];
   }
 };
-var sectionPart = (t, ui, detail) => ui.section === "changes" && ui.patch.diff !== null ? diffView(t, `pull-diff-${ui.url}`, ui.patch.diff) : v_flex3().id("pull-section-body").flex_1().min_h(0).gap(INLINE_GAP_TIGHT).px(CONTROL_INSET_X).overflow_y_scrollbar().children(sectionBody(t, ui, detail)).map(partial(t, "pull-more", sectionNote(ui.section, detail)));
+var sectionPart = (t, ui, detail) => ui.section === "changes" && ui.patch.diff !== null ? diffView(t, `pull-diff-${ui.url}`, ui.patch.diff) : v_flex4().id("pull-section-body").flex_1().min_h(0).gap(INLINE_GAP_TIGHT).px(CONTROL_INSET_X).overflow_y_scrollbar().children(sectionBody(t, ui, detail)).map(partial(t, "pull-more", sectionNote(ui.section, detail)));
 var stepPart = (t, id, step, primary) => step.note ? readable(id, step.label).text_color(t.muted) : actionPill(t, id, step.label, step.label, primary, !step.press, (cx) => step.press?.(cx));
-var stepLine = (t, ui) => v_flex3().flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).child(h_flex5().min_h(HEADING_HEIGHT).flex_wrap().gap(INLINE_GAP).items_center().when(ui.step !== null, (el) => el.child(stepPart(t, "pull-next", ui.step, true))).when(ui.follow !== null, (el) => el.child(stepPart(t, "pull-follow", ui.follow, false)))).when(ui.refused !== null, (el) => el.child(div5().id("pull-refused").w_full().whitespace_normal().text_size(META).text_color(t.ansi1).child(ui.refused)));
+var stepLine = (t, ui) => v_flex4().flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).child(h_flex6().min_h(HEADING_HEIGHT).flex_wrap().gap(INLINE_GAP).items_center().when(ui.step !== null, (el) => el.child(stepPart(t, "pull-next", ui.step, true))).when(ui.follow !== null, (el) => el.child(stepPart(t, "pull-follow", ui.follow, false)))).when(ui.refused !== null, (el) => el.child(div7().id("pull-refused").w_full().whitespace_normal().text_size(META).text_color(t.ansi1).child(ui.refused)));
 var pullView = (t, ui) => {
   const { detail } = ui;
   const state = detail?.state ?? ui.state;
   const color = pullColor(t, state);
-  const header = h_flex5().flex_none().h(HEADING_HEIGHT + PANEL_INSET).gap(INLINE_GAP).items_center().child(h_flex5().flex_none().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded_full().bg(`${color}26`).text_color(color).child(pullIcon(t, state)).child(readable("pull-state", PULL_LABELS[state]))).child(readable("pull-number", `#${ui.number}`).text_color(t.muted)).child(div5().flex_1()).when(!!detail, (el) => el.child(actionPill(t, "pull-start-agent", "Start an agent", "Start an agent", false, false, ui.startAgent))).child(iconButton(t, "pull-copy-link", "mods/vibest-prs/link.svg", "Copy link", (cx) => cx.write_to_clipboard(ui.url)).tooltip("Copy link")).child(iconButton(t, "pull-open", "mods/vibest-prs/external-link.svg", "Open on GitHub", (cx) => cx.open_url(ui.url)).tooltip("Open on GitHub")).child(iconButton(t, "pull-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh", ui.refresh).tooltip("Refresh"));
-  const page = v_flex3().id("pull").size_full().min_h(0).p(PANEL_INSET).gap(SECTION_GAP).bg(t.background).text_size(BODY).text_color(t.foreground).child(header);
+  const header = h_flex6().flex_none().h(HEADING_HEIGHT + PANEL_INSET).gap(INLINE_GAP).items_center().child(h_flex6().flex_none().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded_full().bg(`${color}26`).text_color(color).child(pullIcon(t, state)).child(readable("pull-state", PULL_LABELS[state]))).child(readable("pull-number", `#${ui.number}`).text_color(t.muted)).child(div7().flex_1()).when(!!detail, (el) => el.child(actionPill(t, "pull-start-agent", "Start an agent", "Start an agent", false, false, ui.startAgent))).child(iconButton(t, "pull-copy-link", "mods/vibest-prs/link.svg", "Copy link", (cx) => cx.write_to_clipboard(ui.url)).tooltip("Copy link")).child(iconButton(t, "pull-open", "mods/vibest-prs/external-link.svg", "Open on GitHub", (cx) => cx.open_url(ui.url)).tooltip("Open on GitHub")).child(iconButton(t, "pull-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh", ui.refresh).tooltip("Refresh"));
+  const page = v_flex4().id("pull").size_full().min_h(0).p(PANEL_INSET).gap(SECTION_GAP).bg(t.background).text_size(BODY).text_color(t.foreground).child(header);
   if (!detail)
     return page.child(readable("pull-note", ui.notice || "Loading pull request…").px(CONTROL_INSET_X).text_color(t.muted));
-  return page.child(readable("pull-title", detail.title).px(CONTROL_INSET_X).text_size(TITLE).font_semibold()).child(h_flex5().flex_none().min_w(0).px(CARD_INSET_X - INLINE_GAP_TIGHT).gap(INLINE_GAP_TIGHT).items_center().text_size(BODY).when(!!detail.author, (el) => el.child(copy(t, "pull-author", "author", detail.author, t.foreground))).child(copy(t, "pull-head", "head branch", detail.head)).child(div5().flex_none().text_color(t.dim).child("→")).child(copy(t, "pull-base", "base branch", detail.base))).when(ui.step !== null || ui.follow !== null, (el) => el.child(stepLine(t, ui))).when(!!ui.notice, (el) => el.child(readable("pull-note", ui.notice).px(CONTROL_INSET_X).text_size(META).text_color(t.muted))).child(sections(t, ui, detail)).child(sectionPart(t, ui, detail));
+  return page.child(button("pull-title", detail.title).role("label").tab_stop(false).px(CONTROL_INSET_X).text_size(TITLE).font_semibold().child(div7().flex_1().min_w(0).whitespace_normal().child(detail.title))).child(h_flex6().flex_none().min_w(0).px(CARD_INSET_X - INLINE_GAP_TIGHT).gap(INLINE_GAP_TIGHT).items_center().text_size(BODY).when(!!detail.author, (el) => el.child(copy(t, "pull-author", "author", detail.author, t.foreground))).child(copy(t, "pull-head", "head branch", detail.head)).child(div7().flex_none().text_color(t.dim).child("→")).child(copy(t, "pull-base", "base branch", detail.base))).when(ui.step !== null || ui.follow !== null, (el) => el.child(stepLine(t, ui))).when(!!ui.notice, (el) => el.child(readable("pull-note", ui.notice).px(CONTROL_INSET_X).text_size(META).text_color(t.muted))).child(sections(t, ui, detail)).child(sectionPart(t, ui, detail));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-prs/index.ts
 var CHILD = "prs";
 var REFRESH = 60000;
 var SOON = 3000;
-var NONE = { loaded: 0, total: 0 };
-var EMPTY = { open: NONE, merged: NONE, closed: NONE };
 
 class Feed {
   value = null;
@@ -3593,7 +3693,10 @@ class Feed {
     cx.spawn(async (task) => {
       let fresh = null;
       try {
-        fresh = await read();
+        fresh = await read((value) => {
+          this.value = value;
+          task.notify();
+        });
         this.value = fresh;
         this.notice = "";
       } catch (error) {
@@ -3606,6 +3709,7 @@ class Feed {
   }
   refresh(cx) {
     this.next = 0;
+    this.notice = "";
     cx.notify();
   }
 }
@@ -3689,7 +3793,8 @@ class PullRequests extends View {
     if (!place?.github.length)
       return pullListView(t, {
         ...this.listUi(new ProjectPulls, null, now),
-        notice: "Select a GitHub project to see pull requests"
+        notice: "Select a GitHub project to see pull requests",
+        refresh: null
       });
     if (this.errands.someEnded(this.feed.state))
       for (const page of this.pages.values())
@@ -3744,16 +3849,18 @@ class PullRequests extends View {
     }
     const project = this.projects.get(place.project) ?? new ProjectPulls;
     this.projects.set(place.project, project);
-    project.list.load(this.cx, () => this.github.list(github), (list) => {
-      if (list) {
+    project.list.load(this.cx, (show) => this.github.list(github, project.list.value ?? NO_PULLS, (list, answered) => {
+      updatePanel(withPullStates(readPanel(), new Map(answered.map((row) => [row.url, row.state]))));
+      show(list);
+    }), (list) => {
+      if (list)
         keepAvailable(project.agents, pullAgents(list.rows));
-        updatePanel(withPullStates(readPanel(), new Map(list.rows.map((row) => [row.url, row.state]))));
-      }
       this.schedule();
     });
     return pullListView(t, {
       ...this.listUi(project, project.list.value, now),
       manyRepositories: place.github.length > 1,
+      refresh: (cx) => project.list.refresh(cx),
       open: (row, keep) => showPanelFile({ path: row.url, on: place.on, pull: { number: row.number, state: row.state } }, keep)
     });
   }
@@ -3857,7 +3964,7 @@ class PullRequests extends View {
     });
   }
   listUi(project, list, now) {
-    const loaded = list ?? { rows: [], totals: EMPTY };
+    const loaded = list ?? NO_PULLS;
     const filter = {
       query: this.search.value(),
       states: project.states,

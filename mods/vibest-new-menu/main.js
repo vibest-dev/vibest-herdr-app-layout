@@ -1302,7 +1302,8 @@ var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
-var hcMachine = (environment) => environment.here?.find((item) => item.runtime === "hc")?.as;
+var inHc = (environment) => environment.here?.find((item) => item.runtime === "hc");
+var hcMachine = (environment) => inHc(environment)?.as;
 var environmentPlace = (state, environmentId) => {
   if (environmentId === state.localEnvironmentId)
     return { environmentId, label: null, machine: null };
@@ -1312,7 +1313,7 @@ var environmentPlace = (state, environmentId) => {
   return {
     environmentId,
     label: sharesName(state.environments, environment) ? `${environment.name} (${environmentId})` : environment.name,
-    machine: hcMachine(environment)
+    machine: inHc(environment)?.visible === true ? hcMachine(environment) : undefined
   };
 };
 
@@ -1334,6 +1335,47 @@ var PROBLEMS = {
 };
 var harnessProblem = (availability) => PROBLEMS[availability];
 
+// packages/state/src/start.ts
+var harnessRows = (harnesses) => {
+  let shortcut = 0;
+  return harnesses.map((harness) => {
+    const problem = harnessProblem(harness.availability);
+    const enabled = problem === "";
+    if (enabled)
+      shortcut += 1;
+    return { harness: harness.id, enabled, hint: enabled ? shortcut <= 9 ? String(shortcut) : "" : problem };
+  });
+};
+var agentRows = (known, failed) => {
+  const installed = known.filter((agent) => agent.installed);
+  const chosen = failed ? installed : [...installed, ...known.filter((agent) => !agent.installed).slice(0, 2)];
+  let shortcut = 0;
+  return chosen.map((agent) => {
+    if (agent.installed)
+      shortcut += 1;
+    return {
+      agent,
+      enabled: agent.installed,
+      hint: agent.installed ? shortcut <= 9 ? String(shortcut) : "" : "not installed"
+    };
+  });
+};
+var nextMenuHover = (ids, current, direction) => {
+  if (ids.length === 0)
+    return null;
+  const index = current === null ? -1 : ids.indexOf(current);
+  if (index === -1)
+    return direction === "down" ? ids[0] ?? null : ids.at(-1) ?? null;
+  const next = (index + (direction === "down" ? 1 : ids.length - 1)) % ids.length;
+  return ids[next] ?? null;
+};
+
+// packages/state/src/project-card.ts
+var folderEnd = (folder) => {
+  const parts = folder.split("/").filter((part) => part !== "");
+  return parts.length <= 2 ? folder : `…/${parts.slice(-2).join("/")}`;
+};
+
 // packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
 var groupKey = (p) => {
@@ -1347,7 +1389,7 @@ var singleIdentity = (key, p) => {
   const single = p.project.repositories.length === 1 ? p.project.repositories[0]?.identity ?? null : null;
   return single === key ? single : null;
 };
-var labelOf = (key, p) => {
+var nameOf = (key, p) => {
   const single = singleIdentity(key, p);
   const folder = lastSegment(p.project.directory);
   if (!single)
@@ -1355,15 +1397,22 @@ var labelOf = (key, p) => {
   const name = lastSegment(single);
   return folder.toLowerCase() === name.toLowerCase() ? folder : name;
 };
-var ownerAndName = (key, p) => {
-  const single = singleIdentity(key, p);
-  return single ? single.split("/").filter(Boolean).slice(-2).join("/") : p.project.directory;
-};
+var ownerAndName = (identity) => identity.split("/").filter(Boolean).slice(-2).join("/");
+var sharesMachine = (a, b) => a.members.some((m) => b.members.some((other) => other.environmentId === m.environmentId));
 var distinct = (groups) => {
-  const count = new Map;
+  const named = new Map;
   for (const g of groups)
-    count.set(g.label, (count.get(g.label) ?? 0) + 1);
-  return groups.map((g) => (count.get(g.label) ?? 0) > 1 ? { ...g, label: ownerAndName(g.key, g.members[0].project) } : g);
+    named.set(g.name, [...named.get(g.name) ?? [], g]);
+  return groups.map((g) => {
+    const others = named.get(g.name).filter((other) => other !== g);
+    const near = others.some((other) => sharesMachine(g, other));
+    const far = others.some((other) => !sharesMachine(g, other));
+    const { project, label: machine } = g.members[0];
+    const identity = singleIdentity(g.key, project);
+    const name = near && identity ? ownerAndName(identity) : g.name;
+    const label = near && !identity ? folderEnd(project.project.directory) : name;
+    return { ...g, name, label, machine: far ? machine : null };
+  });
 };
 var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
@@ -1408,9 +1457,12 @@ var projectGroups = (state) => {
   }
   return distinct([...groups].map(([key, { members, sessions }]) => {
     const sorted = members.sort((a, b) => Number(b.environmentId === state.localEnvironmentId) - Number(a.environmentId === state.localEnvironmentId) || a.environmentId.localeCompare(b.environmentId));
+    const name = nameOf(key, sorted[0].project);
     return {
       key,
-      label: labelOf(key, sorted[0].project),
+      label: name,
+      name,
+      machine: null,
       members: sorted,
       tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
       sessions: sessions.sort(recent)
@@ -1435,52 +1487,19 @@ var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
 var hasRepositories = (member) => member === null || member.project.project.repositories.length > 0;
 var memberAt = (groups, machine, folder) => groups.flatMap((g) => g.members).filter((m) => m.machine === machine && `${folder}/`.startsWith(`${m.project.project.directory}/`)).sort((a, b) => b.project.project.directory.length - a.project.project.directory.length)[0] ?? null;
 
-// packages/state/src/start.ts
-var harnessRows = (harnesses) => {
-  let shortcut = 0;
-  return harnesses.map((harness) => {
-    const problem = harnessProblem(harness.availability);
-    const enabled = problem === "";
-    if (enabled)
-      shortcut += 1;
-    return { harness: harness.id, enabled, hint: enabled ? shortcut <= 9 ? String(shortcut) : "" : problem };
-  });
-};
-var agentRows = (known, failed) => {
-  const installed = known.filter((agent) => agent.installed);
-  const chosen = failed ? installed : [...installed, ...known.filter((agent) => !agent.installed).slice(0, 2)];
-  let shortcut = 0;
-  return chosen.map((agent) => {
-    if (agent.installed)
-      shortcut += 1;
-    return {
-      agent,
-      enabled: agent.installed,
-      hint: agent.installed ? shortcut <= 9 ? String(shortcut) : "" : "not installed"
-    };
-  });
-};
-var nextMenuHover = (ids, current, direction) => {
-  if (ids.length === 0)
-    return null;
-  const index = current === null ? -1 : ids.indexOf(current);
-  if (index === -1)
-    return direction === "down" ? ids[0] ?? null : ids.at(-1) ?? null;
-  const next = (index + (direction === "down" ? 1 : ids.length - 1)) % ids.length;
-  return ids[next] ?? null;
-};
-
 // apps/vibest-herdr-app-layout/src/mods/vibest-new-menu/index.ts
 import { Checkbox, h_flex as h_flex3, v_flex as v_flex3 } from "gpui-base";
-import { div as div4, svg as svg4, View } from "gpui-kit";
-import { checking as checking3, closeOverlay, knownAgents, openOverlay as openOverlay4, panes as panes3, props, run as run4, setShared as setShared9, shared as shared10, spaces as spaces6 } from "herdr";
+import { div as div5, svg as svg4, View } from "gpui-kit";
+import { checking as checking3, closeOverlay, knownAgents, openOverlay as openOverlay4, panes as panes3, props, run as run4, setShared as setShared9, shared as shared11, spaces as spaces6 } from "herdr";
 // packages/state/src/panel-file.ts
 var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
 
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
+var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
 var ALL_TABS = [
   "overview",
+  "attention",
   "agents",
   "issues",
   "notes",
@@ -1492,7 +1511,7 @@ var ALL_TABS = [
 var DEFAULT_OPEN = ["overview", "agents", "issues"];
 var pinnedFirst = (open) => [
   PINNED_TAB,
-  ...open.filter((tab) => tab !== PINNED_TAB)
+  ...open.filter((tab) => !isPinnedTab(tab))
 ];
 var openTabs = (saved) => {
   const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
@@ -1614,7 +1633,7 @@ var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
 var serializeProjectTabs = (state) => JSON.stringify(state);
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared9, spaces as spaces5, terminals as terminals2, window as window3 } from "herdr";
+import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared10, spaces as spaces5, terminals as terminals2, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
 var EDGE = 6;
@@ -1655,7 +1674,7 @@ var withControlNames = (rows, title) => {
   });
 };
 var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
-var environmentName = (place, local) => place.label === null ? local : placeLabel(place.environmentId, place.label) ?? "Remote environment";
+var environmentName = (place) => place.label === null ? "This computer" : placeLabel(place.environmentId, place.label) ?? "Remote environment";
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared, shared } from "herdr";
@@ -1681,7 +1700,7 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
-var noCounts = { attention: 0, automation: 0 };
+var noCounts = { attention: 0, automation: 0, projects: {} };
 var noAttention = [];
 var VIEW = {
   projectTabs: {
@@ -1693,7 +1712,11 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
-  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  hubCounts: {
+    key: "vibest.hub-counts",
+    parse: (stored) => ({ ...noCounts, ...json(stored, noCounts) }),
+    serialize: (value) => JSON.stringify(value)
+  },
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
   vibestdVersion: {
@@ -1731,13 +1754,13 @@ var SIGNAL = {
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
   archivePending: "vibest.archive-pending",
-  projectSwitch: "vibest.project-switch",
-  switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
-  homeEnvironment: "vibest.environment.home-environment"
+  homeEnvironment: "vibest.environment.home-environment",
+  startAsked: "vibest.environment.start-asked",
+  shownTab: "vibest.environment.shown-tab"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -1766,10 +1789,14 @@ var patchPanel = (panels, key, patch) => ({
   [key]: { ...projectPanel(panels, key), ...patch }
 });
 var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var isInspectorTab = (item) => isPanelTab(item) && item !== "attention" && item !== "files" && item !== "changes" && item !== "prs";
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
-    return { ...state, active: item, open: state.open.includes(item) ? state.open : [...state.open, item] };
+    return {
+      ...state,
+      active: item,
+      open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
+    };
   const { files, preview } = state;
   const existing = files.find((file) => sameFile(file, item));
   if (existing)
@@ -2409,17 +2436,18 @@ import {
   panes as panes2,
   run as run2,
   setShared as setShared7,
-  shared as shared8,
+  shared as shared9,
   spaces as spaces4
 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
+import { div } from "gpui-kit";
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 
 // apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
-import { machines, spaces as spaces3 } from "herdr";
+import { machines, shared as shared8, spaces as spaces3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
 var STATIC_HARNESS_ICONS = new Map([
@@ -2459,6 +2487,8 @@ var VIEW_CHILD = new Map([
   ["first", "first-view"]
 ]);
 var leaveHub = () => {
+  if (shared9(SIGNAL.startAsked))
+    setShared7(SIGNAL.startAsked, null);
   if (hubPage() !== null)
     setShared7(SIGNAL.hubPage, null);
 };
@@ -2558,7 +2588,7 @@ import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
-import { div, image, svg } from "gpui-kit";
+import { div as div2, image, svg } from "gpui-kit";
 var RADIUS_RATIO = 0.28;
 var GLYPH_RATIO = 0.6;
 var FILLS = new Map([
@@ -2585,7 +2615,7 @@ var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/,
 var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
 var tile = (size, fill, content) => {
   const radius = tileRadius(size);
-  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div2().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
 };
 var toolTile = (path, size) => {
   const glyph = Math.round(size * GLYPH_RATIO);
@@ -2623,20 +2653,20 @@ var machineIcon = (machine) => kindIcon(chosenKinds()[machine ?? LOCAL] ?? detec
 
 // apps/vibest-herdr-app-layout/src/shared/menu.ts
 import { Popover, v_flex as v_flex2 } from "gpui-base";
-import { div as div3 } from "gpui-kit";
+import { div as div4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div2, svg as svg3 } from "gpui-kit";
+import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/menu.ts
 var HINT_MAX = 128;
 var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size(BODY);
 var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
-var menuLabel = (text) => div3().flex_1().min_w(0).truncate().child(text);
-var menuHint = (t, text) => div3().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
-var menuHeading = (t, text) => div3().px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).text_size(META).text_color(t.dim).child(text);
-var menuSeparator = (t, id) => div3().id(id).h(1).mx(4).my(4).flex_none().bg(t.border);
+var menuLabel = (text) => div4().flex_1().min_w(0).truncate().child(text);
+var menuHint = (t, text) => div4().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
+var menuHeading = (t, text) => div4().px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).text_size(META).text_color(t.dim).child(text);
+var menuSeparator = (t, id) => div4().id(id).h(1).mx(4).my(4).flex_none().bg(t.border);
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
@@ -2737,7 +2767,7 @@ var spaceMenuHeight = (rowCount, git) => {
 // apps/vibest-herdr-app-layout/src/mods/vibest-new-menu/index.ts
 var AGENT_CACHE = CACHE.newMenuAgents;
 var readAgentCache = () => {
-  const raw = shared10(AGENT_CACHE);
+  const raw = shared11(AGENT_CACHE);
   if (!raw)
     return {};
   try {
@@ -2932,7 +2962,7 @@ class VibestNewMenu extends View {
       const id = `new-menu-environment-${place.environmentId}`;
       const active = place.environmentId === this.environmentId;
       const hovered = !active && this.hovered === id;
-      return Checkbox.new(id).accessibility_label(environmentName(place, "Local")).role("menu_item_radio").checked(active).h_flex().flex_1().min_w(0).h_full().px(6).gap(6).rounded(RADIUS).items_center().justify_center().border(1).border_color(active ? t.border : CLEAR).when(active, (el) => el.bg(t.selected).text_color(t.foreground)).when(!active && hovered, (el) => el.bg(hoverBg).text_color(t.foreground)).when(!active && !hovered, (el) => el.text_color(t.muted)).when(!active, (el) => el.hover((s) => s.bg(hoverBg).text_color(t.foreground)).on_hover(this.hover(id))).cursor_pointer().on_change((_checked, cx) => this.pickPlace(place, cx)).child(svg4(machineIcon(place.machine === undefined ? place.environmentId : place.machine)).size(INLINE_ICON).flex_none().text_color(active || hovered ? t.foreground : t.dim)).child(div4().min_w(0).truncate().text_size(META).child(place.label ?? "Local"));
+      return Checkbox.new(id).accessibility_label(environmentName(place)).role("menu_item_radio").checked(active).h_flex().flex_1().min_w(0).h_full().px(6).gap(6).rounded(RADIUS).items_center().justify_center().border(1).border_color(active ? t.border : CLEAR).when(active, (el) => el.bg(t.selected).text_color(t.foreground)).when(!active && hovered, (el) => el.bg(hoverBg).text_color(t.foreground)).when(!active && !hovered, (el) => el.text_color(t.muted)).when(!active, (el) => el.hover((s) => s.bg(hoverBg).text_color(t.foreground)).on_hover(this.hover(id))).cursor_pointer().on_change((_checked, cx) => this.pickPlace(place, cx)).child(svg4(machineIcon(place.machine === undefined ? place.environmentId : place.machine)).size(INLINE_ICON).flex_none().text_color(active || hovered ? t.foreground : t.dim)).child(div5().min_w(0).truncate().text_size(META).child(environmentName(place)));
     }));
   }
   renderSpace(t) {
@@ -2958,7 +2988,7 @@ class VibestNewMenu extends View {
       ] : []
     ];
     const shortcuts = installed.map((row) => () => this.startSpaceAgent(spaceId, row.label, row.argv));
-    return menuSurface(t, v_flex3().id("vibest-new-menu").min_h(0).w_full().h(height)).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, items[0], () => this.startSpaceTerminal(spaceId), shortcuts)).child(this.terminalRow(t, () => this.startSpaceTerminal(spaceId))).child(menuHeading(t, "Start an agent")).child(v_flex3().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-agent-${row.key}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startSpaceAgent(spaceId, row.label, row.argv), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div4().px(CONTROL_INSET_X).py(6).text_size(META).text_color(this.error ? t.blocked : t.dim).child(statusLine)))).child(menuSeparator(t, "new-menu-separator")).child(this.row(t, "new-menu-space", div4().w(16).flex_none().text_center().text_color(t.foreground).child("+"), "New space", () => this.startNewSpace())).when(git, (el) => el.child(this.row(t, "new-menu-worktree-new", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "New worktree…", () => this.openWorktreeDialog("new", spaceId), "", hasSpace)).child(this.row(t, "new-menu-worktree-open", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "Open worktree…", () => this.openWorktreeDialog("open", spaceId), "", hasSpace)));
+    return menuSurface(t, v_flex3().id("vibest-new-menu").min_h(0).w_full().h(height)).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, items[0], () => this.startSpaceTerminal(spaceId), shortcuts)).child(this.terminalRow(t, () => this.startSpaceTerminal(spaceId))).child(menuHeading(t, "Start an agent")).child(v_flex3().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-agent-${row.key}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startSpaceAgent(spaceId, row.label, row.argv), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div5().px(CONTROL_INSET_X).py(6).text_size(META).text_color(this.error ? t.blocked : t.dim).child(statusLine)))).child(menuSeparator(t, "new-menu-separator")).child(this.row(t, "new-menu-space", div5().w(16).flex_none().text_center().text_color(t.foreground).child("+"), "New space", () => this.startNewSpace())).when(git, (el) => el.child(this.row(t, "new-menu-worktree-new", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "New worktree…", () => this.openWorktreeDialog("new", spaceId), "", hasSpace)).child(this.row(t, "new-menu-worktree-open", svg4("mods/workspace-chrome/branch.svg").size(16).flex_none().text_color(hasSpace ? t.foreground : t.dim), "Open worktree…", () => this.openWorktreeDialog("open", spaceId), "", hasSpace)));
   }
   render() {
     const t = themeColors();
@@ -2988,7 +3018,7 @@ class VibestNewMenu extends View {
       { id: "new-menu-task", trigger: () => this.startWithTask() }
     ];
     const shortcuts = usable.map((row) => () => this.startAgent(row.harness));
-    return menuSurface(t, v_flex3().id("vibest-new-menu").min_h(0).w_full().h(height)).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, items[1], () => this.startTerminal(), shortcuts)).when(hasMachinePicker, (el) => el.child(this.machineBar(t, places)).child(menuSeparator(t, "new-menu-machines-separator"))).child(this.terminalRow(t, () => this.startTerminal())).child(menuHeading(t, "Start an agent")).child(v_flex3().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-harness-${row.harness}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startAgent(row.harness), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div4().px(CONTROL_INSET_X).py(6).text_size(META).text_color(listed.failed ? t.blocked : t.dim).child(statusLine)))).child(menuSeparator(t, "new-menu-task-separator")).child(this.row(t, "new-menu-task", svg4(icon("square-pen")).size(16).flex_none().text_color(t.foreground), "Start with a task…", () => this.startWithTask()));
+    return menuSurface(t, v_flex3().id("vibest-new-menu").min_h(0).w_full().h(height)).track_focus(this.handle).on_key_down((e, cx) => this.handleKey(e, cx, items, items[1], () => this.startTerminal(), shortcuts)).when(hasMachinePicker, (el) => el.child(this.machineBar(t, places)).child(menuSeparator(t, "new-menu-machines-separator"))).child(this.terminalRow(t, () => this.startTerminal())).child(menuHeading(t, "Start an agent")).child(v_flex3().id("new-menu-agents").flex_1().min_h(0).overflow_y_scrollbar().children(rows.map((row) => this.row(t, `new-menu-harness-${row.harness}`, harnessRowIcon(row.icon, row.enabled), row.label, () => this.startAgent(row.harness), row.hint, row.enabled, row.controlName))).when(statusLine !== "", (el) => el.child(div5().px(CONTROL_INSET_X).py(6).text_size(META).text_color(listed.failed ? t.blocked : t.dim).child(statusLine)))).child(menuSeparator(t, "new-menu-task-separator")).child(this.row(t, "new-menu-task", svg4(icon("square-pen")).size(16).flex_none().text_color(t.foreground), "Start with a task…", () => this.startWithTask()));
   }
 }
 export {

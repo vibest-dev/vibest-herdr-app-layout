@@ -1293,15 +1293,16 @@ var require_cronstrue = __commonJS(function(exports, module) {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-new-issue/index.ts
 import { h_flex as h_flex3, Input, InputState, v_flex as v_flex2 } from "gpui-base";
-import { div as div3, View } from "gpui-kit";
+import { div as div4, View } from "gpui-kit";
 import { closeOverlay, notify, props, setShared as setShared2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div2, svg as svg3 } from "gpui-kit";
+import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
+import { div } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/control-name.ts
 var controlName = (action, target, environment) => {
@@ -1337,7 +1338,7 @@ var HEADING_HEIGHT = 28;
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
-import { div, image, svg } from "gpui-kit";
+import { div as div2, image, svg } from "gpui-kit";
 var FILLS = new Map([
   ["claude", "#d97757"],
   ["codex", "#000000"],
@@ -1365,7 +1366,7 @@ var BODY = 14;
 var META = 12;
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.selected))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
@@ -1430,7 +1431,6 @@ var themeColors = () => {
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
-
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
@@ -1535,6 +1535,7 @@ var STATUS_TEXT = new Map([
   ["paused", "Paused"],
   ["done", "Done"]
 ]);
+
 // packages/state/src/asked.ts
 var ACTIONS = new Map([
   ["command", "Run a command"],
@@ -1855,7 +1856,7 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
-var noCounts = { attention: 0, automation: 0 };
+var noCounts = { attention: 0, automation: 0, projects: {} };
 var noAttention = [];
 var VIEW = {
   projectTabs: {
@@ -1867,7 +1868,11 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
-  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  hubCounts: {
+    key: "vibest.hub-counts",
+    parse: (stored) => ({ ...noCounts, ...json(stored, noCounts) }),
+    serialize: (value) => JSON.stringify(value)
+  },
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
   vibestdVersion: {
@@ -1902,13 +1907,13 @@ var SIGNAL = {
   filesAction: "vibest.files-action",
   stopPending: "vibest.stop-pending",
   archivePending: "vibest.archive-pending",
-  projectSwitch: "vibest.project-switch",
-  switcherOpen: "vibest.switcher-open",
   switcherSteps: "vibest.switcher-steps",
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
-  homeEnvironment: "vibest.environment.home-environment"
+  homeEnvironment: "vibest.environment.home-environment",
+  startAsked: "vibest.environment.start-asked",
+  shownTab: "vibest.environment.shown-tab"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
@@ -1984,7 +1989,7 @@ class NewIssue extends View {
   }
   render(_cx) {
     const t = themeColors();
-    return v_flex2().size_full().p(PANEL_INSET).gap(INLINE_GAP).bg(t.background).text_color(t.foreground).child(div3().font_semibold().text_size(SECTION).child("New issue")).child(Input.new(this.title).accessibility_label("Title").h(HEADING_HEIGHT).flex_none().px(CONTROL_INSET_X).rounded(RADIUS).border(1).border_color(t.input).text_size(BODY)).child(h_flex3().justify_end().gap(INLINE_GAP).child(actionPill(t, "issue-cancel", "Cancel", "Cancel", false, false, () => this.dismiss())).child(actionPill(t, "issue-create", "Create", "Create", true, this.title.value().trim() === "", () => this.create())));
+    return v_flex2().size_full().p(PANEL_INSET).gap(INLINE_GAP).bg(t.background).text_color(t.foreground).child(div4().font_semibold().text_size(SECTION).child("New issue")).child(Input.new(this.title).accessibility_label("Title").h(HEADING_HEIGHT).flex_none().px(CONTROL_INSET_X).rounded(RADIUS).border(1).border_color(t.input).text_size(BODY)).child(h_flex3().justify_end().gap(INLINE_GAP).child(actionPill(t, "issue-cancel", "Cancel", "Cancel", false, false, () => this.dismiss())).child(actionPill(t, "issue-create", "Create", "Create", true, this.title.value().trim() === "", () => this.create())));
   }
 }
 export {

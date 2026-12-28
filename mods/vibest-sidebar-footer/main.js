@@ -1302,15 +1302,16 @@ var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-footer/index.ts
 import { h_flex as h_flex3 } from "gpui-base";
-import { div as div3, View } from "gpui-kit";
+import { div as div4, View } from "gpui-kit";
 import { appHome as appHome2, exec, readTextFile as readTextFile2, run, updates, writeTextFile } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div2, svg as svg3 } from "gpui-kit";
+import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
+import { div } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/control-name.ts
 var controlName = (action, target, environment) => {
@@ -1343,7 +1344,7 @@ var ROW_HEIGHT = 24;
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
-import { div, image, svg } from "gpui-kit";
+import { div as div2, image, svg } from "gpui-kit";
 var FILLS = new Map([
   ["claude", "#d97757"],
   ["codex", "#000000"],
@@ -1368,7 +1369,7 @@ var GLYPHS = new Map([["shell", "#4ade80"]]);
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
 var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
-var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
 }).child(svg2(icon(name)).size(CHROME_ICON));
@@ -1378,7 +1379,7 @@ import { settings } from "herdr";
 var META = 12;
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.selected))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
@@ -1439,6 +1440,14 @@ var themeColors = () => {
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
   return colors;
+};
+
+// packages/schema/src/text.ts
+var MARK = "…";
+var firstLine = (text, mark = MARK) => {
+  const end = text.indexOf(`
+`);
+  return end === -1 ? text : `${text.slice(0, end).trimEnd()}${mark}`;
 };
 
 // packages/state/src/project-groups.ts
@@ -1521,14 +1530,6 @@ var STATUS_TEXT = new Map([
   ["paused", "Paused"],
   ["done", "Done"]
 ]);
-
-// packages/schema/src/text.ts
-var MARK = "…";
-var firstLine = (text, mark = MARK) => {
-  const end = text.indexOf(`
-`);
-  return end === -1 ? text : `${text.slice(0, end).trimEnd()}${mark}`;
-};
 
 // packages/state/src/asked.ts
 var ACTIONS = new Map([
@@ -1810,7 +1811,7 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
-var noCounts = { attention: 0, automation: 0 };
+var noCounts = { attention: 0, automation: 0, projects: {} };
 var noAttention = [];
 var VIEW = {
   projectTabs: {
@@ -1822,7 +1823,11 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
-  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  hubCounts: {
+    key: "vibest.hub-counts",
+    parse: (stored) => ({ ...noCounts, ...json(stored, noCounts) }),
+    serialize: (value) => JSON.stringify(value)
+  },
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
   vibestdVersion: {
@@ -1945,7 +1950,7 @@ var viewState = {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar-footer/layout-version.ts
-var LAYOUT_VERSION = "0.0.10";
+var LAYOUT_VERSION = "0.0.11";
 
 // packages/schema/src/semver.ts
 var SEMVER = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
@@ -2124,7 +2129,7 @@ class SidebarFooter extends View {
     const { step, error } = this.modsUpdate;
     const refused = this.feed.state.note === MODS_OUTDATED;
     const { shown, versions } = updateOffer(refused, LAYOUT_VERSION, viewState.vibestdVersion.get());
-    return h_flex3().size_full().bg(t.chrome).px(4 + (HIT_BOX - CHROME_ICON) / 2).gap(8).items_center().child(div3().relative().flex_none().child(iconButton(t, "settings", "settings", "Settings", () => run("app.settings"))).when(Boolean(updates().app.ready), (el) => el.child(div3().absolute().top(2).right(2).size(8).rounded_full().bg(t.accent)))).child(div3().id("mods-update-error").flex_1().min_w(0).truncate().text_right().text_size(META).text_color(t.blocked).when(shown && step === "failed", (el) => el.tooltip(error).child(error))).when(shown, (el) => el.child(actionPill(t, "update-mods", MODS_BUTTON.get("idle"), MODS_BUTTON.get(step), true, step === "running" || step === "done", (cx) => this.updateMods(cx)).when(versions !== null, (pill) => pill.tooltip(versions))));
+    return h_flex3().size_full().bg(t.chrome).px(4 + (HIT_BOX - CHROME_ICON) / 2).gap(8).items_center().child(div4().relative().flex_none().child(iconButton(t, "settings", "settings", "Settings", () => run("app.settings"))).when(Boolean(updates().app.ready), (el) => el.child(div4().absolute().top(2).right(2).size(8).rounded_full().bg(t.accent)))).child(div4().id("mods-update-error").flex_1().min_w(0).truncate().text_right().text_size(META).text_color(t.blocked).when(shown && step === "failed", (el) => el.tooltip(error).child(error))).when(shown, (el) => el.child(actionPill(t, "update-mods", MODS_BUTTON.get("idle"), MODS_BUTTON.get(step), true, step === "running" || step === "done", (cx) => this.updateMods(cx)).when(versions !== null, (pill) => pill.tooltip(versions))));
   }
 }
 export {

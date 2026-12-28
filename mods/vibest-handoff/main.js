@@ -1293,7 +1293,27 @@ var require_cronstrue = __commonJS(function(exports, module) {
 
 // packages/schema/src/text.ts
 var MARK = "…";
-var clusterStart = (text, index) => new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2)).containing(index)?.index ?? index;
+var LAST_ASCII = 127;
+var CLUSTER = /\r\n|\p{RI}{2}|.(?:[\p{M}\p{Emoji_Modifier}\u{1160}-\u{11ff}\u{200c}\u{e0020}-\u{e007f}]|\u{200d}\p{Extended_Pictographic}?)*/gsu;
+var clusterStartWithoutIntl = (text, index) => {
+  let from = index;
+  while (from > 0 && (text.charCodeAt(from) > LAST_ASCII || text[from] === `
+`))
+    from--;
+  for (const match of text.slice(from, index + 2).matchAll(CLUSTER)) {
+    const start = from + match.index;
+    if (start + match[0].length > index)
+      return start;
+  }
+  return index;
+};
+var clusterStart = (text, index) => {
+  const Segmenter = globalThis.Intl?.Segmenter;
+  if (Segmenter === undefined)
+    return clusterStartWithoutIntl(text, index);
+  const segments = new Segmenter(undefined, { granularity: "grapheme" }).segment(text.slice(0, index + 2));
+  return segments.containing(index)?.index ?? index;
+};
 var cut = (text, max, mark = MARK) => text.length <= max ? text : `${text.slice(0, clusterStart(text, Math.max(0, max - mark.length)))}${mark}`;
 
 // packages/state/src/confirm-text.ts
@@ -1339,7 +1359,9 @@ var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
-var shownStatus = ({ session, status }) => {
+var shownStatus = ({ session, status, away }) => {
+  if (away)
+    return "unknown";
   const live = status === "unknown" && session.state === "running" ? "working" : status;
   if (session.needs === undefined || live === "working" || live === "blocked" || live === "error")
     return live;
@@ -1419,15 +1441,16 @@ var handoffWords = (session, name) => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-handoff/index.ts
 import { h_flex as h_flex3, v_flex as v_flex3 } from "gpui-base";
-import { div as div4, View } from "gpui-kit";
+import { div as div5, View } from "gpui-kit";
 import { checking, closeOverlay, knownAgents, notify, props } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div2, svg as svg3 } from "gpui-kit";
+import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
+import { div } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/control-name.ts
 var controlName = (action, target, environment) => {
@@ -1462,7 +1485,7 @@ var MENU_ROW_H = 30;
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
-import { div, image, svg } from "gpui-kit";
+import { div as div2, image, svg } from "gpui-kit";
 var RADIUS_RATIO = 0.28;
 var GLYPH_RATIO = 0.6;
 var FILLS = new Map([
@@ -1489,7 +1512,7 @@ var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/,
 var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
 var tile = (size, fill, content) => {
   const radius = tileRadius(size);
-  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div2().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
 };
 var toolTile = (path, size) => {
   const glyph = Math.round(size * GLYPH_RATIO);
@@ -1510,7 +1533,7 @@ var BODY = 14;
 var META = 12;
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.selected))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
@@ -1540,11 +1563,11 @@ var harnessVisual = (harness, known) => {
 
 // apps/vibest-herdr-app-layout/src/shared/menu.ts
 import { Popover, v_flex as v_flex2 } from "gpui-base";
-import { div as div3 } from "gpui-kit";
+import { div as div4 } from "gpui-kit";
 var HINT_MAX = 128;
 var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
-var menuLabel = (text) => div3().flex_1().min_w(0).truncate().child(text);
-var menuHint = (t, text) => div3().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
+var menuLabel = (text) => div4().flex_1().min_w(0).truncate().child(text);
+var menuHint = (t, text) => div4().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
@@ -2080,7 +2103,7 @@ var listSlot = (key) => ({
 });
 var noKinds = {};
 var noMarks = {};
-var noCounts = { attention: 0, automation: 0 };
+var noCounts = { attention: 0, automation: 0, projects: {} };
 var noAttention = [];
 var VIEW = {
   projectTabs: {
@@ -2092,7 +2115,11 @@ var VIEW = {
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
-  hubCounts: jsonSlot("vibest.hub-counts", noCounts),
+  hubCounts: {
+    key: "vibest.hub-counts",
+    parse: (stored) => ({ ...noCounts, ...json(stored, noCounts) }),
+    serialize: (value) => JSON.stringify(value)
+  },
   attention: jsonSlot("vibest.attention", noAttention),
   hub: jsonSlot("vibest.hub", null),
   vibestdVersion: {
@@ -2295,7 +2322,7 @@ class Handoff extends View {
     const view = harnessView(this.feed.state, this.feed.harnesses, session.session.environmentId);
     if (view.harnesses.length === 0) {
       const words = view.loading ? "Checking harnesses…" : view.failed ? "Couldn't load harnesses" : "No harnesses found";
-      return [div4().text_color(t.muted).child(words)];
+      return [div5().text_color(t.muted).child(words)];
     }
     return view.harnesses.map((harness) => {
       const look = harnessVisual(harness.id, this.known);
@@ -2308,12 +2335,12 @@ class Handoff extends View {
   content(t, session) {
     const page = this.page;
     if (page.kind === "wait")
-      return [div4().text_color(t.muted).child(page.words)];
+      return [div5().text_color(t.muted).child(page.words)];
     if (page.kind === "programs")
       return this.programs(t, session);
     if (page.kind === "confirm")
       return [
-        div4().text_color(t.muted).child(handoffWords(session, page.name)),
+        div5().text_color(t.muted).child(handoffWords(session, page.name)),
         h_flex3().justify_end().child(actionPill(t, "handoff-send", "Hand off", "Hand off", true, false, (cx) => this.handOff(session, page.choice, page.name, cx)))
       ];
     const name = harnessVisual(page.to.harness, this.known).label;
@@ -2330,7 +2357,7 @@ class Handoff extends View {
     const session = checking() ? undefined : this.session();
     const moving = this.page.kind === "wait" && this.page.moving === true;
     const title = this.page.kind === "confirm" && session ? confirmTitle("Hand off", session.session.title || "this session") : "Hand off to…";
-    return v_flex3().id("vibest-handoff").size_full().p(16).gap(12).bg(t.background).text_size(BODY).text_color(t.foreground).child(div4().text_size(TITLE).font_semibold().child(title)).child(v_flex3().id("handoff-content").flex_1().min_h(0).gap(4).overflow_y_scrollbar().children(session ? this.content(t, session) : [])).child(h_flex3().justify_end().text_size(META).child(actionPill(t, "handoff-cancel", "Cancel", "Cancel", false, moving, () => this.close())));
+    return v_flex3().id("vibest-handoff").size_full().p(16).gap(12).bg(t.background).text_size(BODY).text_color(t.foreground).child(div5().text_size(TITLE).font_semibold().child(title)).child(v_flex3().id("handoff-content").flex_1().min_h(0).gap(4).overflow_y_scrollbar().children(session ? this.content(t, session) : [])).child(h_flex3().justify_end().text_size(META).child(actionPill(t, "handoff-cancel", "Cancel", "Cancel", false, moving, () => this.close())));
   }
 }
 export {
