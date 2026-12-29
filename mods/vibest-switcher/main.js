@@ -1317,9 +1317,10 @@ var cap = (items, max) => ({
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
 var shownStatus = ({ session, status, away }) => {
@@ -1472,9 +1473,8 @@ var distinct = (groups) => {
     return { ...g, name, label, machine: far ? machine : null };
   });
 };
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -1520,7 +1520,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -1539,12 +1539,29 @@ var leadingInHc = (state) => {
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
+// packages/state/src/panel-file.ts
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
+
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
 var ALL_TABS = [
   "overview",
-  "attention",
   "agents",
   "issues",
   "notes",
@@ -1564,6 +1581,7 @@ var openTabs = (saved) => {
 };
 
 // packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
 var initial = {
   badges: { agents: 0, issues: 0 },
   open: openTabs([]),
@@ -1574,6 +1592,43 @@ var initial = {
   flipped: [],
   filesTreeOpen: true,
   mdSource: false
+};
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
 };
 
 // packages/state/src/project-tabs.ts
@@ -1716,8 +1771,10 @@ import { machines, shared as shared5, spaces as spaces3 } from "herdr";
 var vibestIs = ({ note, installed }) => {
   if (note === "")
     return "ready";
-  if (note === MODS_OUTDATED)
-    return "mismatched";
+  if (note === LAYOUT_TOO_OLD)
+    return "layout-old";
+  if (note === VIBEST_TOO_OLD)
+    return "vibest-old";
   if (note !== NOT_CONNECTED)
     return "waiting";
   return installed === null ? "looking" : installed ? "stopped" : "missing";
@@ -1895,7 +1952,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -1911,6 +1972,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -1922,7 +1984,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -1942,9 +2004,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -1984,8 +2048,9 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -2134,6 +2199,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -2143,8 +2209,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -2295,6 +2363,8 @@ var viewShown = (hub, firstPage, pageKey, spaces) => firstPage !== null ? "first
 import { settings } from "herdr";
 var BODY = 14;
 var META = 12;
+var BODY_LINE_PX = 20;
+var BODY_LINE = "20px";
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
@@ -2324,6 +2394,15 @@ var switcherClosed = (place) => {
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -2366,6 +2445,7 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -2377,7 +2457,7 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-switcher/view.ts
@@ -2397,11 +2477,17 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+var CLEAR = "#00000000";
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-switcher/view.ts
 var CARD_W = 200;
 var PICKED_W = 236;
-var REPLY_LINE = 18;
 var REPLY_LINES2 = 3;
 var GAP = 16;
 var SLIDE = { duration: 160, easing: "ease-out" };
@@ -2410,7 +2496,7 @@ var rowLeft = (width, pick) => width / 2 - pick * (CARD_W + GAP) - PICKED_W / 2;
 var counts = (t, card) => h_flex().gap(10).text_size(META).when(card.blocked > 0, (el) => el.child(readable("blocked", `${card.blocked} need you`).text_color(t.blocked))).when(card.working > 0, (el) => el.child(readable("working", `${card.working} working`).text_color(t.working))).when(card.idle > 0, (el) => el.child(readable("idle", `${card.idle} idle`).text_color(t.muted))).when(card.blocked + card.working + card.idle === 0, (el) => el.child(readable("empty", "No sessions").text_color(t.dim)));
 var cardView = (t, ui, card, index) => {
   const picked = index === ui.pick;
-  return Checkbox.new(`switcher-card-${card.key}`).role("radio_button").checked(picked).accessibility_label(controlName(card.kind, card.label, card.machine)).v_flex().flex_none().w(picked ? PICKED_W : CARD_W).transition("width", GROW).p(12).gap(6).overflow_hidden().rounded(RADIUS).border(picked ? 2 : 1).border_color(picked ? t.accent : t.border).bg(picked ? t.raised : t.popover).cursor_pointer().on_change(() => ui.choose(index)).child(div2().truncate().text_size(BODY).text_color(picked ? t.foreground : t.muted).child(card.label)).child(div2().truncate().text_size(META).text_color(t.dim).child(card.machine)).child(counts(t, card)).when(card.latest !== null, (el) => el.child(div2().truncate().text_size(META).text_color(t.muted).child(card.latest ?? ""))).when(card.reply !== null, (el) => el.child(div2().flex_none().max_h(REPLY_LINE * REPLY_LINES2).overflow_hidden().text_size(META).line_height(`${REPLY_LINE}px`).text_color(t.dim).child(card.reply ?? "")));
+  return Checkbox.new(`switcher-card-${card.key}`).role("radio_button").checked(picked).accessibility_label(controlName(card.kind, card.label, card.machine)).v_flex().flex_none().w(picked ? PICKED_W : CARD_W).transition("width", GROW).p(12).gap(6).overflow_hidden().rounded(RADIUS).border(picked ? 2 : 1).border_color(picked ? t.accent : t.border).bg(t.popover).cursor_pointer().on_change(() => ui.choose(index)).when(picked, (el) => el.child(div2().absolute().top(0).right(0).bottom(0).left(0).rounded(RADIUS).bg(t.selected))).child(div2().truncate().text_size(BODY).text_color(picked ? t.foreground : t.muted).child(card.label)).child(div2().truncate().text_size(META).text_color(t.muted).child(card.machine)).child(counts(t, card)).when(card.latest !== null, (el) => el.child(div2().truncate().text_size(META).text_color(t.muted).child(card.latest ?? ""))).when(card.reply !== null, (el) => el.child(div2().flex_none().max_h(BODY_LINE_PX * REPLY_LINES2).overflow_hidden().text_size(BODY).line_height(BODY_LINE).text_color(t.muted).child(card.reply ?? "")));
 };
 var switcherView = (t, ui) => div2().id("vibest-switcher").role("radio_group").relative().size_full().overflow_hidden().track_focus(ui.handle).on_key_down((e, cx) => ui.keyDown(e, cx)).on_key_up((e) => ui.release(e.modifiers)).on_modifiers_changed((e) => ui.release(e.modifiers)).on_window_mouse_move((e) => ui.release(e.modifiers)).on_size_change((size, cx) => ui.resize(size.width, cx)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).when(ui.shown, (el) => el.child(h_flex().absolute().top(0).bottom(0).left(rowLeft(ui.width, ui.pick)).transition("left", SLIDE).items_center().child(h_flex().items_stretch().gap(GAP).children(ui.cards.map((card, index) => cardView(t, ui, card, index))))));
 

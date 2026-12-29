@@ -1291,19 +1291,6 @@ var require_cronstrue = __commonJS(function(exports, module) {
   });
 });
 
-// packages/schema/src/project-folder.ts
-var ProjectFolder = {
-  projects: "projects",
-  notes: "notes.md",
-  preferences: "preferences.md",
-  memory: "memory",
-  memoryIndex: "MEMORY.md",
-  artifacts: "artifacts",
-  sessions: "sessions",
-  codemode: "codemode"
-};
-var projectNotesPath = (directory) => `${directory.endsWith("/") ? directory.slice(0, -1) : directory}/${ProjectFolder.notes}`;
-
 // packages/schema/src/text.ts
 var MARK = "…";
 var LAST_ASCII = 127;
@@ -1342,9 +1329,10 @@ var cap = (items, max) => ({
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
@@ -1424,8 +1412,79 @@ var relativeTime = (at, now) => {
   return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
 };
 
+// packages/state/src/earlier.ts
+var EARLIER_PAGE = 20;
+var lastSpoke = (session) => session.execution?.endedAt ?? session.activeAt;
+var starterOfListed = (session) => {
+  if (session.remoteParent)
+    return session.remoteParent;
+  return session.parentSessionId === null ? null : { environmentId: session.environmentId, sessionId: session.parentSessionId };
+};
+var endedAgentsUnder = (live, listed, parent) => {
+  const liveKeys = new Set(live.map(sessionKey));
+  const byStarter = new Map;
+  const seen = new Set;
+  for (const session of [...live, ...listed]) {
+    const key = sessionKey(session);
+    if (seen.has(key))
+      continue;
+    seen.add(key);
+    const starter = starterOfListed(session);
+    if (starter === null)
+      continue;
+    const starterKey = sessionKey(starter);
+    const children = byStarter.get(starterKey);
+    if (children)
+      children.push(session);
+    else
+      byStarter.set(starterKey, [session]);
+  }
+  const visited = new Set([sessionKey(parent)]);
+  const ended = [];
+  const walk = (ref) => {
+    for (const child of byStarter.get(sessionKey(ref)) ?? []) {
+      const key = sessionKey(child);
+      if (visited.has(key))
+        continue;
+      visited.add(key);
+      if (!liveKeys.has(key))
+        ended.push(child);
+      walk(child);
+    }
+  };
+  walk(parent);
+  return ended.sort((a, b) => lastSpoke(b) - lastSpoke(a) || a.sessionId.localeCompare(b.sessionId));
+};
+
+// packages/state/src/github-pull.ts
+var githubPull = (url) => {
+  const match = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(url);
+  return match ? { repository: match[1].toLowerCase(), number: match[2] } : null;
+};
+var PULL_LABELS = {
+  open: "Open",
+  draft: "Draft",
+  merged: "Merged",
+  closed: "Closed"
+};
+var pullColor = (t, state) => ({ open: t.ansi2, draft: t.muted, merged: t.ansi5, closed: t.ansi1 })[state];
+var GITHUB = "github.com/";
+var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
+
+// packages/schema/src/project-folder.ts
+var ProjectFolder = {
+  projects: "projects",
+  notes: "notes.md",
+  preferences: "preferences.md",
+  memory: "memory",
+  memoryIndex: "MEMORY.md",
+  artifacts: "artifacts",
+  sessions: "sessions",
+  codemode: "codemode"
+};
+var projectNotesPath = (directory) => `${directory.endsWith("/") ? directory.slice(0, -1) : directory}/${ProjectFolder.notes}`;
+
 // packages/state/src/project-status.ts
-var projectStatus = (sessions, openAttention) => openAttention > 0 ? "blocked" : loudest(sessions.map(shownStatus));
 var INBOX = {
   blocked: "needs-you",
   error: "needs-you",
@@ -1477,33 +1536,34 @@ var agentCards = (rows, issues) => {
   const finished = cards.filter((card) => !isBusy(shownStatus(card.session)));
   return { active: active.sort(byUrgencyThenRecent), finished: finished.sort(byUrgencyThenRecent) };
 };
-var issueRef = (card) => card.issues.map((issue) => `I-${issue.number}`).join(" ");
 var waitsForYou = (status) => status === "blocked" || status === "error";
-var headlineOf = (status, needsYou, toReview, working) => {
-  if (waitsForYou(status))
-    return `${needsYou} waiting for you`;
-  if (toReview > 0)
-    return `Nothing is waiting for you. ${toReview} to review`;
-  return working > 0 ? `Nothing needs you. ${working} working` : "Nothing needs you";
+var isAsking = (agent) => agent.session.needs === "answer" || agent.status === "blocked";
+var waitingAgents = (state, attention, requests) => {
+  const listed = new Set;
+  for (const { environmentId, sessionId, resolvedAt } of attention) {
+    if (sessionId !== null && resolvedAt === null)
+      listed.add(sessionKey({ environmentId, sessionId }));
+  }
+  return state.sessions.filter((agent) => {
+    const { session } = agent;
+    if (isDisconnected(state, session.environmentId))
+      return false;
+    if (agent.status === "blocked" || requests?.has(sessionKey(session)))
+      return true;
+    if (listed.has(sessionKey(session)))
+      return false;
+    if (session.needs === "answer")
+      return true;
+    if (session.parentSessionId !== null || session.remoteParent)
+      return false;
+    if (session.needs === undefined)
+      return waitsForYou(shownStatus(agent));
+    return session.needs === "look" && (shownStatus(agent) === "error" || failureOf(session) !== null);
+  });
 };
-var agentItem = (card, title) => ({
-  id: sessionKey(card.session.session),
-  kind: "session",
-  title,
-  detail: issueRef(card),
-  session: card.session
-});
 var failureLine = (agent) => {
   const summary = failureOf(agent.session);
   return shownStatus(agent) === "error" && summary ? firstLine(summary.trim()) : null;
-};
-var stuckItem = (card) => {
-  const { title } = card.session.session;
-  const reason = failureLine(card.session);
-  if (reason === null)
-    return agentItem(card, `${title} is waiting for you`);
-  const item = agentItem(card, `${title} stopped with an error`);
-  return { ...item, detail: [reason, item.detail].filter((part) => part !== "").join(" · ") };
 };
 var focusOfStatus = {
   idle: null,
@@ -1513,40 +1573,9 @@ var focusOfStatus = {
   error: "stuck",
   unknown: null
 };
-var workingAmong = (focus, rows) => {
-  const listed = new Set(rows.map((row) => sessionKey(row.session.session)));
-  return focus.working.filter((item) => listed.has(item.id)).length;
-};
-var focusOf = (cards, issues, attention) => {
-  const all = [...cards.active, ...cards.finished];
-  const open = attention.filter((ask) => ask.resolvedAt === null);
-  const status = projectStatus(all.map((card) => card.session), open.length);
-  const asks = (card, ask) => ask.sessionId !== null && sameSession({ environmentId: ask.environmentId, sessionId: ask.sessionId }, card.session.session);
-  const quiet = (card, kind) => focusOfStatus[shownStatus(card.session)] === kind && !open.some((ask) => asks(card, ask));
-  const asked = open.map((ask) => {
-    const session = all.find((card) => asks(card, ask))?.session ?? null;
-    return { kind: "attention", id: ask.attentionId, title: ask.summary, detail: session?.session.title ?? "", session };
-  });
-  const stuck = all.flatMap((card) => quiet(card, "stuck") ? [stuckItem(card)] : []);
-  const inReview = issues.flatMap((issue) => issue.status === "in_review" ? [
-    {
-      id: issue.issueId,
-      title: `I-${issue.number} ${issue.title}`,
-      detail: "In review",
-      kind: "issue",
-      session: all.find((card) => card.issues.includes(issue))?.session ?? null
-    }
-  ] : []);
-  const working = all.flatMap((card) => quiet(card, "working") ? [agentItem(card, card.session.session.title)] : []);
-  const needsYou = [...asked, ...stuck];
-  const toReview = inReview;
-  return {
-    status,
-    needsYou,
-    toReview,
-    working,
-    headline: headlineOf(status, needsYou.length, toReview.length, working.length)
-  };
+var workingAgentCount = (rows, attention) => {
+  const open = attention.filter((ask) => ask.resolvedAt === null && ask.sessionId !== null);
+  return rows.filter(({ session }) => focusOfStatus[shownStatus(session)] === "working" && !open.some((ask) => sameSession({ environmentId: ask.environmentId, sessionId: ask.sessionId }, session.session))).length;
 };
 var ISSUE_ORDER = [
   "in_review",
@@ -1715,7 +1744,6 @@ var artifactRelPath = (ref) => {
   const rel = normalized.slice(artifacts.length);
   return rel === "" ? null : rel;
 };
-var focusCardTarget = (item) => item.session?.address ? item.session : item.kind === "issue" ? "issues" : null;
 var environmentNote = (environments, m) => m.status === "needs_login" ? `${m.name} needs a login: run ${loginCommand(environments, m)}` : [m.name, m.status.replaceAll("_", " "), m.why ?? ""].filter((part) => part !== "").join(" · ");
 var projectOfflineEnvironments = (group, environments) => {
   if (!group)
@@ -1724,15 +1752,286 @@ var projectOfflineEnvironments = (group, environments) => {
 };
 
 // packages/state/src/panel-file.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+var issueFile = (environmentId, issue) => ({
+  path: `issue:${environmentId}:${issue.issueId}`,
+  on: null,
+  issue: { issueId: issue.issueId, number: issue.number, environmentId }
+});
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
 var fileName = (path) => path.split("/").pop() || path;
+
+// packages/state/src/issues.ts
+var pullStateOf = (pull) => pull.known?.state ?? null;
+var isOpenPull = (pull) => {
+  const state = pullStateOf(pull);
+  return state === "open" || state === "draft";
+};
+var hasPull = (issue) => issue.artifacts.some((reference) => githubPull(reference) !== null);
+var pullOf = (reference, pulls) => {
+  const parsed = githubPull(reference);
+  if (parsed === null)
+    return null;
+  const number = Number(parsed.number);
+  const repo = parsed.repository.toLowerCase();
+  const known = pulls.find((row) => row.number === number && row.repository.toLowerCase() === repo) ?? null;
+  return { url: reference, number, known };
+};
+var issuePulls = (issue, pulls) => issue.artifacts.flatMap((reference) => {
+  const pull = pullOf(reference, pulls);
+  return pull === null ? [] : [pull];
+});
+var agentRank = (status) => {
+  if (waitsForYou(status))
+    return 0;
+  if (status === "done")
+    return 1;
+  return status === "working" ? 2 : 3;
+};
+var issueParts = (issue, links) => {
+  const pulls = links.pulls ?? [];
+  const files = [];
+  const linkedPulls = [];
+  const externalLinks = [];
+  for (const reference of issue.artifacts) {
+    const rel = artifactRelPath(reference);
+    if (rel !== null) {
+      const heading = links.headings.get(rel);
+      files.push({ path: rel, title: heading && heading !== "" ? heading : fileName(rel) });
+    } else {
+      const pull = pullOf(reference, pulls);
+      if (pull !== null)
+        linkedPulls.push(pull);
+      else
+        externalLinks.push(reference);
+    }
+  }
+  const agents = [];
+  const ended = [];
+  for (const ref of issue.sessions) {
+    const key = sessionKey(ref);
+    const live = links.live.get(key);
+    if (live !== undefined) {
+      agents.push(live);
+      continue;
+    }
+    const past = links.past.get(key);
+    if (past !== undefined && past !== null) {
+      ended.push({
+        environmentId: ref.environmentId,
+        sessionId: ref.sessionId,
+        title: past.title,
+        harness: past.harness ?? "",
+        activeAt: past.activeAt ?? null,
+        isArchived: past.state === "archived"
+      });
+    } else {
+      ended.push({
+        environmentId: ref.environmentId,
+        sessionId: ref.sessionId,
+        title: "",
+        harness: "",
+        activeAt: null,
+        isArchived: false
+      });
+    }
+  }
+  agents.sort((a, b) => agentRank(shownStatus(a)) - agentRank(shownStatus(b)) || (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0));
+  ended.sort((a, b) => (b.activeAt ?? -1) - (a.activeAt ?? -1));
+  return { agents, ended, files, pulls: linkedPulls, links: externalLinks };
+};
+var artifactHeading = (text) => /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(text)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim() ?? "";
+var issueRow = (issue, links, mark) => {
+  const title = mark(issue.title);
+  const chips = [];
+  for (const ref of issue.artifacts) {
+    const rel = artifactRelPath(ref);
+    if (rel !== null) {
+      chips.push({
+        name: `Open artifact ${rel}`,
+        label: mark(links.headings.get(rel) || rel.split("/").pop() || rel),
+        target: { type: "file", rel }
+      });
+    } else {
+      const number = githubPull(ref)?.number;
+      const label = number ? "#" + number : ref;
+      chips.push({
+        name: `${number ? "Open pull request" : "Open link"} ${label}`,
+        label: mark(label),
+        target: { type: number ? "pr" : "url", url: ref }
+      });
+    }
+  }
+  const statuses = [];
+  let subtitle = issue.status === "todo" ? "Not started" : "";
+  for (const ref of issue.sessions) {
+    const key = sessionKey(ref);
+    const session = links.live.get(key) ?? null;
+    const past = links.past.get(key);
+    const live = session?.away ? "Disconnected" : session && statusLabel(shownStatus(session));
+    const state = live || (past?.state === "archived" ? "Archived" : "Stopped");
+    if (session && !session.away)
+      statuses.push(shownStatus(session));
+    else if (past)
+      subtitle = state;
+    const name = session?.session.title || past?.title;
+    const note = session || !past ? undefined : past.state === "archived" ? "This session is archived." : "This session is stopped. Send it a message with vibest send to resume it.";
+    const subject = name && name !== ref.sessionId ? name : "Untitled session";
+    chips.push({
+      name: `${note ? "Session details" : "Open session"} ${subject}`,
+      label: mark(name ? state + " · " + name : "Session"),
+      target: { type: "session", session },
+      note
+    });
+  }
+  if (statuses.length)
+    subtitle = statusLabel(loudest(statuses));
+  const target = chips.find((c) => c.target.type === "file") ?? chips.find((c) => c.target.type === "pr") ?? chips.find((c) => c.target.type === "session" && c.target.session?.address);
+  return {
+    issue,
+    title,
+    subtitle,
+    chips,
+    target: target?.target
+  };
+};
+var isNarrowed = ({ query, statuses }) => query.trim() !== "" || statuses.size > 0;
+var issueFold = (status, empty, filter) => {
+  const key = filter.view === "board" ? "column-" + status : status;
+  const folded = empty || !isNarrowed(filter) && isClosedIssue(status);
+  return { key, folded: folded !== filter.flipped.has(key) };
+};
+var revealIssue = (panel, status) => {
+  const flipped = new Set(panel.flipped);
+  const { key, folded } = issueFold(status, false, {
+    view: panel.issuesView,
+    query: "",
+    statuses: new Set,
+    flipped
+  });
+  if (folded && !flipped.delete(key))
+    flipped.add(key);
+  return [...flipped];
+};
+
+class IssueDetails {
+  live = new Map;
+  past = new Map;
+  headings = new Map;
+  revisions = new Map;
+  pastEvents;
+  requestedHeadings = new Set;
+  shownAt = 0;
+  active = false;
+  focused = false;
+  show(shownAt, active, focused) {
+    if (this.shownAt !== shownAt || active && !this.active || focused && !this.focused)
+      this.requestedHeadings.clear();
+    this.shownAt = shownAt;
+    this.active = active;
+    this.focused = focused;
+  }
+  setSessions(state) {
+    this.live = new Map(state.sessions.map((s) => [sessionKey(s.session), s]));
+    if (state.pastSessionEvents === this.pastEvents)
+      return;
+    for (const [key, event] of Object.entries(state.pastSessionEvents ?? {})) {
+      if (this.pastEvents?.[key] !== event)
+        this.past.delete(key);
+    }
+    this.pastEvents = state.pastSessionEvents;
+  }
+  reads(issues, filter) {
+    const sessions = new Map;
+    const files = new Set;
+    for (const issue of issues) {
+      if (filter.statuses.size && !filter.statuses.has(issue.status))
+        continue;
+      if (!filter.query.trim() && issueFold(issue.status, false, filter).folded)
+        continue;
+      const { issueId, updatedAt } = issue;
+      const seen = this.revisions.get(issueId);
+      const changed = seen !== undefined && seen !== updatedAt;
+      this.revisions.set(issueId, updatedAt);
+      for (const ref of issue.sessions) {
+        const key = sessionKey(ref);
+        if (this.live.has(key) || !changed && this.past.has(key))
+          continue;
+        if (!this.past.has(key))
+          this.past.set(key, null);
+        sessions.set(key, ref);
+      }
+      for (const ref of issue.artifacts) {
+        const rel = artifactRelPath(ref);
+        if (!rel || !changed && this.requestedHeadings.has(rel))
+          continue;
+        this.requestedHeadings.add(rel);
+        files.add(rel);
+      }
+    }
+    return { sessions, files };
+  }
+}
+var issueResults = (issues, links, filter) => {
+  const needle = filter.query.trim().toLowerCase();
+  const hits = [];
+  const groups = [];
+  for (const status of ISSUE_ORDER) {
+    if (filter.statuses.size && !filter.statuses.has(status))
+      continue;
+    const inGroup = issues.filter((item) => item.status === status);
+    const unsearched = issueFold(status, inGroup.length === 0, filter);
+    if (!needle && inGroup.length > 0 && unsearched.folded) {
+      groups.push({ status, rows: [], count: inGroup.length, ...unsearched });
+      continue;
+    }
+    const rows = [];
+    const startOfGroup = hits.length;
+    for (const issue of inGroup.sort((a, b) => a.number - b.number)) {
+      const before = hits.length;
+      const row = issueRow(issue, links, (value) => {
+        const matches = [];
+        if (needle) {
+          const text = value.toLowerCase();
+          for (let start = text.indexOf(needle);start >= 0; start = text.indexOf(needle, start + needle.length)) {
+            matches.push({ start, end: start + needle.length, index: hits.length });
+            hits.push(issue);
+          }
+        }
+        return { value, matches };
+      });
+      if (!needle || hits.length > before)
+        rows.push(row);
+    }
+    if (rows.length === 0 && filter.view === "list")
+      continue;
+    const fold = issueFold(status, rows.length === 0, filter);
+    if (fold.folded)
+      hits.length = startOfGroup;
+    groups.push({ status, rows, count: rows.length, ...fold });
+  }
+  return { groups, hits };
+};
 
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
 var ALL_TABS = [
   "overview",
-  "attention",
   "agents",
   "issues",
   "notes",
@@ -1760,6 +2059,7 @@ var closeTab = (open, tab) => {
 
 // packages/state/src/panel-state.ts
 var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var isListTab = (tab) => tab === "issues" || tab === "prs" || tab === "library";
 var initial = {
   badges: { agents: 0, issues: 0 },
   open: openTabs([]),
@@ -1771,16 +2071,73 @@ var initial = {
   filesTreeOpen: true,
   mdSource: false
 };
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+var listOpen = (state, tab) => state.lists?.open?.[tab] ?? null;
+var listShown = (state, tab) => !(state.lists?.hidden?.includes(tab) ?? false);
+var listBack = (state, tab) => {
+  if (!state.lists?.open?.[tab])
+    return state;
+  const nextOpen = { ...state.lists.open };
+  delete nextOpen[tab];
+  return { ...state, lists: { open: nextOpen, hidden: state.lists.hidden ?? [] } };
 };
-var patchPanel = (panels, key, patch) => ({
+var toggleList = (state, tab) => {
+  const current = state.lists?.hidden ?? [];
+  const hidden = current.includes(tab) ? current.filter((each) => each !== tab) : [...current, tab];
+  return { ...state, lists: { open: state.lists?.open ?? {}, hidden } };
+};
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
+};
+var projectPanel = (panels, key, hasRepository = () => false) => {
+  const saved = panels[key];
+  if (!saved)
+    return hasRepository() ? { ...initial, open: [...initial.open, "prs"] } : initial;
+  return { ...initial, ...saved, active: validActive(saved.active), open: openTabs(saved.open) };
+};
+var replacePanel = (panels, key, next) => ({
   ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
+  [key]: next
+});
+var patchPanel = (panels, key, patch, hasRepository) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key, hasRepository), ...patch }
 });
 var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "attention" && item !== "files" && item !== "changes" && item !== "prs";
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return {
@@ -1788,13 +2145,22 @@ var openItem = (state, item, keep = false) => {
       active: item,
       open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
     };
+  const listTab = listTabOf(item);
+  if (listTab !== null) {
+    if (!keep) {
+      const lists = { open: { ...state.lists?.open, [listTab]: item }, hidden: state.lists?.hidden ?? [] };
+      return openItem({ ...state, lists }, listTab, true);
+    }
+    if (sameFile(listOpen(state, listTab), item))
+      state = listBack(state, listTab);
+  }
   const { files, preview } = state;
   const existing = files.find((file) => sameFile(file, item));
   if (existing)
     return {
       ...state,
       active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      files: item.project || item.issue ? files.map((file) => file === existing ? item : file) : files,
       preview: keep && sameFile(item, preview) ? null : preview
     };
   return {
@@ -1804,10 +2170,19 @@ var openItem = (state, item, keep = false) => {
     preview: keep ? preview : item
   };
 };
+var selectItem = (state, item) => {
+  if (isPanelTab(item))
+    return openItem(state, item);
+  const existing = state.files.find((file) => sameFile(file, item));
+  if (existing)
+    return { ...state, active: existing };
+  return openItem(state, item, false);
+};
 var closeItem = (state, item) => {
   if (isPanelTab(item)) {
-    const { open, next } = closeTab(state.open, item);
-    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
+    const cleared = isListTab(item) ? listBack(state, item) : state;
+    const { open, next } = closeTab(cleared.open, item);
+    return { ...cleared, open, active: item === cleared.active && next !== null ? next : cleared.active };
   }
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
@@ -1815,13 +2190,19 @@ var closeItem = (state, item) => {
   if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
+  return next ? selectItem(rest, next) : openItem(rest, item.pull ? "prs" : item.issue ? "issues" : item.project ? "library" : "files");
 };
 
 // packages/state/src/start.ts
 var issueTask = (number, title) => ({
   name: `I-${number} ${title}`,
   words: `Work on I-${number}: ${title}
+`
+});
+var pullTask = (number, title, branch) => ({
+  name: `#${number} ${title}`,
+  words: `Work on pull request #${number}: ${title}
+Start from its branch, ${branch}, in a worktree of its own.
 `
 });
 
@@ -1874,7 +2255,7 @@ var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.envi
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var shown = (s) => s.address === null ? 0 : 1;
 var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -1920,7 +2301,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -1964,9 +2345,401 @@ var agentsUnder = (started, parent, depth = 0) => (started.get(sessionKey(parent
 var agentTree = (sessions, parent) => agentsUnder(agentsByStarter(sessions), parent);
 var groupAgents = (group, top) => top ? agentTree(group.sessions, top.session) : [];
 
+// packages/state/src/review.ts
+var EMPTY_READY = { agents: [], issues: [] };
+var sessionNeeds = (session) => {
+  const status = shownStatus(session);
+  const raw = session.session.needs;
+  if (raw === "look" && (status === "error" || failureOf(session.session) !== null))
+    return "answer";
+  if (raw !== undefined)
+    return raw;
+  if (status === "done")
+    return "look";
+  return waitsForYou(status) ? "answer" : null;
+};
+var seenStamp = (session) => `${session.session.activeAt ?? 0}:${session.session.execution?.executionId ?? ""}`;
+var isHelper = (session) => session.parent !== null || session.session.parentSessionId !== null || Boolean(session.session.remoteParent);
+var isFinishedHelper = (session) => {
+  if (session.away || isBusy(shownStatus(session)) || sessionNeeds(session) === "answer")
+    return false;
+  return sessionNeeds(session) === "look" || session.session.execution?.outcome === "completed";
+};
+var CLOSING = new Set(['"', "'", "”", "’", ")", "]", "」", "』", "）", "】"]);
+var CJK_END = new Set(["。", "！", "？"]);
+var ASCII_END = new Set([".", "!", "?"]);
+var firstSentence = (text) => {
+  const line = text.split(`
+`).map((each) => each.trim()).find((each) => each !== "");
+  if (line === undefined)
+    return null;
+  const chars = [...line];
+  const offsets = [];
+  let pos = 0;
+  for (const ch of chars) {
+    offsets.push(pos);
+    pos += ch.length;
+  }
+  offsets.push(pos);
+  for (let i = 0;i < chars.length; i++) {
+    const ch = chars[i];
+    if (CJK_END.has(ch)) {
+      let end = i + 1;
+      while (end < chars.length && CLOSING.has(chars[end]))
+        end++;
+      return line.slice(0, offsets[end]);
+    }
+    if (ASCII_END.has(ch)) {
+      let end = i + 1;
+      while (end < chars.length && CLOSING.has(chars[end]))
+        end++;
+      const next = chars[end];
+      if (next === undefined || /\s/.test(next) || next === "…")
+        return line.slice(0, offsets[end]);
+    }
+  }
+  return line;
+};
+var replySentence = (session, replies) => {
+  const summary = session.session.execution?.summary?.trim() ?? "";
+  if (summary !== "")
+    return firstSentence(summary);
+  for (let i = replies.length - 1;i >= 0; i--) {
+    const each = replies[i];
+    if (sameSession(each, session.session)) {
+      const text = each.reply.reply.trim();
+      if (text !== "")
+        return firstSentence(text);
+    }
+  }
+  return null;
+};
+var starterIn = (session, byKey, topKeys) => {
+  const visited = new Set([sessionKey(session.session)]);
+  let current = session;
+  for (;; ) {
+    const starter = starterOf(current);
+    if (starter === null)
+      return null;
+    const key = sessionKey(starter);
+    if (visited.has(key))
+      return null;
+    visited.add(key);
+    if (topKeys.has(key))
+      return key;
+    const parent = byKey.get(key);
+    if (parent === undefined)
+      return null;
+    current = parent;
+  }
+};
+var readyToReview = (sessions, issues, replies, isSeen) => {
+  const byKey = new Map(sessions.map((session) => [sessionKey(session.session), session]));
+  const tops = sessions.filter((s) => !isHelper(s) && !s.away && sessionNeeds(s) === "look" && !isBusy(shownStatus(s)) && !isSeen(s)).sort((a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0) || a.session.sessionId.localeCompare(b.session.sessionId));
+  const topKeys = new Set(tops.map((s) => sessionKey(s.session)));
+  const childrenByParent = new Map;
+  for (const session of sessions) {
+    if (!isHelper(session) || !isFinishedHelper(session) || isSeen(session))
+      continue;
+    const parent = starterIn(session, byKey, topKeys);
+    if (parent === null)
+      continue;
+    const list = childrenByParent.get(parent);
+    if (list)
+      list.push(session);
+    else
+      childrenByParent.set(parent, [session]);
+  }
+  const agents = tops.map((session) => {
+    const linked = issues.filter((issue) => issue.sessions.some((ref) => sameSession(ref, session.session))).sort((a, b) => Number(isClosedIssue(a.status)) - Number(isClosedIssue(b.status)) || b.number - a.number);
+    const seenDocs = new Set;
+    const documents = [];
+    for (const issue of linked) {
+      for (const reference of issue.artifacts) {
+        const path = artifactRelPath(reference);
+        if (path !== null && !seenDocs.has(path)) {
+          seenDocs.add(path);
+          documents.push({ issue, path });
+        }
+      }
+    }
+    const kids = (childrenByParent.get(sessionKey(session.session)) ?? []).sort((a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId));
+    const children = kids.map((child) => ({
+      session: child,
+      reply: replySentence(child, replies)
+    }));
+    return {
+      session,
+      reply: replySentence(session, replies),
+      issues: linked,
+      documents,
+      children
+    };
+  });
+  const hasOwnAgent = (issue) => issue.sessions.some((ref) => {
+    const live = byKey.get(sessionKey(ref));
+    return live === undefined || !isHelper(live);
+  });
+  const remaining = issues.filter((issue) => issue.status === "in_review" && !hasOwnAgent(issue)).sort((a, b) => b.updatedAt - a.updatedAt || b.number - a.number);
+  return { agents, issues: remaining };
+};
+var agentPull = (sessionBranch, worktreeBranch, base, issues, pulls) => {
+  const isBase = (branch) => base !== null && base !== undefined ? branch === base : branch === "main" || branch === "master";
+  const isOpen = (state) => state === "open" || state === "draft";
+  const candidates = [...worktreeBranch ? [worktreeBranch] : [], ...sessionBranch.split(",")].flatMap((raw) => {
+    const branch = raw.trim();
+    return branch !== "" && !isBase(branch) ? [branch] : [];
+  });
+  for (const branch of candidates) {
+    let best = null;
+    for (const row of pulls) {
+      if (row.branch !== branch)
+        continue;
+      if (best === null || Number(isOpen(row.state)) > Number(isOpen(best.state)) || isOpen(row.state) === isOpen(best.state) && (row.updatedAt > best.updatedAt || row.updatedAt === best.updatedAt && row.number > best.number)) {
+        best = row;
+      }
+    }
+    if (best !== null)
+      return { url: best.url, number: best.number, known: best };
+  }
+  let best = null;
+  for (const issue of issues) {
+    for (const pull of issuePulls(issue, pulls)) {
+      if (best === null || Number(isOpenPull(pull)) > Number(isOpenPull(best)) || isOpenPull(pull) === isOpenPull(best) && (Number(pull.known !== null) > Number(best.known !== null) || Boolean(pull.known) === Boolean(best.known) && pull.number > best.number)) {
+        best = pull;
+      }
+    }
+  }
+  return best;
+};
+var reviewPullsKey = (groupKey, ready) => {
+  const hasLinked = ready.agents.some((agent) => agent.issues.some(hasPull)) || ready.issues.some(hasPull);
+  if (!hasLinked)
+    return null;
+  const parts = [groupKey];
+  for (const agent of ready.agents) {
+    parts.push(`${sessionKey(agent.session.session)}@${seenStamp(agent.session)}`);
+    for (const issue of agent.issues) {
+      const urls = issue.artifacts.filter((ref) => githubPull(ref) !== null);
+      parts.push(`${issue.issueId}:${urls.join(",")}`);
+    }
+  }
+  parts.push("---");
+  for (const issue of ready.issues) {
+    const urls = issue.artifacts.filter((ref) => githubPull(ref) !== null);
+    parts.push(`${issue.issueId}:${urls.join(",")}`);
+  }
+  return parts.join("|");
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/index.ts
-import { View } from "gpui-kit";
-import { checking as checking3, nextCommand, panes as panes3, settings as settings2, terminals as terminals3 } from "herdr";
+import { ScrollHandle as ScrollHandle2 } from "gpui-base";
+import {
+  View
+} from "gpui-kit";
+import { checking as checking6, exec as exec6, nextCommand, notify as notify5, panes as panes4, settings as settings2, terminals as terminals3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/beside.ts
+import { h_resizable, resizable_panel } from "gpui-base";
+import { div as div3 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/beside-bounds.ts
+var NARROW_LIST = 720;
+var LIST_MIN = 176;
+var LIST_MAX = 420;
+var LIST_DEFAULT = 320;
+var LIBRARY_SIDE = 280;
+var CONTENT_MIN = 216;
+var WIDE_LIST_ROWS = 380;
+var DOUBLE_SLOP = 4;
+var DOUBLE_MS = 500;
+
+class RecentListOpen {
+  press = null;
+  opened = null;
+  notePress(point, now = Date.now()) {
+    this.press = { point, at: now };
+  }
+  clearPress() {
+    this.press = null;
+  }
+  record(tab, file, now = Date.now()) {
+    if (this.press === null || now - this.press.at > DOUBLE_MS) {
+      this.opened = null;
+      return;
+    }
+    this.opened = { tab, file, point: this.press.point, at: this.press.at };
+  }
+  take(tab, point, now = Date.now()) {
+    const last = this.opened;
+    this.opened = null;
+    if (last === null || tab === null || last.tab !== tab)
+      return null;
+    if (now - last.at > DOUBLE_MS)
+      return null;
+    if (Math.abs(point.x - last.point.x) > DOUBLE_SLOP || Math.abs(point.y - last.point.y) > DOUBLE_SLOP)
+      return null;
+    return last.file;
+  }
+  clear() {
+    this.opened = null;
+  }
+}
+var isNarrowList = (room) => room > 0 && room < NARROW_LIST;
+var listBounds = (room, wanted) => {
+  const max = room > 0 ? Math.max(LIST_MIN, Math.min(LIST_MAX, room - CONTENT_MIN)) : LIST_MAX;
+  const clamped = Math.max(LIST_MIN, Math.min(LIST_MAX, wanted));
+  return { size: Math.min(clamped, max), min: LIST_MIN, max };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+import { svg as svg2 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/controls.ts
+import { Button, Tab } from "gpui-base";
+import { div } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/control-name.ts
+var controlName = (action, target, environment) => {
+  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
+  return environment ? `${name} on ${environment}` : name;
+};
+var withControlNames = (rows, title) => {
+  const totals = new Map;
+  const seen = new Map;
+  const names = rows.map(title);
+  for (const name of names)
+    totals.set(name, (totals.get(name) ?? 0) + 1);
+  return rows.map((row, index) => {
+    const name = names[index];
+    const ordinal = (seen.get(name) ?? 0) + 1;
+    seen.set(name, ordinal);
+    return { ...row, controlName: totals.get(name) === 1 ? name : `${name} (${ordinal})` };
+  });
+};
+var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
+var environmentName = (place) => place.label === null ? "This computer" : placeLabel(place.environmentId, place.label) ?? "Remote environment";
+var sessionName = (session, label) => {
+  const title = session.title === session.sessionId ? "Untitled session" : session.title;
+  return controlName(title, undefined, placeLabel(session.environmentId, label));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/controls.ts
+var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
+var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
+var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
+var oneLine = (text) => div().min_w(0).truncate().child(text);
+var readableLine = (id, text, name = text) => button(id, name).role("label").tab_stop(false).min_w(0).child(oneLine(text));
+
+// apps/vibest-herdr-app-layout/src/shared/metrics.ts
+var EDGE = 6;
+var CARD_BORDER = 1;
+var BAR_TOP = EDGE + CARD_BORDER + EDGE;
+var PANE_INSET = 4;
+var ROW_X = 8;
+var ROW_Y = 4;
+var PANE_TEXT_X = PANE_INSET + ROW_X;
+var PANE_TEXT_Y = PANE_INSET + ROW_Y;
+var LIGHTS_INSET = 76 - EDGE;
+
+// apps/vibest-herdr-app-layout/src/shared/tokens.ts
+var RADIUS = 8;
+var RADIUS_SMALL = 4;
+var MENU_ITEM_RADIUS = 6;
+var CARD_RADIUS = 10;
+var CLEAR = "#00000000";
+var PANEL_INSET = 8;
+var CARD_INSET_X = 8;
+var CARD_INSET_Y = 6;
+var CONTROL_INSET_X = 8;
+var TAG_INSET_X = 6;
+var SECTION_GAP = 8;
+var CARD_STACK_GAP = 4;
+var CARD_PART_GAP = 4;
+var INLINE_GAP = 8;
+var INLINE_GAP_TIGHT = 4;
+var ROW_HEIGHT = 24;
+var MENU_ROW_H = 28;
+var MENU_PAD = 4;
+var HEADING_HEIGHT = 28;
+var TOOLBAR_HEIGHT = 36;
+var CARD_ROW_HEIGHT = 36;
+var TAG_HEIGHT = 20;
+var COLUMN_WIDTH = 220;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
+var hoverFill = (t) => t.border.length === 7 ? `${t.border}80` : t.border;
+var raisedSurface = (t, el) => el.rounded(CARD_RADIUS).border(1).border_color(t.border).bg(t.surface);
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div as div2, image, svg } from "gpui-kit";
+var RADIUS_RATIO = 0.28;
+var GLYPH_RATIO = 0.6;
+var FILLS = new Map([
+  ["claude", "#d97757"],
+  ["codex", "#000000"],
+  ["grok", "#000000"],
+  ["pi", "#000000"],
+  ["opencode", "#000000"],
+  ["antigravity", "#3186ff"],
+  ["gemini", "#4893fc"],
+  ["amp", "#f34e3f"],
+  ["goose", "#000000"],
+  ["kimi", "#1783ff"],
+  ["copilot", "#000000"],
+  ["cursor", "#000000"],
+  ["kiro", "#9046ff"],
+  ["qoder", "#000000"],
+  ["crush", "#ff388b"],
+  ["shell", "#1f1f1f"]
+]);
+var GLYPHS = new Map([["shell", "#4ade80"]]);
+var AGENT = "#64748b";
+var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/, "");
+var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
+var tile = (size, fill, content) => {
+  const radius = tileRadius(size);
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div2().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+};
+var toolTile = (path, size) => {
+  const glyph = Math.round(size * GLYPH_RATIO);
+  if (!path.endsWith(".svg"))
+    return tile(size, "#ffffff", image(path).size(glyph));
+  const name = toolName(path);
+  return tile(size, FILLS.get(name) ?? AGENT, svg(path).size(glyph).text_color(GLYPHS.get(name) ?? "#ffffff"));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+var HIT_BOX = 24;
+var CHROME_ICON = 16;
+var INLINE_ICON = 14;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
+var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+  cx.stop_propagation();
+  action(cx);
+}).child(svg2(icon(name)).size(CHROME_ICON));
+
+// apps/vibest-herdr-app-layout/src/shared/beside.ts
+var backButton = (t, id, onBack) => iconButton(t, id, "chevron-left", "Back to the list", onBack).tooltip("Back to the list");
+var listToggleButton = (t, id, shown, onToggle) => {
+  const label = shown ? "Hide list" : "Show list";
+  return iconButton(t, id, shown ? "panel-right-shown" : "panel-right", label, onToggle, { on: shown }).tooltip(label);
+};
+var besideLayout = (id, detail, list, room, wanted, onResize) => {
+  if (list === null)
+    return div3().flex_1().min_h(0).size_full().child(detail);
+  const { size, min, max } = listBounds(room, wanted);
+  return h_resizable(id).flex_1().min_h(0).on_resize((sizes, cx) => {
+    const next = sizes[1];
+    if (next !== undefined && next > 0)
+      onResize(Math.max(LIST_MIN, Math.min(LIST_MAX, next)), cx);
+  }).child(resizable_panel().child(detail)).child(resizable_panel().size(size).size_range(min, max).child(list));
+};
 
 // packages/state/src/branch.ts
 var parseStatus = (porcelain) => {
@@ -2094,6 +2867,28 @@ var readWorkContext = async (cwd, on) => {
   const commits = base === null ? 0 : Number(await git(cwd, on, ["rev-list", "--count", `${base}..HEAD`, "--"]).catch(() => "0"));
   return { ...parseStatus(status), ...changeTotals(changed), base, commits: commits || 0 };
 };
+var commitRange = async (cwd, on, compared, tip) => {
+  const merged = await exec("git", [...READ, "merge-base", compared, tip], { cwd, on });
+  if (merged.code !== 0)
+    return null;
+  const base = merged.stdout.trim();
+  if (base === "")
+    return null;
+  const count = Number(await git(cwd, on, ["rev-list", "--count", `${base}..${tip}`, "--"]));
+  return count > 0 ? { count, range: [base, tip] } : null;
+};
+var readReviewWork = async (cwd, on) => {
+  const [statusRaw, refs] = await Promise.all([
+    git(cwd, on, ["status", "--porcelain=v2", "--branch"]),
+    git(cwd, on, ["for-each-ref", "--format=%(refname)%09%(symref)", ...BASE_REFS])
+  ]);
+  const status = parseStatus(statusRaw);
+  const base = compareBase(refs);
+  const range = base === null ? null : await commitRange(cwd, on, base, "HEAD").catch(() => null);
+  const against = range ? range.range[0] : "HEAD";
+  const files = await readChanged(cwd, on, [against], true).catch(() => []);
+  return { branch: status.branch, base, totals: changeTotals(files) };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
 import { setShared, shared } from "herdr";
@@ -2171,6 +2966,40 @@ var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
 var entryTabKey = (entry) => sessionTabKey(entry);
 var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
 var projectTabList = (state, projectKey) => state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
+var sameEntry = (a, b) => sameSession(a, b) && a.title === b.title && a.topLevel === b.topLevel && a.running === b.running;
+var sameList = (a, b) => {
+  if (a.activeKey !== b.activeKey || a.entries.length !== b.entries.length || a.mru.length !== b.mru.length) {
+    return false;
+  }
+  for (let i = 0;i < a.entries.length; i += 1) {
+    const left = a.entries[i];
+    const right = b.entries[i];
+    if (!left || !right || !sameEntry(left, right))
+      return false;
+  }
+  for (let i = 0;i < a.mru.length; i += 1) {
+    if (a.mru[i] !== b.mru[i])
+      return false;
+  }
+  return true;
+};
+var projectTabsEqual = (a, b) => {
+  const keysA = Object.keys(a.byProject);
+  const keysB = Object.keys(b.byProject);
+  if (keysA.length !== keysB.length)
+    return false;
+  for (const key of keysA) {
+    const left = a.byProject[key];
+    const right = b.byProject[key];
+    if (!left || !right || !sameList(left, right))
+      return false;
+  }
+  return true;
+};
+var bumpMru = (mru, key, valid) => [
+  key,
+  ...mru.filter((k) => k !== key && valid.has(k))
+];
 var evictionIndex = (entries, mru, keepKey) => {
   const rank = new Map(mru.map((key, index) => [key, index]));
   let victim = -1;
@@ -2209,6 +3038,51 @@ var orderTopsFirst = (entries) => [
   ...entries.filter(isTopLevelSession),
   ...entries.filter((entry) => !isTopLevelSession(entry))
 ];
+var mergeEntry = (prev, next) => ({
+  kind: "session",
+  environmentId: prev.environmentId,
+  sessionId: prev.sessionId,
+  title: next.title || prev.title,
+  topLevel: next.topLevel,
+  running: next.running
+});
+var withProjectList = (state, projectKey, list) => {
+  if (list.entries.length === 0) {
+    const { [projectKey]: _removed, ...rest } = state.byProject;
+    return { byProject: rest };
+  }
+  return { byProject: { ...state.byProject, [projectKey]: list } };
+};
+var activateProjectTab = (state, projectKey, entry, max = PROJECT_TABS_MAX) => {
+  if (!projectKey)
+    return state;
+  const list = projectTabList(state, projectKey);
+  const key = entryTabKey(entry);
+  const existing = list.entries.findIndex((item) => entryTabKey(item) === key);
+  const updated = orderTopsFirst(existing === -1 ? [...list.entries, entry] : list.entries.map((item, i) => i === existing ? mergeEntry(item, entry) : item));
+  const valid = new Set(updated.map(entryTabKey));
+  const mru = bumpMru(list.mru, key, valid);
+  const capped = capEntries(updated, mru, key, max);
+  return withProjectList(state, projectKey, { entries: capped.entries, activeKey: key, mru: capped.mru });
+};
+var lastActiveProjectTab = (state, projectKey, environmentId) => {
+  const list = projectTabList(state, projectKey);
+  const fits = (entry) => environmentId === undefined || entry.environmentId === environmentId;
+  if (list.entries.length === 0)
+    return null;
+  const byKey = new Map(list.entries.map((entry) => [entryTabKey(entry), entry]));
+  if (list.activeKey !== null) {
+    const active = byKey.get(list.activeKey);
+    if (active && fits(active))
+      return active;
+  }
+  for (const key of list.mru) {
+    const match = byKey.get(key);
+    if (match && fits(match))
+      return match;
+  }
+  return list.entries.find(fits) ?? null;
+};
 var normalizeList = (raw, max) => {
   if (!raw || !Array.isArray(raw.entries))
     return null;
@@ -2299,7 +3173,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -2315,6 +3193,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -2326,7 +3205,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -2346,9 +3225,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
@@ -2372,14 +3253,6 @@ var markPanelClosedNow = () => {
   setShared(CLOSED_AT_KEY, String(Date.now()));
 };
 
-// packages/state/src/github-pull.ts
-var githubPull = (url) => {
-  const match = /^https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)(?:[/?#]|$)/i.exec(url);
-  return match ? { repository: match[1].toLowerCase(), number: match[2] } : null;
-};
-var GITHUB = "github.com/";
-var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
-
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
 import { run, setShared as setShared5, shared as shared6, window as window3 } from "herdr";
 
@@ -2396,6 +3269,7 @@ var liveLayout = () => {
 var TAB_PREFIX = "vibest-";
 var local = (id) => id.slice(id.indexOf("/") + 1);
 var projectSpace = (projectId) => `${TAB_PREFIX}${projectId}`;
+var isProjectSpace = (id) => local(id).startsWith(TAB_PREFIX);
 var isProjectTab = (tab) => local(tab ?? "").startsWith(TAB_PREFIX);
 var placeOfSpace = (groups, space) => {
   for (const group of groups) {
@@ -2418,6 +3292,7 @@ var resolveActiveFocus = (focus, allSpaces) => {
     return null;
   return focus;
 };
+var overTab = (focus) => focus?.pane === null ? focus.terminal : null;
 var groupLookup = (groups) => {
   const map = new Map;
   for (const group of groups) {
@@ -2455,6 +3330,12 @@ var resolveFocusedVibestSession = (groups, sessions, allPanes, focus) => {
       return { kind: "session", group, session: match };
   }
   return null;
+};
+var resolveSessionInFront = (groups, sessions, allPanes, focus) => {
+  const over = overTab(focus);
+  const session = over === null ? undefined : sessions.find((s) => s.address === over);
+  const group = session && groups.find((g) => g.sessions.includes(session));
+  return group ? { kind: "session", group, session } : resolveFocusedVibestSession(groups, sessions, allPanes, focus);
 };
 var rootTop = (group, session) => {
   const byId = new Map(group.sessions.map((s) => [sessionKey(s.session), s]));
@@ -2506,6 +3387,17 @@ var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group,
 
 // packages/state/src/automations.ts
 var import_cronstrue = __toESM(require_cronstrue(), 1);
+
+// packages/state/src/attention.ts
+var oneLine2 = (text) => text.replace(/\s+/g, " ").trim();
+var attentionTarget = (group, item) => {
+  const here = group.sessions.filter((s) => s.session.environmentId === item.environmentId && s.session.projectId === item.projectId && s.address !== null);
+  const session = item.sessionId === null ? mainSession(group.tops.filter((s) => here.includes(s))) : here.find((s) => s.session.sessionId === item.sessionId) ?? null;
+  return { session, environmentId: item.environmentId, fresh: true };
+};
+var issueUpdate = (updates, item) => updates.find((u) => u.environmentId === item.environmentId && u.issueId === item.issueId) ?? null;
+
+// packages/state/src/automations.ts
 var UNITS = new Map([
   ["ms", "millisecond"],
   ["s", "second"],
@@ -2518,176 +3410,49 @@ var STATUS_TEXT = new Map([
   ["paused", "Paused"],
   ["done", "Done"]
 ]);
-
-// packages/state/src/issues.ts
-var artifactHeading = (text) => /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(text)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim() ?? "";
-var issueRow = (issue, links, mark) => {
-  const title = mark(issue.title);
-  const chips = [];
-  for (const ref of issue.artifacts) {
-    const rel = artifactRelPath(ref);
-    if (rel !== null) {
-      chips.push({
-        name: `Open artifact ${rel}`,
-        label: mark(links.headings.get(rel) || rel.split("/").pop() || rel),
-        target: { type: "file", rel }
-      });
-    } else {
-      const number = githubPull(ref)?.number;
-      const label = number ? "#" + number : ref;
-      chips.push({
-        name: `${number ? "Open pull request" : "Open link"} ${label}`,
-        label: mark(label),
-        target: { type: number ? "pr" : "url", url: ref }
-      });
-    }
-  }
-  const statuses = [];
-  let subtitle = issue.status === "todo" ? "Not started" : "";
-  for (const ref of issue.sessions) {
-    const key = sessionKey(ref);
-    const session = links.live.get(key) ?? null;
-    const past = links.past.get(key);
-    const live = session?.away ? "Disconnected" : session && statusLabel(shownStatus(session));
-    const state = live || (past?.state === "archived" ? "Archived" : "Stopped");
-    if (session && !session.away)
-      statuses.push(shownStatus(session));
-    else if (past)
-      subtitle = state;
-    const name = session?.session.title || past?.title;
-    const note = session || !past ? undefined : past.state === "archived" ? "This session is archived." : "This session is stopped. Send it a message with vibest send to resume it.";
-    const subject = name && name !== ref.sessionId ? name : "Untitled session";
-    chips.push({
-      name: `${note ? "Session details" : "Open session"} ${subject}`,
-      label: mark(name ? state + " · " + name : "Session"),
-      target: { type: "session", session },
-      note
-    });
-  }
-  if (statuses.length)
-    subtitle = statusLabel(loudest(statuses));
-  const target = chips.find((c) => c.target.type === "file") ?? chips.find((c) => c.target.type === "pr") ?? chips.find((c) => c.target.type === "session" && c.target.session?.address);
-  return {
-    issue,
-    title,
-    subtitle,
-    chips,
-    target: target?.target
-  };
+var ago = (at, now) => {
+  const text = relativeTime(at, now);
+  return text === "now" ? text : `${text} ago`;
 };
-var issueFold = (status, empty, filter) => {
-  const key = filter.view === "board" ? "column-" + status : status;
-  const folded = empty || !filter.query.trim() && isClosedIssue(status);
-  return { key, folded: folded !== filter.flipped.has(key) };
-};
-var revealIssue = (panel, status) => {
-  const flipped = new Set(panel.flipped);
-  const { key, folded } = issueFold(status, false, { view: panel.issuesView, query: "", flipped });
-  if (folded && !flipped.delete(key))
-    flipped.add(key);
-  return [...flipped];
-};
-
-class IssueDetails {
-  live = new Map;
-  past = new Map;
-  headings = new Map;
-  revisions = new Map;
-  pastEvents;
-  requestedHeadings = new Set;
-  shownAt = 0;
-  active = false;
-  focused = false;
-  show(shownAt, active, focused) {
-    if (this.shownAt !== shownAt || active && !this.active || focused && !this.focused)
-      this.requestedHeadings.clear();
-    this.shownAt = shownAt;
-    this.active = active;
-    this.focused = focused;
-  }
-  setSessions(state) {
-    this.live = new Map(state.sessions.map((s) => [sessionKey(s.session), s]));
-    if (state.pastSessionEvents === this.pastEvents)
-      return;
-    for (const [key, event] of Object.entries(state.pastSessionEvents ?? {})) {
-      if (this.pastEvents?.[key] !== event)
-        this.past.delete(key);
-    }
-    this.pastEvents = state.pastSessionEvents;
-  }
-  reads(issues, filter) {
-    const sessions = new Map;
-    const files = new Set;
-    for (const issue of issues) {
-      if (filter.statuses.size && !filter.statuses.has(issue.status))
-        continue;
-      if (!filter.query.trim() && issueFold(issue.status, false, filter).folded)
-        continue;
-      const { issueId, updatedAt } = issue;
-      const seen = this.revisions.get(issueId);
-      const changed = seen !== undefined && seen !== updatedAt;
-      this.revisions.set(issueId, updatedAt);
-      for (const ref of issue.sessions) {
-        const key = sessionKey(ref);
-        if (this.live.has(key) || !changed && this.past.has(key))
-          continue;
-        if (!this.past.has(key))
-          this.past.set(key, null);
-        sessions.set(key, ref);
-      }
-      for (const ref of issue.artifacts) {
-        const rel = artifactRelPath(ref);
-        if (!rel || !changed && this.requestedHeadings.has(rel))
-          continue;
-        this.requestedHeadings.add(rel);
-        files.add(rel);
-      }
-    }
-    return { sessions, files };
-  }
-}
-var issueResults = (issues, links, filter) => {
-  const needle = filter.query.trim().toLowerCase();
-  const hits = [];
-  const groups = [];
-  for (const status of ISSUE_ORDER) {
-    if (filter.statuses.size && !filter.statuses.has(status))
-      continue;
-    const inGroup = issues.filter((item) => item.status === status);
-    const unsearched = issueFold(status, inGroup.length === 0, filter);
-    if (!needle && inGroup.length > 0 && unsearched.folded) {
-      groups.push({ status, rows: [], count: inGroup.length, ...unsearched });
-      continue;
-    }
-    const rows = [];
-    const startOfGroup = hits.length;
-    for (const issue of inGroup.sort((a, b) => a.number - b.number)) {
-      const before = hits.length;
-      const row = issueRow(issue, links, (value) => {
-        const matches = [];
-        if (needle) {
-          const text = value.toLowerCase();
-          for (let start = text.indexOf(needle);start >= 0; start = text.indexOf(needle, start + needle.length)) {
-            matches.push({ start, end: start + needle.length, index: hits.length });
-            hits.push(issue);
-          }
-        }
-        return { value, matches };
-      });
-      if (!needle || hits.length > before)
-        rows.push(row);
-    }
-    if (rows.length === 0 && filter.view === "list")
-      continue;
-    const fold = issueFold(status, rows.length === 0, filter);
-    if (fold.folded)
-      hits.length = startOfGroup;
-    groups.push({ status, rows, count: rows.length, ...fold });
-  }
-  return { groups, hits };
+var fenced = (text, language = "") => {
+  const longest = Math.max(0, ...[...text.matchAll(/`+/g)].map((m) => m[0].length));
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return `${fence}${language}
+${text}
+${fence}`;
 };
 
 // packages/state/src/asked.ts
+var waiting = (state, attention, requests, read) => {
+  const byAgent = new Map;
+  for (const request of requests) {
+    const key = sessionKey(request);
+    const known = byAgent.get(key);
+    if (known)
+      known.push(request);
+    else
+      byAgent.set(key, [request]);
+  }
+  const agents = waitingAgents(state, attention, new Set(byAgent.keys())).flatMap((agent) => {
+    const { environmentId, projectId, activeAt } = agent.session;
+    const open = byAgent.get(sessionKey(agent.session)) ?? [undefined];
+    return open.map((request) => {
+      const { line, more, facts = [] } = asked(agent, request && read?.(request));
+      return {
+        agent,
+        environmentId,
+        projectId,
+        updatedAt: request?.createdAt ?? activeAt,
+        summary: line,
+        more,
+        facts,
+        ...request && { requestId: request.requestId }
+      };
+    });
+  });
+  return [...attention, ...agents].sort((a, b) => b.updatedAt - a.updatedAt);
+};
+var PATCH = /^--- .*\n\+\+\+ /;
 var ACTIONS = new Map([
   ["command", "Run a command"],
   ["edit", "Edit a file"],
@@ -2696,8 +3461,50 @@ var ACTIONS = new Map([
   ["web", "Access the web"],
   ["agent", "Start an agent"]
 ]);
+var askedInForm = ({ title, description, metadata, facts, fields }) => {
+  if (metadata.kind === "plan") {
+    const heading = artifactHeading(description ?? "");
+    return { line: heading ? `${title}: ${heading}` : title, facts, more: description || null };
+  }
+  const more = fields.flatMap((field, i) => [
+    i ? field.description ?? "" : "",
+    (field.options ?? []).map(({ label }) => `- ${label}`).join(`
+`)
+  ]).filter(Boolean).join(`
+
+`);
+  return { line: fields[0]?.description ?? title, facts, more: more || null };
+};
+var asked = (agent, request) => {
+  if (!request)
+    return {
+      line: isAsking(agent) ? "Waits for your answer" : failureLine(agent) ?? "Stopped with an error",
+      more: null
+    };
+  if ("fields" in request)
+    return askedInForm(request);
+  const { action, facts } = request;
+  const folder = agent.session.directory + "/";
+  const title = request.title.startsWith(folder) ? request.title.slice(folder.length) : request.title;
+  const detail = request.detail.trimEnd();
+  const verb = ACTIONS.get(action);
+  const repeats = action === "command" && detail.startsWith(title.replace(/…$/, ""));
+  return {
+    line: !verb ? title || action : !title || repeats ? verb : `${verb}: ${title}`,
+    facts,
+    more: detail ? fenced(detail, action === "edit" && PATCH.test(detail) ? "diff" : "") : null
+  };
+};
 
 // apps/vibest-herdr-app-layout/src/shared/hub-data.ts
+var readRequests = async (session, read, known) => {
+  const requests = await read(session).catch(() => null);
+  if (!requests)
+    return { status: "failed", refs: known.filter((ref) => sameSession(ref, session)), requests };
+  const { environmentId, sessionId, activeAt } = session;
+  const refs = requests.map(({ id }) => ({ environmentId, sessionId, requestId: id, createdAt: activeAt }));
+  return { status: "ready", refs, requests };
+};
 var HUB_PAGES = ["attention", "automation"];
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
@@ -2740,15 +3547,44 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 var SYNC_KEY = SIGNAL.projectTabsSync;
+var PENDING_MS = 1000;
+var fullKeyOf = (projectKey, tabKey) => `${projectKey}\x00${tabKey}`;
+var writeSyncState = (next) => {
+  const raw = JSON.stringify(next);
+  if (String(shared3(SYNC_KEY) ?? "") !== raw)
+    setShared3(SYNC_KEY, raw);
+};
 var readProjectTabs = () => viewState.projectTabs.get();
+var writeProjectTabs = (next) => {
+  viewState.projectTabs.setIfChanged(next);
+};
+var sessionTabEntryFrom = (session) => ({
+  kind: "session",
+  environmentId: session.session.environmentId,
+  sessionId: session.session.sessionId,
+  title: session.session.title,
+  topLevel: session.parent === null,
+  running: runningInHc(session)
+});
+var recordActivatedProjectTab = (projectKey, entry) => {
+  if (!projectKey || !entry.topLevel)
+    return readProjectTabs();
+  const before = readProjectTabs();
+  const next = activateProjectTab(before, projectKey, entry);
+  if (!projectTabsEqual(before, next))
+    writeProjectTabs(next);
+  writeSyncState({ pendingUntil: Date.now() + PENDING_MS, observedFullKey: fullKeyOf(projectKey, entryTabKey(entry)) });
+  return next;
+};
 var activeFocus = () => resolveActiveFocus(focused(), spaces());
 var mainPage = () => {
   const value = shared3(SIGNAL.starting);
@@ -2768,6 +3604,7 @@ var heldSession = (groups) => {
   return group && session ? { kind: "session", group, session } : null;
 };
 var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?? resolveFocusedVibestSession(groups, sessions, allPanes, activeFocus());
+var sessionInFront = (groups, sessions, allPanes) => heldSession(groups) ?? resolveSessionInFront(groups, sessions, allPanes, activeFocus());
 
 // apps/vibest-herdr-app-layout/src/shared/start-places.ts
 var startPlace = (request) => request.places.find((p) => p.environmentId === request.environmentId);
@@ -2859,15 +3696,17 @@ class VibestdError extends Error {
   reason;
   action;
   actionBy;
-  constructor(tag, message, reason, action, actionBy) {
+  status;
+  constructor(tag, message, reason, action, actionBy, status) {
     super(message);
     this.tag = tag;
     this.reason = reason;
     this.action = action;
     this.actionBy = actionBy;
+    this.status = status;
   }
 }
-var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy);
+var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy, status);
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -2990,6 +3829,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -2999,8 +3839,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -3070,6 +3912,34 @@ var call = async (id, ...args) => {
   const reply = text === "" ? null : JSON.parse(text);
   return reply;
 };
+var launch = async (projectId, payload, environmentId) => {
+  const result = await call("session.launch", { payload, environmentId, projectId });
+  return result === null ? null : { environmentId, sessionId: result.sessionId };
+};
+var markSeen = async ({ sessionId, environmentId }) => {
+  await call("session.markSeen", { params: { sessionId }, environmentId });
+};
+var sessionRequests = async ({ sessionId, environmentId }) => {
+  const session = { params: { sessionId }, environmentId };
+  const [permissions, forms] = await Promise.all([
+    call("experimental.session.permission.list", session),
+    call("experimental.session.form.list", session)
+  ]);
+  return [...permissions?.data ?? [], ...forms?.data ?? []];
+};
+var answerSession = async ({ sessionId, environmentId, requestId }, payload) => {
+  if ("decision" in payload)
+    await call("experimental.session.permission.reply", { environmentId, params: { sessionId, requestId }, payload });
+  else
+    await call("experimental.session.form.reply", { environmentId, params: { sessionId, formId: requestId }, payload });
+};
+var replyAttention = async (projectId, environmentId, attentionId, message) => {
+  await call("attention.resolve", { payload: { attentionId, message }, projectId, environmentId });
+};
+var resolveAttention = async (projectId, environmentId, attentionId) => {
+  await call("attention.resolve", { payload: { attentionId }, projectId, environmentId });
+};
+var attentionUi = async (projectId, environmentId, attentionId) => call("experimental.attention.ui", { params: { attentionId }, projectId, environmentId });
 var everyPage = async (page, cursor) => {
   const current = await page(cursor);
   const rest = current?.cursor.next === undefined ? [] : await everyPage(page, current.cursor.next);
@@ -3079,6 +3949,7 @@ var updateIssue = async ({ issueId, projectId }, environmentId, payload) => {
   await call("issue.update", { params: { issueId }, projectId, environmentId, payload });
 };
 var linkedSession = async ({ sessionId, environmentId }) => (await call("session.get", { params: { sessionId }, environmentId }))?.session;
+var issueOf = async (projectId, environmentId, issueId) => (await call("issue.get", { params: { issueId }, projectId, environmentId }))?.issue ?? null;
 var projectIssues = (projectId, environmentId) => everyPage((cursor) => call("issue.list", { query: { limit: "500", cursor }, projectId, environmentId }));
 var projectSnapshot = async (projectId, environmentId, machine) => {
   const [issues, info] = await Promise.all([
@@ -3089,6 +3960,12 @@ var projectSnapshot = async (projectId, environmentId, machine) => {
   const notes = machine === undefined || directory === undefined ? undefined : await readTextFile(projectNotesPath(directory), { on: machine });
   return { issues, info, notes };
 };
+var LIMIT = "500";
+var projectStoppedSessions = (projectId, environmentId) => everyPage((cursor) => call("session.list", {
+  query: { stopped: "true", archived: "false", limit: LIMIT, cursor },
+  projectId,
+  environmentId
+}));
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -3182,10 +4059,14 @@ var panelProject = (state = feed.state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-var readPanel = (key = panelProject().key) => projectPanel(viewState.panels.get(), key);
+var hasRepository = (key, member) => hasRepositories(member ?? panelProject().groups.flatMap((group) => group.members).find((each) => memberKeyOf(each) === key) ?? null);
+var readPanel = (key = panelProject().key, member) => projectPanel(viewState.panels.get(), key, () => hasRepository(key, member));
 var panelShownAt = () => Number(shared6(SIGNAL.panelShownAt) ?? 0);
+var setPanel = (next, key = panelProject().key) => {
+  viewState.panels.setIfChanged(replacePanel(viewState.panels.get(), key, next));
+};
 var updatePanel = (patch, key = panelProject().key) => {
-  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
+  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch, () => hasRepository(key)));
 };
 var panelOpen = (child) => {
   const root = liveLayout();
@@ -3204,12 +4085,25 @@ var setPanelMode = (mode) => {
 var showItem = (item, keep = false, key) => {
   if (isInspectorTab(item))
     setShared5(SIGNAL.panelShownAt, String(Date.now()));
-  updatePanel(openItem(readPanel(key), item, keep), key);
+  setPanel(openItem(readPanel(key), item, keep), key);
   if (panelMode(liveLayout()) === "chat")
     setPanelMode("panel");
 };
 var showPanelTab = (tab) => showItem(tab);
-var showPanelFile = (file, keep = false) => showItem(file, keep);
+var listBackPanel = (tab, key) => setPanel(listBack(readPanel(key), tab), key);
+var toggleListPanel = (tab, key) => setPanel(toggleList(readPanel(key), tab), key);
+var showPanelFile = (file, keep = false, key) => showItem(file, keep, key);
+var showPanelChanges = (target) => {
+  setShared5(SIGNAL.changesTarget, target ? JSON.stringify(target) : "clear");
+  showItem("changes");
+  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
+    setPanelMode("split");
+};
+var openPanelIssue = (environmentId, issue, keep = false, key) => {
+  showItem(issueFile(environmentId, issue), keep, key);
+  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
+    setPanelMode("split");
+};
 var showPanelIssue = (issueId, key) => {
   setShared5(SIGNAL.panelIssue, issueId);
   showItem("issues", false, key);
@@ -3228,7 +4122,7 @@ var showPanelPull = (url, on) => {
   if (ref)
     showPanelFile({ path: url, on, pull: { number: Number(ref.number), state: "open" } });
 };
-var closePanelItem = (item) => updatePanel(closeItem(readPanel(), item));
+var closePanelItem = (item) => setPanel(closeItem(readPanel(), item));
 var closeActivePanelTab = () => {
   const panel = findNode(liveLayout(), RIGHT_PANEL);
   if (!panel || panel.hidden)
@@ -3241,8 +4135,345 @@ var closeActivePanelTab = () => {
 var isPinned = ({ labels }) => Boolean(labels?.["herdr.pinned"]);
 var pinnedTerminals = (all) => new Set(all.flatMap((terminal) => isPinned(terminal) ? [terminal.address] : []));
 
+// packages/state/src/project-mark.ts
+var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
+var WORD = /[\p{L}\p{N}]+/gu;
+var ONE_GLYPH = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
+var monogram = (name) => {
+  const words = name.normalize("NFKC").match(WORD) ?? [];
+  const glyphs = [...words[0] ?? ""];
+  const [first] = glyphs;
+  if (first === undefined)
+    return "PR";
+  if (ONE_GLYPH.test(first))
+    return first;
+  const second = words.length > 1 ? [...words.at(-1) ?? ""][0] : glyphs.at(-1);
+  return `${first}${second ?? first}`.toUpperCase();
+};
+var projectMark = (name) => {
+  const seed = name.normalize("NFKC").trim().toLowerCase();
+  const index = [...seed].reduce((n, glyph) => (n * 31 + (glyph.codePointAt(0) ?? 0)) % COLORS.length, 0);
+  const color = COLORS[index] ?? "#5b8def";
+  return { text: monogram(name), color, fill: `${color}24` };
+};
+var chosenMark = (name, choice) => {
+  const made = projectMark(name);
+  const color = choice?.color ?? made.color;
+  return { text: choice?.text || made.text, color, fill: `${color}24` };
+};
+var FAVICONS = [
+  "favicon.svg",
+  "favicon.ico",
+  "favicon.png",
+  "public/favicon.svg",
+  "public/favicon.ico",
+  "public/favicon.png",
+  "app/favicon.ico",
+  "app/favicon.png",
+  "app/icon.svg",
+  "app/icon.png",
+  "app/icon.ico",
+  "src/favicon.ico",
+  "src/favicon.svg",
+  "src/app/favicon.ico",
+  "src/app/icon.svg",
+  "src/app/icon.png",
+  "assets/icon.svg",
+  "assets/icon.png",
+  "assets/logo.svg",
+  "assets/logo.png",
+  ".idea/icon.svg",
+  "web/favicon.png"
+];
+
+// apps/vibest-herdr-app-layout/src/shared/project-tile.ts
+import { appHome as appHome2, exec as exec2 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
+import { h_flex as h_flex2 } from "gpui-base";
+import { div as div4, image as image2 } from "gpui-kit";
+var SIDEBAR_TILE = 18;
+var TILE = SIDEBAR_TILE;
+var LETTERS = 0.46;
+var BADGE = 10;
+var badged = (size, body, badge, ring, name) => div4().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div4().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
+var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div4().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
+
+// apps/vibest-herdr-app-layout/src/shared/project-tile.ts
+var ICONS = "cache/vibest-icons";
+var COPY_FIRST = 'to=$1; shift; for f in "$@"; do [ -f "$f" ] || continue; ext=${f##*.}; mkdir -p "${to%/*}"; cmp -s "$f" "$to.$ext" || cp "$f" "$to.$ext"; printf %s "$ext"; exit 0; done';
+var favicon = async (directory) => {
+  const name = `${ICONS}/${directory.replaceAll(/[^A-Za-z0-9]+/g, "_")}`;
+  const candidates = FAVICONS.map((file) => `${directory}/${file}`);
+  const copied = await exec2("sh", ["-c", COPY_FIRST, "favicon", `${appHome2()}/${name}`, ...candidates]);
+  return copied.stdout ? `${name}.${copied.stdout}` : null;
+};
+var localDirectory = (g) => g.members.find((m) => m.machine === null)?.project.project.directory ?? null;
+
+class ProjectTiles {
+  cx;
+  favicons = new Map;
+  constructor(cx) {
+    this.cx = cx;
+  }
+  favicon(g) {
+    const directory = localDirectory(g);
+    return directory === null ? null : this.favicons.get(directory) ?? null;
+  }
+  find(groups) {
+    for (const g of groups) {
+      const directory = localDirectory(g);
+      if (directory === null || this.favicons.has(directory))
+        continue;
+      this.favicons.set(directory, null);
+      this.cx.spawn(async (task) => {
+        const found = await favicon(directory).catch(() => null);
+        if (found === null)
+          return;
+        this.favicons.set(directory, found);
+        task.notify();
+      });
+    }
+  }
+  tile(g, badge, ring, status, size) {
+    const choice = viewState.projectMarks.get()[g.key];
+    const mark = chosenMark(g.name, choice);
+    return appTile(mark, choice ? null : this.favicon(g), badge, ring, status, size);
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
+import {
+  checking as checking2,
+  hc,
+  notify,
+  openOverlay as openOverlay2,
+  panes as panes2,
+  run as run2,
+  setShared as setShared7,
+  shared as shared9,
+  spaces as spaces4
+} from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
+import { machines, shared as shared7, spaces as spaces3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
+import { openOverlay, setShared as setShared6, shared as shared8 } from "herdr";
+var OPEN_MENU_KEY = SIGNAL.openMenu;
+var openMenu = (spec) => {
+  const menu = `${Date.now()}:${Math.random()}`;
+  setShared6(OPEN_MENU_KEY, menu);
+  openOverlay({ ...spec, props: { ...spec.props, menu } });
+};
+
+// apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
+var STATIC_HARNESS_ICONS = new Map([
+  ["agy", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
+  ["antigravity", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
+  ["claude", { icon: "icons/claude.svg", tint: false, label: "Claude Code" }],
+  ["codex", { icon: "icons/codex.svg", tint: true, label: "Codex" }],
+  ["grok", { icon: "icons/grok.svg", tint: true, label: "Grok" }],
+  ["pi", { icon: "icons/pi.svg", tint: true, label: "Pi" }],
+  ["opencode", { icon: "icons/opencode.svg", tint: true, label: "OpenCode" }],
+  ["gemini", { icon: "icons/gemini.svg", tint: false, label: "Gemini" }],
+  ["amp", { icon: "icons/amp.svg", tint: false, label: "Amp" }],
+  ["goose", { icon: "icons/goose.svg", tint: true, label: "Goose" }],
+  ["kimi", { icon: "icons/kimi.svg", tint: true, label: "Kimi" }]
+]);
+var harnessVisual = (harness, known) => {
+  const key = harness.trim().toLowerCase();
+  const matched = known.find((p) => p.key.toLowerCase() === key || p.name.toLowerCase() === key);
+  if (matched?.icon) {
+    return { icon: matched.icon, tint: matched.tint, label: matched.name || harness };
+  }
+  return STATIC_HARNESS_ICONS.get(key) ?? { icon: "icons/agent.svg", tint: true, label: harness };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/project-space.ts
+var moveCommand = (space, terminal) => !isProjectSpace(space.id) && space.tabs.length === 1 && space.tabs[0]?.panes === 1 ? ["tab.new", { space: space.id, folder: space.folder, focus: false }] : ["terminal.park", { terminal }];
+var opensByPeek = (pane, spaceId, s) => pane === undefined || s.parent !== null && local(spaceId ?? "") === projectSpace(s.projectId) && local(pane.tab) === `${TAB_PREFIX}${s.sessionId}`;
+
+// apps/vibest-herdr-app-layout/src/shared/text-size.ts
+import { settings } from "herdr";
+var HERDR_TERMINAL_SIZE = 14;
+var terminalFont = () => String(settings().font ?? "");
+var terminalFontSize = () => Number(settings().font_size ?? HERDR_TERMINAL_SIZE);
+var TITLE = 16;
+var BODY = 14;
+var META = 12;
+var BODY_LINE_PX = 20;
+var BODY_LINE = "20px";
+var META_LINE = "16px";
+
+// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
+var RECENT_KEEP = 8;
+var FOCUS_TRIES = 30;
+var FOCUS_MS = 100;
+var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
+var sessionTab = (s) => `${TAB_PREFIX}${s.session.sessionId}`;
+var leaveFullPanel = () => {
+  if (panelMode(liveLayout()) === "panel")
+    setPanelMode("chat");
+};
+var showSession = (s, project) => {
+  const terminal = s.address;
+  if (terminal === null)
+    return false;
+  leaveFullPanel();
+  showStart(null);
+  if (project?.key) {
+    remember(project.key);
+    recordActivatedProjectTab(project.key, sessionTabEntryFrom(s));
+  }
+  const pane = paneOf(terminal);
+  const peek = opensByPeek(pane, pane === undefined ? undefined : spaceOfTab(pane.tab)?.id, {
+    sessionId: s.session.sessionId,
+    projectId: s.session.projectId,
+    parent: s.parent
+  });
+  run2(peek ? "terminal.peek" : "pane.focus", { terminal });
+  return true;
+};
+var peekSession = (s) => {
+  if (s.address === null)
+    return false;
+  clearPanelFocus();
+  run2("terminal.peek", { terminal: s.address });
+  return true;
+};
+var START = SIGNAL.starting;
+var activeTab = (allSpaces) => allSpaces.find((s) => s.active)?.tabs.find((t) => t.active)?.id ?? null;
+var VIEW_CHILD = new Map([
+  ["project", "project-view"],
+  ["space", "space-view"],
+  ["hub", "hub-view"],
+  ["first", "first-view"]
+]);
+var leaveHub = () => {
+  if (shared9(SIGNAL.startAsked))
+    setShared7(SIGNAL.startAsked, null);
+  if (hubPage() !== null)
+    setShared7(SIGNAL.hubPage, null);
+};
+var setStart = (page) => setShared7(START, page ? JSON.stringify(page) : null);
+var showStart = (request) => {
+  clearPanelFocus();
+  leaveHub();
+  setStart(request);
+  run2("layout.select", { stack: MAIN, child: request ? "start" : "terminals" });
+};
+var takeOverviewAttention = () => {
+  if (!shared9(SIGNAL.hubItem))
+    return false;
+  setShared7(SIGNAL.hubItem, null);
+  return true;
+};
+var showProjectHome = (group, environmentId = group.members[0].environmentId) => {
+  remember(group.key);
+  clearPanelFocus();
+  setStart(null);
+  setShared7(SIGNAL.homeEnvironment, environmentId);
+  run2("layout.select", { stack: MAIN, child: PROJECT_HOME });
+  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
+    setPanelMode("split");
+};
+var paneOf = (terminal) => panes2().find((p) => p.terminal === terminal);
+var spaceOfTab = (tab) => spaces4().find((s) => s.tabs.some((t) => t.id === tab));
+var placed2 = (pane, s, space = spaceOfTab(pane.tab)) => local(space?.id ?? "") === projectSpace(s.session.projectId) && local(pane.tab) === sessionTab(s);
+var place = (terminal, s) => {
+  hc(["label", terminal, `herdr.space=${projectSpace(s.session.projectId)}`, `herdr.tab=${sessionTab(s)}`]).catch(() => {
+    return;
+  });
+};
+var moveIntoProject = (terminal, s, cx, tries = FOCUS_TRIES, sent) => {
+  const pane = paneOf(terminal);
+  if (pane === undefined)
+    return place(terminal, s);
+  const space = spaceOfTab(pane.tab);
+  if (!space || placed2(pane, s, space))
+    return;
+  const [command, args] = moveCommand(space, terminal);
+  if (command !== sent)
+    run2(command, args);
+  if (tries > 0)
+    cx.timer.after(FOCUS_MS, (next) => moveIntoProject(terminal, s, next, tries - 1, command));
+};
+var focusWhenShown = (terminal, s, cx, tries = FOCUS_TRIES) => {
+  const pane = paneOf(terminal);
+  if (pane && (s === null || placed2(pane, s))) {
+    run2("pane.focus", { terminal });
+    return;
+  }
+  if (tries > 0)
+    cx.timer.after(FOCUS_MS, (next) => focusWhenShown(terminal, s, next, tries - 1));
+};
+var showMain = (terminal, group, s, cx) => {
+  showStart(null);
+  recordActivatedProjectTab(group.key, sessionTabEntryFrom(s));
+  moveIntoProject(terminal, s, cx);
+  focusWhenShown(terminal, s, cx);
+};
+var rememberPlace = (key) => {
+  const places = viewState.recentPlaces.get();
+  if (places[0] !== key)
+    viewState.recentPlaces.set([key, ...places.filter((k) => k !== key)].slice(0, RECENT_KEEP));
+};
+var remember = (key) => {
+  leaveHub();
+  viewState.recentProjects.set([key, ...viewState.recentProjects.get().filter((k) => k !== key)].slice(0, RECENT_KEEP));
+  rememberPlace(key);
+};
+var openTop = (group, top, cx) => {
+  remember(group.key);
+  if (top.address === null)
+    return;
+  leaveFullPanel();
+  showMain(top.address, group, top, cx);
+};
+var newTop = (group, fresh, environmentId = group.members[0].environmentId, task, behindPopup = false) => {
+  const panelKey = memberKeyOf(group.members[0]);
+  if (group.sessions.length === 0 && !(panelKey in viewState.panels.get()))
+    updatePanel({ active: "agents" }, panelKey);
+  remember(group.key);
+  showStart({
+    key: group.key,
+    label: group.label,
+    fresh,
+    places: startPlaces(group),
+    environmentId,
+    launched: null,
+    originTab: activeTab(spaces4()),
+    task,
+    opened: behindPopup ? undefined : Math.random()
+  });
+};
+var startWithTask = (group, task, environmentId) => {
+  leaveFullPanel();
+  newTop(group, true, environmentId, task);
+};
+var openSessionOrStart = (group, { session, environmentId, fresh }, cx) => {
+  clearPanelFocus();
+  if (session === null) {
+    leaveFullPanel();
+    newTop(group, fresh, environmentId);
+  } else if (session.parent === null && group.tops.includes(session))
+    openTop(group, session, cx);
+  else
+    showSession(session, group);
+};
+
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -3298,7 +4529,7 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/context.ts
@@ -3347,20 +4578,12 @@ class WorkContextState {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-state.ts
 import { InputState, ScrollHandle } from "gpui-base";
-import { notify, readTextFile as readTextFile2 } from "herdr";
+import { notify as notify2, readTextFile as readTextFile2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/file-editor.ts
 import { EditorState, TextView, v_flex } from "gpui-base";
 import { theme as theme2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/text-size.ts
-import { settings } from "herdr";
-var SECTION = 13;
-var BODY = 14;
-var META = 12;
-
-// apps/vibest-herdr-app-layout/src/shared/file-editor.ts
-var markdownView = (id, text, color, size) => v_flex().id(`${id}-scroll`).size_full().min_h(0).overflow_y_scrollbar().px(20).py(16).text_size(size).text_color(color).child(TextView.markdown(id, text).selectable(true));
+var markdownView = (id, text, color, size, top = 16) => v_flex().id(`${id}-scroll`).size_full().min_h(0).overflow_y_scrollbar().px(16).pt(top).pb(16).text_size(size).text_color(color).line_height("22px").child(TextView.markdown(id, text).selectable(true));
 var isMarkdown = (path) => /\.(md|markdown|mdx)$/i.test(path);
 var LANG = new Map([
   ["ts", "js"],
@@ -3381,6 +4604,42 @@ var LANG = new Map([
   ["zsh", "bash"],
   ["sh", "bash"]
 ]);
+var MAX_CHARS = 400000;
+var editorState = (path, text, options) => {
+  const t = theme2();
+  const ext = (path.includes(".") ? path.split(".").pop() ?? "txt" : "txt").toLowerCase();
+  const language = options?.languageOverride ?? LANG.get(ext) ?? ext;
+  return EditorState.new({
+    language,
+    readonly: true,
+    font_family: terminalFont(),
+    font_size: terminalFontSize(),
+    value: cut(text, MAX_CHARS, `
+… (file truncated)`),
+    soft_wrap: options?.softWrap ?? true,
+    syntax: {
+      keyword: t.ansi5,
+      string: t.ansi2,
+      comment: t.dim,
+      function: t.ansi4,
+      type: t.ansi3,
+      number: t.ansi1,
+      constant: t.ansi6,
+      variable: t.foreground,
+      operator: t.ansi6,
+      punctuation: t.muted,
+      boolean: t.ansi1,
+      "string.escape": t.ansi6,
+      heading: t.ansi4,
+      strong: t.foreground,
+      emphasis: t.ansi5,
+      code: t.ansi2,
+      quote: t.muted,
+      list: t.ansi6,
+      link: t.accent ?? t.ansi4
+    }
+  });
+};
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-state.ts
 class IssueState {
@@ -3394,6 +4653,9 @@ class IssueState {
   columns = new Map(ISSUE_ORDER.map((status) => [status, ScrollHandle.new()]));
   menu = "";
   editing = null;
+  editingOnPage = false;
+  endedOpen = new Set;
+  listWidth = LIST_DEFAULT;
   inputFocused = false;
   match = 0;
   count = 0;
@@ -3416,8 +4678,10 @@ class IssueState {
       });
       input.on("blur", (_, blurred) => {
         this.inputFocused = false;
-        if (input === this.rename)
+        if (input === this.rename) {
           this.editing = null;
+          this.editingOnPage = false;
+        }
         blurred.notify();
       });
     }
@@ -3444,6 +4708,7 @@ class IssueState {
       if (title !== this.editing.title)
         this.save(this.editing, { title });
       this.editing = null;
+      this.editingOnPage = false;
       submitted.notify();
     });
   }
@@ -3462,9 +4727,10 @@ class IssueState {
     this.filterSearch.set_value("");
     cx.notify();
   }
-  startRename(issue, cx) {
+  startRename(issue, cx, onPage = false) {
     this.setMenu("", cx);
     this.editing = issue;
+    this.editingOnPage = onPage;
     this.rename.set_value(issue.title);
     this.rename.set_selected_range({ start: 0, end: issue.title.length });
     this.rename.focus();
@@ -3478,6 +4744,7 @@ class IssueState {
       return panel.flipped;
     const flipped = revealIssue(panel, found.status);
     updatePanel({ flipped }, bundle.memberKey);
+    openPanelIssue(bundle.environmentId, found, false, bundle.memberKey);
     this.search.set_value("");
     this.statuses.clear();
     this.marked = this.pending;
@@ -3489,11 +4756,11 @@ class IssueState {
     const environmentId = this.environmentId;
     this.cx.spawn(async () => {
       await updateIssue(issue, environmentId, payload).catch(() => {
-        notify({ title: "Couldn't update I-" + issue.number, level: "error" });
+        notify2({ title: "Couldn't update I-" + issue.number, level: "error" });
       });
     });
   }
-  sync(member, bundle, state, canRead, filter, focused) {
+  sync(member, bundle, state, canRead, filter, focused, openRef = null) {
     this.pullMachine = githubRepositories(member.project.project.repositories).length ? member.machine : undefined;
     this.projectId = member.project.project.projectId;
     this.away = isDisconnected(state, member.environmentId);
@@ -3502,6 +4769,8 @@ class IssueState {
       this.environmentId = bundle.environmentId;
       this.menu = "";
       this.editing = null;
+      this.editingOnPage = false;
+      this.endedOpen.clear();
       this.details = new IssueDetails;
     }
     const details = this.details;
@@ -3510,6 +4779,16 @@ class IssueState {
     if (!canRead)
       return;
     const { sessions, files } = details.reads(bundle.issues, filter);
+    if (openRef !== null) {
+      const shown = bundle.issues.find((each) => each.issueId === openRef.issueId);
+      if (shown) {
+        const extra = details.reads([shown], { query: " ", statuses: new Set, view: "list", flipped: new Set });
+        for (const [key, ref] of extra.sessions)
+          sessions.set(key, ref);
+        for (const rel of extra.files)
+          files.add(rel);
+      }
+    }
     for (const [key, ref] of sessions) {
       this.cx.spawn(async (task) => {
         const session = await linkedSession(ref).catch(() => {
@@ -3517,7 +4796,12 @@ class IssueState {
         });
         if (!session)
           return;
-        details.past.set(key, { title: session.title, state: session.state });
+        details.past.set(key, {
+          title: session.title,
+          state: session.state,
+          harness: session.harness,
+          activeAt: session.activeAt ?? session.createdAt
+        });
         task.notify();
       });
     }
@@ -3535,103 +4819,6 @@ class IssueState {
       });
   }
 }
-
-// packages/state/src/library.ts
-var libraryEntries = (output) => output.split(`
-`).flatMap((line) => {
-  const match = /^([df]) (\d+) (\d+) (.+)$/.exec(line);
-  return match ? [{ path: match[4], dir: match[1] === "d", size: Number(match[2]), modified: Number(match[3]) * 1000 }] : [];
-});
-var recentFiles = (entries) => cap(entries.filter((e) => !e.dir).sort((a, b) => b.modified - a.modified), 5).shown;
-var folderKey = (path) => `library:${path}`;
-var sortBy = (sort, column) => ({
-  column,
-  descending: sort.column === column ? !sort.descending : column !== "name"
-});
-var libraryRows = (entries, expanded, { column, descending }) => {
-  const children = new Map;
-  for (const entry of entries) {
-    const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
-    const list = children.get(parent) ?? [];
-    list.push(entry);
-    children.set(parent, list);
-  }
-  const rows = [];
-  const visit = (path) => {
-    const list = children.get(path) ?? [];
-    list.sort((a, b) => {
-      if (a.dir !== b.dir)
-        return a.dir ? -1 : 1;
-      const delta = column === "name" || column === "size" && a.dir ? 0 : a[column] - b[column];
-      return (descending ? -1 : 1) * (delta || a.path.localeCompare(b.path));
-    });
-    for (const entry of list) {
-      rows.push(entry);
-      if (entry.dir && expanded.has(folderKey(entry.path)))
-        visit(entry.path);
-    }
-  };
-  visit("");
-  return rows;
-};
-var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-var modifiedDate = (time) => {
-  const date = new Date(time);
-  return `${months[date.getMonth()]} ${date.getDate()}`;
-};
-var fileSize = (bytes) => {
-  if (bytes < 1024)
-    return `${bytes} B`;
-  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
-  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${["B", "KB", "MB", "GB"][unit]}`;
-};
-
-// packages/state/src/markdown.ts
-var markdownDocument = (text) => {
-  const header = /^---[ \t]*\r?\n([\s\S]*?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
-  const body = header ? text.slice(header[0].length) : text;
-  const title = /^title:[ \t]*(.+)$/im.exec(header?.[1] ?? "")?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
-  const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(body)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
-  return { body, title: title || heading };
-};
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
-import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
-import { div as div4, svg as svg5 } from "gpui-kit";
-import { exec as exec2, readTextFile as readTextFile3 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/control-name.ts
-var controlName = (action, target, environment) => {
-  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
-  return environment ? `${name} on ${environment}` : name;
-};
-var withControlNames = (rows, title) => {
-  const totals = new Map;
-  const seen = new Map;
-  const names = rows.map(title);
-  for (const name of names)
-    totals.set(name, (totals.get(name) ?? 0) + 1);
-  return rows.map((row, index) => {
-    const name = names[index];
-    const ordinal = (seen.get(name) ?? 0) + 1;
-    seen.set(name, ordinal);
-    return { ...row, controlName: totals.get(name) === 1 ? name : `${name} (${ordinal})` };
-  });
-};
-var placeLabel = (environmentId, label) => label === environmentId ? undefined : label?.replace(` (${environmentId})`, "");
-var sessionName = (session, label) => {
-  const title = session.title === session.sessionId ? "Untitled session" : session.title;
-  return controlName(title, undefined, placeLabel(session.environmentId, label));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/controls.ts
-import { Button, Tab } from "gpui-base";
-import { div } from "gpui-kit";
-var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
-var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
-var readable = (id, text, name = text) => button(id, name).role("label").tab_stop(false).items_stretch().child(text);
-var oneLine = (text) => div().min_w(0).truncate().child(text);
-var readableLine = (id, text, name = text) => button(id, name).role("label").tab_stop(false).min_w(0).child(oneLine(text));
 
 // packages/state/src/file-meta.ts
 var libraryRoots = [
@@ -3688,6 +4875,7 @@ var extensionOf = (nameOrPath) => {
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(dot + 1) : "";
 };
+var isImageFile = (path) => IMAGE_EXTS.has(extensionOf(path));
 var fileVisual = (nameOrPath) => {
   const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
   if (SHELL_NAMES.has(base))
@@ -3699,6 +4887,13 @@ var fileVisual = (nameOrPath) => {
     return IMAGE_VISUAL;
   return EXT_VISUALS.get(ext) ?? FALLBACK_VISUAL;
 };
+var relativeFilePath = (file, cwd) => {
+  const directory = file.project?.directory ?? cwd;
+  if (!directory)
+    return null;
+  const prefix = directory.endsWith("/") ? directory : directory + "/";
+  return file.path.startsWith(prefix) ? file.path.slice(prefix.length) : null;
+};
 var MARK_PRIORITY = new Map([
   ["U", 4],
   ["D", 3],
@@ -3707,113 +4902,484 @@ var MARK_PRIORITY = new Map([
 ]);
 var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo", ".next", ".cache", ".DS_Store"]);
 
-// apps/vibest-herdr-app-layout/src/shared/file-badge.ts
-import { h_flex as h_flex2 } from "gpui-base";
-import { svg as svg3 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { svg as svg2 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/metrics.ts
-var EDGE = 6;
-var CARD_BORDER = 1;
-var BAR_TOP = EDGE + CARD_BORDER + EDGE;
-var PANE_INSET = 4;
-var ROW_X = 8;
-var ROW_Y = 4;
-var PANE_TEXT_X = PANE_INSET + ROW_X;
-var PANE_TEXT_Y = PANE_INSET + ROW_Y;
-var LIGHTS_INSET = 76 - EDGE;
-
-// apps/vibest-herdr-app-layout/src/shared/tokens.ts
-var RADIUS = 8;
-var RADIUS_SMALL = 4;
-var PANEL_INSET = 6;
-var CARD_INSET_X = 12;
-var CARD_INSET_Y = 6;
-var CONTROL_INSET_X = 8;
-var TAG_INSET_X = 6;
-var SECTION_GAP = 8;
-var CARD_STACK_GAP = 4;
-var CARD_PART_GAP = 4;
-var INLINE_GAP = 8;
-var INLINE_GAP_TIGHT = 4;
-var ROW_HEIGHT = 24;
-var MENU_ROW_H = 30;
-var HEADING_HEIGHT = 28;
-var CARD_ROW_HEIGHT = 36;
-var TAG_HEIGHT = 20;
-var COLUMN_WIDTH = 220;
-var panelDivider = (t, el, edge = "bottom") => (edge === "left" ? el.border_l(1) : el.border_b(1)).border_color(t.border);
-var hoverFill = (t) => `${t.border}80`;
-var raisedSurface = (t, el) => el.rounded(RADIUS).border(1).border_color(t.border).bg(t.selected);
-
-// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
-import { h_flex } from "gpui-base";
-import { div as div2, image, svg } from "gpui-kit";
-var RADIUS_RATIO = 0.28;
-var GLYPH_RATIO = 0.6;
-var FILLS = new Map([
-  ["claude", "#d97757"],
-  ["codex", "#000000"],
-  ["grok", "#000000"],
-  ["pi", "#000000"],
-  ["opencode", "#000000"],
-  ["antigravity", "#3186ff"],
-  ["gemini", "#4893fc"],
-  ["amp", "#f34e3f"],
-  ["goose", "#000000"],
-  ["kimi", "#1783ff"],
-  ["copilot", "#000000"],
-  ["cursor", "#000000"],
-  ["kiro", "#9046ff"],
-  ["qoder", "#000000"],
-  ["crush", "#ff388b"],
-  ["shell", "#1f1f1f"]
-]);
-var GLYPHS = new Map([["shell", "#4ade80"]]);
-var AGENT = "#64748b";
-var toolName = (path) => path.slice(path.lastIndexOf("/") + 1).replace(/\.svg$/, "");
-var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
-var tile = (size, fill, content) => {
-  const radius = tileRadius(size);
-  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div2().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+// packages/state/src/library.ts
+var libraryEntries = (output) => output.split(`
+`).flatMap((line) => {
+  const match = /^([df]) (\d+) (\d+) (.+)$/.exec(line);
+  return match ? [{ path: match[4], dir: match[1] === "d", size: Number(match[2]), modified: Number(match[3]) * 1000 }] : [];
+});
+var recentFiles = (entries) => cap(entries.filter((e) => !e.dir).sort((a, b) => b.modified - a.modified), 5).shown;
+var folderKey = (path) => `library:${path}`;
+var sortBy = (sort, column) => ({
+  column,
+  descending: sort.column === column ? !sort.descending : column !== "name"
+});
+var libraryRows = (entries, expanded, { column, descending }) => {
+  const children = new Map;
+  for (const entry of entries) {
+    const parent = entry.path.slice(0, Math.max(0, entry.path.lastIndexOf("/")));
+    const list = children.get(parent) ?? [];
+    list.push(entry);
+    children.set(parent, list);
+  }
+  const rows = [];
+  const visit = (path) => {
+    const list = children.get(path) ?? [];
+    list.sort((a, b) => {
+      if (a.dir !== b.dir)
+        return a.dir ? -1 : 1;
+      const delta = column === "name" || column === "size" && a.dir ? 0 : a[column] - b[column];
+      return (descending ? -1 : 1) * (delta || a.path.localeCompare(b.path));
+    });
+    for (const entry of list) {
+      rows.push(entry);
+      if (entry.dir && expanded.has(folderKey(entry.path)))
+        visit(entry.path);
+    }
+  };
+  visit("");
+  return rows;
 };
-var toolTile = (path, size) => {
-  const glyph = Math.round(size * GLYPH_RATIO);
-  if (!path.endsWith(".svg"))
-    return tile(size, "#ffffff", image(path).size(glyph));
-  const name = toolName(path);
-  return tile(size, FILLS.get(name) ?? AGENT, svg(path).size(glyph).text_color(GLYPHS.get(name) ?? "#ffffff"));
+var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+var modifiedDate = (time) => {
+  const date = new Date(time);
+  return `${months[date.getMonth()]} ${date.getDate()}`;
+};
+var fullDate = (time) => {
+  const date = new Date(time);
+  return `${months[date.getMonth()]} ${date.getDate()}, ${date.getFullYear()}`;
+};
+var fileSize = (bytes) => {
+  if (bytes < 1024)
+    return `${bytes} B`;
+  const unit = bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${["B", "KB", "MB", "GB"][unit]}`;
 };
 
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-var HIT_BOX = 24;
-var CHROME_ICON = 16;
-var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
-var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+// packages/state/src/markdown.ts
+var markdownDocument = (text) => {
+  const header = /^---[ \t]*\r?\n([\s\S]*?\n)---[ \t]*(?:\r?\n|$)/.exec(text);
+  const body = header ? text.slice(header[0].length) : text;
+  const title = /^title:[ \t]*(.+)$/im.exec(header?.[1] ?? "")?.[1]?.trim().replace(/^(["'])(.*)\1$/, "$2");
+  const heading = /^ {0,3}#{1,6}[ \t]+(.+)$/m.exec(body)?.[1]?.replace(/[ \t]+#+[ \t]*$/, "").trim();
+  return { body, title: title || heading };
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
+import { h_flex as h_flex6, v_flex as v_flex4 } from "gpui-base";
+import { div as div8 } from "gpui-kit";
+import { exec as exec5, readTextFile as readTextFile4 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/card.ts
+import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
+import { div as div5, svg as svg3 } from "gpui-kit";
+var card = (t, id, name, open, hoveredText = t.foreground) => {
+  const row = open === null ? v_flex2().id(id).role("group") : button(id, name).flex_col().items_stretch().cursor_pointer().hover((s) => s.bg(t.hover).text_color(hoveredText)).on_click(open);
+  return raisedSurface(t, row.flex_none().p(CARD_INSET_X));
+};
+var iconPlace = (sign) => h_flex3().w(CHROME_ICON).flex_none().items_center().justify_center().child(sign);
+var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
+var countedLabel = (t, label, count) => h_flex3().gap(INLINE_GAP_TIGHT).items_center().child(div5().text_size(META).font_medium().text_color(t.muted).child(label)).child(div5().text_size(META).text_color(t.muted).child(count));
+var sectionLabel = (text, color) => h_flex3().px(CARD_INSET_X).h(HEADING_HEIGHT).gap(INLINE_GAP).items_center().text_size(META).child(div5().font_medium().text_color(color).child(text));
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
-  action(cx);
-}).child(svg2(icon(name)).size(CHROME_ICON));
+  onClick(cx);
+})).child(label);
+
+// apps/vibest-herdr-app-layout/src/shared/doc-viewer.ts
+import { Editor, h_flex as h_flex5, v_flex as v_flex3 } from "gpui-base";
+import { div as div6, image as image3 } from "gpui-kit";
+import { appHome as appHome3, checking as checking3, exec as exec4, openOverlay as openOverlay4, readTextFile as readTextFile3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
+import { exec as exec3, notify as notify3, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared10, spaces as spaces5, terminals as terminals2, window as window4 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
+var CONTEXT_ROW_H = MENU_ROW_H;
+var SEPARATOR_H = 9;
+var MENU_PAD_Y = 2 * MENU_PAD + 2;
+var contextMenuHeight = (items) => {
+  let height = MENU_PAD_Y;
+  for (const item of items) {
+    height += item.kind === "separator" ? SEPARATOR_H : CONTEXT_ROW_H;
+  }
+  return Math.max(MENU_PAD_Y + CONTEXT_ROW_H, height);
+};
+var pinItem = ({ address, pinned }) => ({
+  kind: "action",
+  id: "ses-pin",
+  label: pinned ? "Unpin" : "Pin",
+  icon: pinned ? "pin-off" : "pin",
+  action: { kind: "pin-terminal", terminal: address, pinned: !pinned }
+});
+var agentRowContextItems = (input) => {
+  const { environmentId, sessionId, running, terminal } = input;
+  const items = [];
+  if (terminal !== null)
+    items.push(pinItem(terminal));
+  items.push({
+    kind: "action",
+    id: "ses-copy-id",
+    label: "Copy session ID",
+    icon: "files",
+    action: { kind: "copy-text", text: sessionId }
+  });
+  items.push({ kind: "separator" });
+  if (running) {
+    items.push({
+      kind: "action",
+      id: "ses-handoff",
+      label: "Hand off…",
+      icon: "arrow-up",
+      action: { kind: "handoff-session", session: { environmentId, sessionId } }
+    });
+    items.push({
+      kind: "action",
+      id: "ses-stop",
+      label: "Stop session",
+      icon: "square",
+      action: { kind: "stop-session", session: { environmentId, sessionId } }
+    });
+    items.push({ kind: "separator" });
+  }
+  items.push({
+    kind: "action",
+    id: "ses-archive",
+    label: "Archive",
+    icon: "archive",
+    action: { kind: "archive-session", session: { environmentId, sessionId } }
+  });
+  return items;
+};
+var fileToolbarContextItems = (input) => {
+  const { fullPath, relPath, on, isMarkdown, mdSource, hasEditor, softWrap, git, isMac } = input;
+  const top = [];
+  if (isMarkdown) {
+    top.push({
+      kind: "action",
+      id: "file-toolbar-toggle-md",
+      label: mdSource ? "Preview Markdown" : "View source",
+      icon: "file-text",
+      action: { kind: "files-toggle-md" }
+    });
+  }
+  if (hasEditor) {
+    top.push({
+      kind: "action",
+      id: "file-toolbar-toggle-wrap",
+      label: softWrap ? "Disable soft wrap" : "Enable soft wrap",
+      icon: "layers",
+      action: { kind: "files-toggle-wrap" }
+    });
+  }
+  if (git) {
+    top.push({
+      kind: "action",
+      id: "file-toolbar-show-changes",
+      label: "Show changes",
+      icon: "git-compare",
+      action: { kind: "show-panel-changes" }
+    });
+  }
+  const bottom = [];
+  if (relPath !== null && relPath !== "") {
+    bottom.push({
+      kind: "action",
+      id: "file-toolbar-copy-rel",
+      label: "Copy relative path",
+      icon: "files",
+      action: { kind: "copy-text", text: relPath }
+    });
+  }
+  bottom.push({
+    kind: "action",
+    id: "file-toolbar-copy-path",
+    label: "Copy path",
+    icon: "file-text",
+    action: { kind: "copy-text", text: fullPath }
+  });
+  if (isMac && on === null) {
+    bottom.push({
+      kind: "action",
+      id: "file-toolbar-reveal-finder",
+      label: "Reveal in Finder",
+      icon: "folder",
+      action: { kind: "open-finder", path: fullPath, reveal: true }
+    });
+  }
+  return top.length > 0 ? [...top, { kind: "separator" }, ...bottom] : bottom;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
+var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
+var FILES_ACTION_KEY = SIGNAL.filesAction;
+var STOP_PENDING_KEY = SIGNAL.stopPending;
+var ARCHIVE_PENDING_KEY = SIGNAL.archivePending;
+var MENU_WIDTH = 210;
+var openContextMenu = (items, subject) => {
+  if (items.length === 0)
+    return;
+  openMenu({
+    mod: "vibest-context-menu",
+    kind: "popup",
+    width: MENU_WIDTH,
+    height: contextMenuHeight(items),
+    at: "pointer",
+    props: { items, subject }
+  });
+};
+var sessionTerminal = (sessionId) => {
+  const found = terminals2().find((t) => t.labels?.["vibest.session"] === sessionId);
+  return found ? { address: found.address, pinned: isPinned(found) } : null;
+};
+var openAgentRowMenu = (session) => {
+  const { environmentId, sessionId, title } = session.session;
+  const terminal = sessionTerminal(sessionId);
+  const running = runningInHc(session) && !session.away;
+  openContextMenu(agentRowContextItems({ environmentId, sessionId, running, terminal }), title || sessionId);
+};
+var openFileToolbarContextMenu = (input) => {
+  const isMac = window4()?.platform === "macos";
+  openContextMenu(fileToolbarContextItems({ ...input, isMac }), input.relPath ?? input.fullPath);
+};
+var consumeFilesAction = () => {
+  const raw = shared10(FILES_ACTION_KEY);
+  if (raw !== "files-toggle-md" && raw !== "files-toggle-wrap")
+    return null;
+  setShared8(FILES_ACTION_KEY, null);
+  return raw;
+};
 
 // apps/vibest-herdr-app-layout/src/shared/file-badge.ts
+import { h_flex as h_flex4 } from "gpui-base";
+import { svg as svg4 } from "gpui-kit";
 var tint = (hex, alpha) => hex.length === 7 ? `${hex}${alpha}` : hex;
+var fileGlyph = (t, path) => {
+  const visual = fileVisual(path);
+  if (visual.kind === "file")
+    return h_flex4().w(CHROME_ICON).flex_none().items_center().justify_center().child(svg4(icon("file")).size(INLINE_ICON).flex_none().text_color(t.muted));
+  const mark = visual.badge === "CFG" ? "≡" : visual.badge ?? "▧";
+  return h_flex4().w(CHROME_ICON).flex_none().items_center().justify_center().text_size(META).font_medium().text_color(t[visual.color]).child(mark);
+};
 var fileBadge = (t, nameOrPath, compact = false) => {
   const visual = fileVisual(nameOrPath);
   const color = t[visual.color] ?? t.muted;
   if (visual.kind === "badge" && visual.badge !== null) {
-    return h_flex2().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child(visual.badge);
+    return h_flex4().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child(visual.badge);
   }
   if (visual.kind === "image") {
-    return h_flex2().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child("IMG");
+    return h_flex4().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child("IMG");
   }
-  return h_flex2().w(compact ? 26 : 28).h(compact ? 18 : 20).flex_none().items_center().justify_center().child(svg3("mods/files/file.svg").size(INLINE_ICON).flex_none().text_color(color));
+  return h_flex4().w(compact ? 26 : 28).h(compact ? 18 : 20).flex_none().items_center().justify_center().child(svg4(icon("file")).size(INLINE_ICON).flex_none().text_color(color));
 };
+
+// apps/vibest-herdr-app-layout/src/shared/image-preview.ts
+var PREVIEW_DIR = "cache/vibest-file-preview";
+var COPY_LOCAL = 'src=$1; dst=$2; [ -f "$src" ] || exit 1; mkdir -p "${dst%/*}"; cmp -s "$src" "$dst" || cp "$src" "$dst"';
+var COPY_REMOTE = 'src=$1; dst=$2; tmp=$dst.$$; mkdir -p "${dst%/*}"; hc exec --on "$3" cat "$src" > "$tmp" || { rm -f "$tmp"; exit 1; }; [ "$(wc -c < "$tmp")" -lt "$4" ] || { rm -f "$tmp"; exit 2; }; mv "$tmp" "$dst"';
+var REMOTE_TIMEOUT_MS = 60000;
+var HC_EXEC_BYTES = 8 * 1024 * 1024;
+var FAILURES = new Map([
+  [0, ""],
+  [2, "This image is too large to preview from another machine (8 MB or more)"]
+]);
+var safeName = (text) => text.replaceAll(/[^A-Za-z0-9]+/g, "_");
+var previewCachePath = ({ path, on }) => {
+  const ext = (path.split(".").pop() ?? "img").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const folder = on === null ? PREVIEW_DIR : `${PREVIEW_DIR}/on-${safeName(on)}`;
+  return `${folder}/${safeName(path).slice(-80)}.${ext || "img"}`;
+};
+var copyPreview = async (run, { path, on }, dest) => {
+  const copied = on === null ? await run("sh", ["-c", COPY_LOCAL, "preview", path, dest]) : await run("sh", ["-c", COPY_REMOTE, "preview", path, dest, on, String(HC_EXEC_BYTES)], {
+    timeout: REMOTE_TIMEOUT_MS
+  });
+  return FAILURES.get(copied.code) ?? "Unable to load image preview";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/page-turn.ts
+var LATE_MS = 200;
+var LATE_OPACITY = 0.5;
+var untilTurned = (page, isLate) => page.when(isLate, (el) => el.opacity(LATE_OPACITY));
+
+// apps/vibest-herdr-app-layout/src/shared/doc-viewer.ts
+var emptyLoaded = (message = "") => ({
+  state: null,
+  markdown: null,
+  rawText: null,
+  imagePath: null,
+  message
+});
+var NO_PAGE = { key: "", file: null, loaded: emptyLoaded() };
+
+class DocViewer {
+  key = "";
+  page = NO_PAGE;
+  late = false;
+  mdSource = false;
+  softWrap = true;
+  editorFocused = false;
+  close() {
+    this.page.loaded.state?.release();
+    this.page = NO_PAGE;
+    this.key = "";
+    this.editorFocused = false;
+  }
+  attachEditor(state, onFocus) {
+    state.on("focus", (_e, focused) => {
+      this.editorFocused = true;
+      onFocus(true);
+      focused.notify();
+    });
+    state.on("blur", (_e, blurred) => {
+      this.editorFocused = false;
+      onFocus(false);
+      blurred.notify();
+    });
+    return state;
+  }
+  turn(page, onTurn) {
+    this.page.loaded.state?.release();
+    this.editorFocused = false;
+    this.late = false;
+    this.page = page;
+    onTurn?.();
+  }
+  async readImage(file) {
+    const cached = previewCachePath(file);
+    try {
+      const message = await copyPreview(exec4, file, `${appHome3()}/${cached}`);
+      return { ...emptyLoaded(message), imagePath: message === "" ? cached : null };
+    } catch {
+      return emptyLoaded("Unable to load image preview");
+    }
+  }
+  async readText(file, onFocus) {
+    try {
+      const text = await readTextFile3(file.path, { on: file.on });
+      if (text === null)
+        return emptyLoaded("This file is no longer available");
+      if (text.includes("\x00"))
+        return emptyLoaded("Binary file · no text preview");
+      const markdown = isMarkdown(file.path) ? markdownDocument(text).body : null;
+      const state = markdown === null || this.mdSource ? this.attachEditor(editorState(file.path, text, { softWrap: this.softWrap }), onFocus) : null;
+      return { ...emptyLoaded(), rawText: text, markdown, state };
+    } catch {
+      return emptyLoaded("Cannot preview this file (binary, too large, or unreadable)");
+    }
+  }
+  follow(file, cx, options) {
+    this.mdSource = readPanel().mdSource;
+    if (!checking3() && options.actionActive) {
+      const action = consumeFilesAction();
+      const shown = this.page.file;
+      if (action === "files-toggle-md" && shown !== null) {
+        cx.spawn((spawned) => spawned.sleep(0).then(() => this.toggleMarkdown(shown, spawned, options.onFocus)));
+      } else if (action === "files-toggle-wrap") {
+        this.toggleWrap(cx);
+      }
+    }
+    const key = file ? `${file.on ?? ""}:${file.path}:${file.shownAt ?? ""}` : "";
+    if (key === this.key || checking3())
+      return;
+    this.key = key;
+    options.onOpen?.(file);
+    if (file === null) {
+      this.turn(NO_PAGE, options.onTurn);
+      return;
+    }
+    const isImage = isImageFile(file.path);
+    if (this.page.file === null || isImage) {
+      this.turn({ key, file, loaded: emptyLoaded(isImage ? "Loading image…" : "Loading file…") }, options.onTurn);
+    }
+    cx.timer.after(LATE_MS, (later) => {
+      if (this.key !== key || this.page.key === key)
+        return;
+      this.late = true;
+      later.notify();
+    });
+    cx.spawn(async (spawned) => {
+      const loaded = isImage ? await this.readImage(file) : await this.readText(file, options.onFocus);
+      if (this.key === key)
+        this.turn({ key, file, loaded }, options.onTurn);
+      else
+        loaded.state?.release();
+      spawned.notify();
+    });
+  }
+  toggleMarkdown(file, cx, onFocus) {
+    this.mdSource = !this.mdSource;
+    updatePanel({ mdSource: this.mdSource });
+    const { loaded } = this.page;
+    if (this.mdSource && loaded.state === null && loaded.rawText !== null) {
+      loaded.state = this.attachEditor(editorState(file.path, loaded.rawText, { softWrap: this.softWrap, languageOverride: "markdown" }), onFocus);
+    }
+    cx.notify();
+  }
+  toggleWrap(cx) {
+    this.softWrap = !this.softWrap;
+    this.page.loaded.state?.set_soft_wrap(this.softWrap);
+    cx.notify();
+  }
+  markdownToggle(t, idPrefix, file, onFocus) {
+    return h_flex5().flex_none().items_center().children(["Preview", "Source"].map((label) => {
+      const active = this.mdSource === (label === "Source");
+      return button(`${idPrefix}-${label}`, label).selected(active).h(26).px(8).rounded_full().items_center().text_size(BODY).font_medium().cursor_pointer().when(active, (row) => row.bg(t.border)).when(!active, (row) => row.text_color(t.muted).hover((s) => s.bg(t.hover))).on_click((_e, cx) => {
+        if (!active)
+          this.toggleMarkdown(file, cx, onFocus);
+      }).child(label);
+    }));
+  }
+  body(t, idPrefix, options) {
+    const { key, file, loaded } = this.page;
+    if (file === null)
+      return options?.empty ? options.empty() : div6().size_full();
+    if (loaded.imagePath !== null) {
+      return button(`${idPrefix}-image-${key}`, "Open image").size_full().p(12).flex().items_center().justify_center().cursor_pointer().on_click(() => openOverlay4({
+        mod: "vibest-image",
+        kind: "dialog",
+        width: 0.92,
+        height: 0.92,
+        props: { image: loaded.imagePath, title: fileName(file.path) }
+      })).child(image3(loaded.imagePath).max_w_full().max_h_full());
+    }
+    if (loaded.markdown !== null && !this.mdSource) {
+      return markdownView(`${idPrefix}-${key}`, loaded.markdown, t.foreground, terminalFontSize());
+    }
+    if (loaded.state !== null) {
+      return div6().size_full().on_mouse_down("left", (e, clicked) => {
+        options?.onPress?.(e, clicked);
+        clicked.stop_propagation();
+      }).child(Editor.new(loaded.state).font_family(terminalFont() || "JetBrains Mono").text_size(terminalFontSize()).size_full());
+    }
+    return div6().size_full().px(PANE_TEXT_X).py(PANE_TEXT_Y).text_size(BODY).text_color(t.dim).child(loaded.message);
+  }
+  view(t, idPrefix, options) {
+    return untilTurned(this.body(t, idPrefix, options), this.late);
+  }
+  render(t, file, edge, onFocus, onPress) {
+    const shown = this.page.file ?? file;
+    const { loaded } = this.page;
+    const isMd = isMarkdown(shown.path) && loaded.rawText !== null;
+    const hasEditor = loaded.state !== null && (!isMd || this.mdSource);
+    const rel = relativeFilePath(shown, null) ?? fileName(shown.path);
+    const name = fileName(shown.path);
+    const header = h_flex5().flex_none().h(TOOLBAR_HEIGHT).px(PANEL_INSET).gap(INLINE_GAP_TIGHT).items_center().border_b(1).border_color(t.border).when(edge?.kind === "back", (el) => el.child(backButton(t, "library-back", (cx) => edge.kind === "back" && edge.onBack(cx)))).child(h_flex5().flex_1().min_w(0).px(edge?.kind === "back" ? 0 : CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().tooltip(rel).child(fileGlyph(t, shown.path)).child(div6().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(name)).when(rel !== name, (el) => el.child(div6().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child(rel)))).when(isMd, (el) => el.child(this.markdownToggle(t, "library-doc-md", shown, onFocus))).child(iconButton(t, "library-doc-actions", "ellipsis", "File actions", () => openFileToolbarContextMenu({
+      fullPath: shown.path,
+      relPath: rel,
+      on: shown.on,
+      isMarkdown: isMd,
+      mdSource: this.mdSource,
+      hasEditor,
+      softWrap: this.softWrap,
+      git: false
+    })).tooltip("File actions")).when(edge?.kind === "toggle", (el) => el.child(listToggleButton(t, "library-toggle-list", edge.kind === "toggle" && edge.shown, (cx) => edge.kind === "toggle" && edge.onToggle(cx))));
+    return v_flex3().id(`library-doc-page-${shown.path}`).size_full().min_h(0).child(header).child(div6().flex_1().min_h(0).size_full().child(this.view(t, "library-doc", { onPress })));
+  }
+}
 
 // apps/vibest-herdr-app-layout/src/shared/row-list.ts
 import { Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { div as div3 } from "gpui-kit";
+import { div as div7 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/row-selection.ts
 class RowSelection {
@@ -3902,9 +5468,9 @@ class RowList {
     if (fresh)
       this.scroll.scroll_to_item(0);
     const selected = marked || this.focused ? selection.row : undefined;
-    return div3().id(`${id}-rows`).role("list_box").accessibility_label(label).track_focus(this.handle).tab_index(0).on_key_down((e, cx) => this.onKeyDown(e, activate, cx)).on_mouse_down("left", (e) => {
+    return div7().id(`${id}-rows`).role("list_box").accessibility_label(label).track_focus(this.handle).tab_index(0).on_key_down((e, cx) => this.onKeyDown(e, activate, cx)).on_mouse_down("left", (e) => {
       this.clicks = e.click_count;
-    }).relative().flex_1().min_h(0).child(v_virtual_list(id, rows.length, height, (index) => selection.keyOf(rows[index]), ({ start, end }) => rows.slice(start, end).map((row) => draw(row).map((el) => !selection.takes(row) ? el : isOpen?.(row) ? el.bg(t.border) : el.when(row === selected, (on) => on.bg(t.hover)).hover((s) => s.bg(t.hover))).role("list_box_option").aria_selected(row === selected).when(row === selected, (el) => el.aria_active_descendant()))).size_full().track_scroll(this.scroll).on_item_click((key, cx) => {
+    }).relative().flex_1().min_h(0).child(v_virtual_list(id, rows.length, height, (index) => selection.keyOf(rows[index]), ({ start, end }) => rows.slice(start, end).map((row) => draw(row).map((el) => !selection.takes(row) ? el : isOpen?.(row) ? el.bg(t.selected) : el.when(row === selected, (on) => on.bg(t.hover)).hover((s) => s.bg(t.hover))).role("list_box_option").aria_selected(row === selected).when(row === selected, (el) => el.aria_active_descendant()))).size_full().track_scroll(this.scroll).on_item_click((key, cx) => {
       const row = selection.pick(key);
       if (row === undefined)
         return;
@@ -3993,21 +5559,21 @@ class LibraryFiles {
 }
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/panel-parts.ts
-import { svg as svg4 } from "gpui-kit";
-var statusIcon = (t, status, size = CHROME_ICON) => svg4(`mods/vibest-agents/status-${status}.svg`).size(size).flex_none().text_color(t[issueTone(status)] ?? t.muted);
-var paneText = (t, text) => readable("panel-note", text).p(PANEL_INSET).text_size(BODY).text_color(t.muted);
+import { svg as svg5 } from "gpui-kit";
+var statusIcon = (t, status, size = CHROME_ICON) => svg5(icon(`status-${status}`)).size(size).flex_none().text_color(t[issueTone(status)] ?? t.muted);
+var paneText = (t, text) => readable("panel-note", text).px(PANEL_INSET).pb(PANEL_INSET).text_size(BODY).text_color(t.muted);
 var noProject = (t) => paneText(t, NO_PROJECT);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/library.ts
-var HEAD_HEIGHT = 36;
-var ROW_HEIGHT2 = 40;
+var HEAD_HEIGHT = 28;
+var ROW_HEIGHT2 = 28;
 var LEAST_ROWS = 4;
 var thumbnails = async (where, recent) => {
   const previews = new Map;
   await Promise.all(recent.map(async (entry) => {
     if (!isMarkdown(entry.path) || entry.size > 1024 * 1024)
       return;
-    const text = await readTextFile3(where.directory + "/" + entry.path, { on: where.on }).catch(() => null);
+    const text = await readTextFile4(where.directory + "/" + entry.path, { on: where.on }).catch(() => null);
     if (text) {
       const { title, body } = markdownDocument(text);
       previews.set(entry.path, title || cut(body.trim(), 120));
@@ -4015,23 +5581,61 @@ var thumbnails = async (where, recent) => {
   }));
   return previews;
 };
-var metadata = (t, size, date) => h_flex3().flex_none().text_size(META).text_color(t.muted).child(div4().w(76).child(size)).child(div4().w(80).text_right().child(date));
+var metadata = (t, size, date) => h_flex6().flex_none().text_size(META).text_color(t.muted).when(size !== null, (el) => el.child(div8().w(76).child(size))).child(div8().w(80).text_right().child(date));
 
 class Library {
   files;
   previews = new Map;
   sort = { column: "name", descending: false };
+  listWidth = LIBRARY_SIDE;
+  revealedPath = null;
+  viewer = new DocViewer;
   list;
   constructor(handle) {
     this.list = new RowList(handle, (entry) => entry.path);
   }
-  follow(directory, on, flipped, cx) {
+  close() {
+    this.viewer.close();
+    this.list.close();
+  }
+  get focused() {
+    return this.list.focused || this.viewer.editorFocused;
+  }
+  follow(directory, on, flipped, openDoc, panelKey, cx, onFocus) {
+    this.viewer.follow(directory ? openDoc : null, cx, {
+      actionActive: directory !== undefined && openDoc !== null && panelOpen("agents"),
+      onFocus
+    });
     if (!directory || on === undefined) {
       this.files = undefined;
+      this.revealedPath = null;
       return;
     }
+    const nextOpenPath = openDoc?.path ?? null;
+    if (nextOpenPath !== this.revealedPath) {
+      this.revealedPath = nextOpenPath;
+      if (openDoc !== null) {
+        const rel = relativeFilePath(openDoc, null);
+        if (rel && rel.includes("/")) {
+          const segments = rel.split("/").slice(0, -1);
+          const next = new Set(flipped);
+          let changed = false;
+          let prefix = "";
+          for (const segment of segments) {
+            prefix = prefix ? `${prefix}/${segment}` : segment;
+            const key = folderKey(prefix);
+            if (!next.has(key)) {
+              next.add(key);
+              changed = true;
+            }
+          }
+          if (changed)
+            updatePanel({ flipped: [...next] }, panelKey);
+        }
+      }
+    }
     if (this.files?.where.directory !== directory || this.files.where.on !== on) {
-      this.files = new LibraryFiles(exec2, { directory, on }, this.sort);
+      this.files = new LibraryFiles(exec5, { directory, on }, this.sort);
       this.previews.clear();
       this.showRecent(this.files, cx);
     }
@@ -4070,38 +5674,1440 @@ class Library {
     const name = fileName(entry.path);
     const preview = this.previews.get(entry.path);
     const kind = isMarkdown(name) ? "Markdown" : name.split(".").pop()?.toUpperCase();
-    return button("recent-" + entry.path, "Open recent", entry.path).v_flex().items_stretch().w(168).flex_none().gap(6).cursor_pointer().tooltip(entry.path).on_click(() => open(entry.path)).child(v_flex2().h(144).p(10).rounded(RADIUS).bg(t.hover).hover((s) => s.bg(t.border)).overflow_hidden().child(v_flex2().size_full().p(10).bg(t.background).rounded(RADIUS).overflow_hidden().text_size(META).when(preview !== undefined, (el) => el.child(preview ?? "")).when(!preview, (el) => el.justify_center().items_center().child(fileBadge(t, name))))).child(div4().truncate().child(name)).child(div4().text_color(t.muted).text_size(META).truncate().child(kind + " · " + modifiedDate(entry.modified)));
+    return button("recent-" + entry.path, "Open recent", entry.path).v_flex().items_stretch().w(168).flex_none().gap(6).cursor_pointer().tooltip(entry.path).on_click((event) => open(entry.path, event.click_count === 2)).child(v_flex4().h(144).p(10).rounded(RADIUS).bg(t.hover).hover((s) => s.bg(t.border)).overflow_hidden().child(v_flex4().size_full().p(10).bg(t.background).rounded(RADIUS).overflow_hidden().text_size(META).text_color(t.muted).when(preview !== undefined, (el) => el.child(preview ?? "")).when(!preview, (el) => el.justify_center().items_center().child(fileBadge(t, name))))).child(div8().truncate().child(name)).child(div8().text_color(t.muted).text_size(META).truncate().child(kind + " · " + modifiedDate(entry.modified)));
   }
-  row(t, entry, expanded) {
+  row(t, entry, expanded, withSize) {
     const depth = entry.path.split("/").length - 1;
-    return h_flex3().id(folderKey(entry.path)).accessibility_label(controlName(entry.dir ? expanded ? "Collapse" : "Expand" : "Open", entry.path)).w_full().h(ROW_HEIGHT2).flex_none().pl(10 + depth * 16).pr(10).gap(6).items_center().rounded(RADIUS).cursor_pointer().tooltip(entry.path).when(entry.dir, (row) => row.child(svg5(icon(expanded ? "chevron-down" : "chevron-right")).size(INLINE_ICON).text_color(t.dim)).child(svg5(icon("folder")).size(INLINE_ICON).text_color(t.muted))).when(!entry.dir, (row) => row.child(fileBadge(t, entry.path, true))).child(div4().flex_1().min_w(0).truncate().child(fileName(entry.path))).child(metadata(t, entry.dir ? "" : fileSize(entry.size), modifiedDate(entry.modified)));
+    return h_flex6().id(folderKey(entry.path)).accessibility_label(controlName(entry.dir ? expanded ? "Collapse" : "Expand" : "Open", entry.path)).w_full().h(ROW_HEIGHT2).flex_none().pl(CONTROL_INSET_X + depth * 16).pr(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().tooltip(entry.path).when(entry.dir, (row) => row.child(iconPlace(chevron(expanded).text_color(t.muted)))).when(!entry.dir, (row) => row.child(fileGlyph(t, entry.path))).child(div8().flex_1().min_w(0).truncate().child(fileName(entry.path))).child(metadata(t, withSize ? entry.dir ? "" : fileSize(entry.size) : null, modifiedDate(entry.modified)));
   }
-  body(t, label, member, bundle, flipped, toggle) {
-    if (!member)
-      return noProject(t);
-    const files = this.files;
-    if (!files)
-      return paneText(t, member.machine === undefined || bundle?.loadFailed ? "Project folder unavailable" : LOADING);
+  listPane(t, label, files, flipped, toggle, small, withSize, openDoc, openFile) {
     const { where } = files;
     const project = { directory: where.directory, label: label ?? "Project" };
-    const open = (path) => showPanelFile({ path: where.directory + "/" + path, on: where.on, project });
+    const open = (path, keep) => openFile({ path: where.directory + "/" + path, on: where.on, project }, keep);
     const { rows, recent, message } = files;
-    return v_flex2().id("library").flex_1().min_h(0).overflow_y_scroll().p(CARD_INSET_X).gap(12).text_size(BODY).text_color(t.foreground).child(h_flex3().flex_none().items_center().gap(8).child(div4().flex_1().font_semibold().child(recent.length > 0 ? "Recent files" : "")).child(iconButton(t, "library-refresh", "mods/vibest-agents/refresh-cw.svg", "Refresh library", (cx) => {
+    const openRel = openDoc ? relativeFilePath(openDoc, null) : null;
+    return v_flex4().id("library").size_full().min_h(0).overflow_y_scroll().px(CARD_INSET_X).pb(CARD_INSET_X).gap(12).text_size(BODY).text_color(t.foreground).when(!small, (el) => el.child(h_flex6().flex_none().pl(CONTROL_INSET_X).items_center().gap(INLINE_GAP).child(div8().flex_1().text_size(META).font_medium().text_color(t.muted).child(recent.length > 0 ? "Recent files" : "")).child(iconButton(t, "library-refresh", "refresh-cw", "Refresh library", (cx) => {
       this.files = undefined;
       cx.notify();
-    }).tooltip("Refresh library"))).when(message !== "", (el) => el.child(paneText(t, message))).when(recent.length > 0, (el) => el.child(h_flex3().id("library-recent").w_full().flex_none().gap(12).overflow_x_scroll().pb(8).children(recent.map((e) => this.card(t, e, open))))).when(rows.length > 0, (el) => el.child(v_flex2().flex_1().min_h(HEAD_HEIGHT + LEAST_ROWS * ROW_HEIGHT2).child(h_flex3().h(HEAD_HEIGHT).flex_none().px(10).items_center().bg(t.hover).rounded(RADIUS).map((row) => panelDivider(t, row)).child(this.heading("name", "Name")).child(metadata(t, this.heading("size", "Size"), this.heading("modified", "Modified")))).child(this.list.view(t, {
+    }).tooltip("Refresh library")))).when(message !== "", (el) => el.child(paneText(t, message))).when(!small && recent.length > 0, (el) => el.child(h_flex6().id("library-recent").w_full().flex_none().gap(INLINE_GAP).overflow_x_scroll().pb(8).children(recent.map((e) => this.card(t, e, open))))).when(rows.length > 0, (el) => el.child(v_flex4().flex_1().min_h(HEAD_HEIGHT + LEAST_ROWS * ROW_HEIGHT2).child(h_flex6().h(HEAD_HEIGHT).flex_none().px(INLINE_GAP).items_center().text_size(META).font_medium().text_color(t.muted).rounded(RADIUS).child(this.heading("name", "Name")).child(metadata(t, withSize ? this.heading("size", "Size") : null, this.heading("modified", "Modified")))).child(this.list.view(t, {
       id: "library-files",
       label: "Project files",
       rows,
       height: ROW_HEIGHT2,
-      draw: (entry) => this.row(t, entry, flipped.has(folderKey(entry.path))),
-      activate: (entry, cx) => {
+      isOpen: (entry) => !entry.dir && openRel !== null && entry.path === openRel,
+      draw: (entry) => this.row(t, entry, flipped.has(folderKey(entry.path)), withSize),
+      activate: (entry, cx, doubleClick) => {
         if (entry.dir)
           toggle(folderKey(entry.path), cx);
         else
-          open(entry.path);
+          open(entry.path, doubleClick);
       }
     }))));
+  }
+  body(t, label, member, bundle, flipped, toggle, options) {
+    if (!member)
+      return noProject(t);
+    const { openDoc, listShown, width, onFocus, openFile, onPress } = options;
+    if (openDoc !== null) {
+      if (isNarrowList(width)) {
+        return this.viewer.render(t, openDoc, {
+          kind: "back",
+          onBack: (cx) => {
+            listBackPanel("library");
+            cx.notify();
+          }
+        }, onFocus, onPress);
+      }
+      const detail = this.viewer.render(t, openDoc, {
+        kind: "toggle",
+        shown: listShown,
+        onToggle: (cx) => {
+          toggleListPanel("library");
+          cx.notify();
+        }
+      }, onFocus, onPress);
+      const withSize = listBounds(width, this.listWidth).size >= WIDE_LIST_ROWS;
+      const side = listShown && this.files ? this.listPane(t, label, this.files, flipped, toggle, true, withSize, openDoc, openFile) : listShown ? paneText(t, member.machine === undefined || bundle?.loadFailed ? "Project folder unavailable" : LOADING) : null;
+      return besideLayout("library-beside", detail, side, width, this.listWidth, (nextWidth, cx) => {
+        this.listWidth = nextWidth;
+        cx.notify();
+      });
+    }
+    const files = this.files;
+    if (!files)
+      return paneText(t, member.machine === undefined || bundle?.loadFailed ? "Project folder unavailable" : LOADING);
+    return this.listPane(t, label, files, flipped, toggle, false, true, null, openFile);
+  }
+}
+
+// packages/a2ui/src/components.ts
+var FUNCTIONS = ["formatString", "required", "and", "or", "not"];
+
+// packages/a2ui/src/surface.ts
+var isText = (value) => typeof value === "string";
+var isList = (value) => Array.isArray(value);
+var isData = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+var isScalar = (value) => value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean";
+var FUNCTION_NAMES = new Set(FUNCTIONS);
+var isFunction = (name) => FUNCTION_NAMES.has(name);
+var isParsed = (item) => item !== null;
+var allParsed = (items) => items.every(isParsed) ? items.filter(isParsed) : null;
+var PATH_IN_TEXT = /\$\{(\/[^}]*)\}/g;
+var NOTHING = { kind: "literal", value: null };
+var dynamicOf = (value) => {
+  if (value === undefined)
+    return NOTHING;
+  if (isScalar(value))
+    return { kind: "literal", value };
+  if (isList(value)) {
+    const items = allParsed(value.map(dynamicOf));
+    return items === null ? null : { kind: "list", items };
+  }
+  if (isText(value["@path"]))
+    return { kind: "path", path: value["@path"] };
+  const name = value["@call"];
+  const args = value.args;
+  if (!isText(name) || !isFunction(name) || !isData(args))
+    return null;
+  const parsed = allParsed(Object.entries(args).map(([key, arg]) => {
+    const each = dynamicOf(arg);
+    return each === null ? null : [key, each];
+  }));
+  return parsed === null ? null : { kind: "call", name, args: new Map(parsed) };
+};
+var textOr = (value, fallback) => isText(value) ? value : fallback;
+var replyOf = (action) => {
+  if (action === undefined)
+    return null;
+  const event = isData(action) && Object.keys(action).length === 1 ? action.event : undefined;
+  return isData(event) && event.name === "reply" && event.userMessage !== undefined ? dynamicOf(event.userMessage) ?? "refused" : "refused";
+};
+var checkOf = (check) => {
+  const condition = isData(check) ? dynamicOf(check.condition) : null;
+  return condition === null || !isData(check) ? null : { condition, message: isText(check.message) ? check.message : "" };
+};
+var checksOf = (raw) => isList(raw["@checks"]) ? allParsed(raw["@checks"].map(checkOf)) : raw["@checks"] === undefined ? [] : null;
+var optionOf = (option) => {
+  const label = isData(option) && isText(option.value) ? dynamicOf(option.label) : null;
+  return label === null || !isData(option) || !isText(option.value) ? null : { label, value: option.value };
+};
+var componentOf = (raw) => {
+  if (!isData(raw) || !isText(raw.id))
+    return null;
+  const laid = { id: raw.id, grow: raw.weight !== undefined };
+  switch (raw.component) {
+    case "Column":
+    case "Row": {
+      const children = isList(raw.children) ? allParsed(raw.children.map((child) => textOr(child, null))) : null;
+      return children === null ? null : {
+        ...laid,
+        type: raw.component,
+        children,
+        align: textOr(raw.align, null),
+        justify: textOr(raw.justify, null)
+      };
+    }
+    case "Card":
+      return isText(raw.child) ? { ...laid, type: "Card", child: raw.child } : null;
+    case "Divider":
+      return { ...laid, type: "Divider" };
+    case "Text": {
+      const text = dynamicOf(raw.text);
+      return text === null ? null : { ...laid, type: "Text", text, caption: raw.variant === "caption" };
+    }
+    case "Button": {
+      const reply = replyOf(raw.action);
+      const checks = checksOf(raw);
+      return reply === "refused" || checks === null || !isText(raw.child) ? null : { ...laid, type: "Button", child: raw.child, primary: raw.variant === "primary", reply, checks };
+    }
+    case "TextField": {
+      const label = dynamicOf(raw.label);
+      const value = dynamicOf(raw.value);
+      const placeholder = dynamicOf(raw.placeholder);
+      const checks = checksOf(raw);
+      return label === null || value === null || placeholder === null || checks === null ? null : { ...laid, type: "TextField", label, value, placeholder, long: raw.variant === "longText", checks };
+    }
+    case "CheckBox": {
+      const label = dynamicOf(raw.label);
+      const value = dynamicOf(raw.value);
+      const checks = checksOf(raw);
+      return label === null || value === null || checks === null ? null : { ...laid, type: "CheckBox", label, value, checks };
+    }
+    case "ChoicePicker": {
+      const label = dynamicOf(raw.label);
+      const value = dynamicOf(raw.value);
+      const options = isList(raw.options) ? allParsed(raw.options.map(optionOf)) : null;
+      const checks = checksOf(raw);
+      return label === null || value === null || options === null || checks === null ? null : {
+        ...laid,
+        type: "ChoicePicker",
+        label,
+        value,
+        many: raw.variant === "multipleSelection",
+        chips: raw.displayStyle === "chips",
+        options,
+        checks
+      };
+    }
+    default:
+      return null;
+  }
+};
+var MARKDOWN_IMAGE = "![";
+var childIds = (component) => "children" in component ? component.children : "child" in component ? [component.child] : [];
+var isTree = (components) => {
+  const seen = new Set;
+  const visit = (id) => {
+    const component = components.get(id);
+    if (component === undefined || seen.has(id))
+      return false;
+    seen.add(id);
+    return childIds(component).every(visit);
+  };
+  return visit("root");
+};
+var SURFACE_MESSAGE_KEYS = new Set(["version", "createSurface"]);
+var surfaceOf = (messages) => {
+  const [message, ...rest] = messages;
+  if (rest.length > 0 || !isData(message) || !Object.keys(message).every((key) => SURFACE_MESSAGE_KEYS.has(key)))
+    return null;
+  const surface = message.createSurface;
+  const model = isData(surface) ? surface.dataModel ?? {} : null;
+  const parts = isData(surface) && isList(surface.components) ? allParsed(surface.components.map(componentOf)) : null;
+  if (parts === null || !isData(model))
+    return null;
+  const data = copyData(model);
+  const components = new Map(parts.map((component) => [component.id, component]));
+  const drawable = { components, data };
+  return components.size === parts.length && isTree(components) && layout2(drawable, data) !== null ? drawable : null;
+};
+var keysOf = (path) => path.split("/").slice(1).filter((key) => key !== "").map((key) => key.replaceAll("~1", "/").replaceAll("~0", "~"));
+var emptyTable = () => Object.create(null);
+var tableOf = (value) => isList(value) ? value.map(tableOf) : isData(value) ? copyData(value) : value;
+var copyData = (data) => {
+  const table = emptyTable();
+  for (const [key, each] of Object.entries(data))
+    table[key] = tableOf(each);
+  return table;
+};
+var ownAt = (at, key) => !(isData(at) || isList(at)) || !Object.hasOwn(at, key) ? null : (isList(at) ? at[Number(key)] : at[key]) ?? null;
+var valueAt = (data, path) => keysOf(path).reduce(ownAt, data);
+var setAt = (data, path, value) => {
+  const keys = keysOf(path);
+  const last = keys.pop();
+  if (last === undefined)
+    return;
+  const parent = keys.reduce((at, key) => {
+    const next = ownAt(at, key);
+    if (isData(next))
+      return next;
+    const made = emptyTable();
+    at[key] = made;
+    return made;
+  }, data);
+  parent[last] = value;
+};
+var shown2 = (value) => value === null ? "" : isList(value) ? value.map(shown2).join(", ") : isData(value) ? JSON.stringify(value) : String(value);
+var filled = (value) => value !== null && value !== "" && !(isList(value) && value.length === 0);
+var resolve = (value, data) => {
+  switch (value.kind) {
+    case "literal":
+      return value.value;
+    case "path":
+      return valueAt(data, value.path);
+    case "list":
+      return value.items.map((each) => resolve(each, data));
+    case "call":
+      return called(value.name, value.args, data);
+  }
+};
+var called = (name, given, data) => {
+  const arg = (key) => {
+    const each = given.get(key);
+    return each === undefined ? null : resolve(each, data);
+  };
+  const values = arg("values");
+  const all = isList(values) ? values : [];
+  switch (name) {
+    case "formatString":
+      return shown2(arg("value")).replace(PATH_IN_TEXT, (_all, path) => shown2(valueAt(data, path)));
+    case "required":
+      return filled(arg("value"));
+    case "and":
+      return all.every(Boolean);
+    case "or":
+      return all.some(Boolean);
+    case "not":
+      return !arg("value");
+  }
+};
+var unmet = (checks, data) => checks.find((check) => !resolve(check.condition, data))?.message ?? null;
+var textOf = (value, data) => shown2(resolve(value, data));
+var pathOf = (value) => value.kind === "path" ? value.path : null;
+var showsImage = (node) => node.kind === "text" ? node.text.includes(MARKDOWN_IMAGE) : node.kind === "card" ? showsImage(node.child) : node.kind === "column" || node.kind === "row" ? node.children.some(showsImage) : false;
+var layout2 = (surface, data) => {
+  const draw = (id) => {
+    const c = surface.components.get(id);
+    if (c === undefined)
+      throw new Error(`the surface has no component ${id}`);
+    switch (c.type) {
+      case "Column":
+      case "Row":
+        return {
+          kind: c.type === "Column" ? "column" : "row",
+          grow: c.grow,
+          align: c.align,
+          justify: c.justify,
+          children: c.children.map(draw)
+        };
+      case "Card":
+        return { kind: "card", grow: c.grow, child: draw(c.child) };
+      case "Divider":
+        return { kind: "divider" };
+      case "Text":
+        return { kind: "text", id, grow: c.grow, caption: c.caption, text: textOf(c.text, data) };
+      case "Button": {
+        const child = surface.components.get(c.child);
+        return {
+          kind: "button",
+          id,
+          label: child?.type === "Text" ? textOf(child.text, data) : "",
+          primary: c.primary,
+          blocked: unmet(c.checks, data),
+          reply: c.reply === null ? null : textOf(c.reply, data)
+        };
+      }
+      case "TextField":
+        return {
+          kind: "field",
+          id,
+          grow: c.grow,
+          label: textOf(c.label, data),
+          long: c.long,
+          value: textOf(c.value, data),
+          placeholder: textOf(c.placeholder, data),
+          path: pathOf(c.value),
+          error: unmet(c.checks, data)
+        };
+      case "CheckBox":
+        return {
+          kind: "check",
+          id,
+          label: textOf(c.label, data),
+          on: resolve(c.value, data) === true,
+          path: pathOf(c.value),
+          error: unmet(c.checks, data)
+        };
+      case "ChoicePicker": {
+        const picked = [resolve(c.value, data)].flat().map(shown2);
+        return {
+          kind: "choice",
+          id,
+          grow: c.grow,
+          label: textOf(c.label, data),
+          many: c.many,
+          chips: c.chips,
+          path: pathOf(c.value),
+          options: c.options.map((option) => ({
+            label: textOf(option.label, data),
+            value: option.value,
+            on: picked.includes(option.value)
+          })),
+          error: unmet(c.checks, data)
+        };
+      }
+    }
+  };
+  const root = draw("root");
+  return showsImage(root) ? null : root;
+};
+var buttonsOf = (node) => {
+  if (node.kind === "button")
+    return [node];
+  if (!("children" in node))
+    return [];
+  const groups = node.children.map(buttonsOf);
+  return groups.every((group) => group.length > 0) ? groups.flat() : [];
+};
+var splitAnswer = (tree) => {
+  if (tree.kind === "card") {
+    const { body, dock } = splitAnswer(tree.child);
+    return { body: { ...tree, child: body }, dock };
+  }
+  if (tree.kind !== "column")
+    return { body: tree, dock: null };
+  const children = [...tree.children];
+  const captions = [];
+  const buttons = [];
+  while (children.length) {
+    const last = children.at(-1);
+    if (last.kind === "text" && last.caption)
+      captions.unshift(last);
+    else {
+      const group = buttonsOf(last);
+      if (!group.length)
+        break;
+      buttons.unshift(...group);
+    }
+    children.pop();
+  }
+  if (!buttons.length)
+    return { body: tree, dock: null };
+  const field = children.at(-1);
+  if (field?.kind === "field")
+    children.pop();
+  if (children.at(-1)?.kind === "divider")
+    children.pop();
+  const row = { kind: "row", grow: false, align: "center", justify: "end", children: buttons };
+  return {
+    body: { ...tree, children: [...children, ...captions] },
+    dock: {
+      kind: "column",
+      grow: false,
+      align: null,
+      justify: null,
+      children: field?.kind === "field" ? [{ ...field, grow: false }, row] : [row]
+    }
+  };
+};
+var hasForm = (state, tree) => state === "loading" || tree !== null;
+var fieldsOf = (node) => node === null ? [] : node.kind === "field" ? [node] : node.kind === "card" ? fieldsOf(node.child) : node.kind === "column" || node.kind === "row" ? node.children.flatMap(fieldsOf) : [];
+var chosen = (choice, value) => {
+  const on = choice.options.filter((option) => option.on).map((option) => option.value);
+  return !choice.many ? [value] : on.includes(value) ? on.filter((each) => each !== value) : [...on, value];
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/overview-attention.ts
+import { h_flex as h_flex11, v_flex as v_flex10 } from "gpui-base";
+import { div as div13, svg as svg6 } from "gpui-kit";
+import { checking as checking5, notify as notify4, panes as panes3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/agent-questions.ts
+import { h_flex as h_flex9, Scrollbar as Scrollbar2, v_flex as v_flex7 } from "gpui-base";
+import { div as div10 } from "gpui-kit";
+import { checking as checking4, window as window5 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/attention-card.ts
+import { h_flex as h_flex8, v_flex as v_flex6 } from "gpui-base";
+import { div as div9 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/attention-selection.ts
+var askKey = (item) => {
+  if ("attentionId" in item)
+    return `${item.environmentId}:${item.attentionId}`;
+  const session = "agent" in item ? item.agent.session : item;
+  return `${sessionKey(session)}:${item.requestId ?? ""}`;
+};
+var chosenOf = (items, selected) => {
+  if (selected === null)
+    return null;
+  const wasUnread = selected.endsWith(":");
+  return items.find((item) => askKey(item) === selected) ?? items.find((item) => wasUnread && askKey(item).startsWith(selected)) ?? null;
+};
+var showAttentionIssue = (group, { environmentId, projectId, issueId }, lastShown, show) => {
+  if (issueId === null)
+    return;
+  const running = group.tops.filter(({ address, session }) => address !== null && session.environmentId === environmentId && session.projectId === projectId);
+  const top = running.find((s) => lastShown !== null && sameSession(s.session, lastShown)) ?? mainSession(running);
+  if (top)
+    show.conversation(group, top);
+  else
+    show.home(group, environmentId);
+  show.issue(issueId, `${environmentId}:${projectId}`);
+};
+var asksForm = (item) => item.ui?.type === "a2ui" && item.sessionId !== null;
+var answerFor = (group, item, disconnected) => {
+  const context = group?.sessions.find(({ session }) => session.environmentId === item.environmentId && session.sessionId === item.sessionId)?.session ?? null;
+  const target = group === null || item.sessionId === null ? null : attentionTarget(group, item);
+  return {
+    context,
+    canAnswer: !disconnected && item.sessionId !== null,
+    target: !disconnected && target?.session ? target : null
+  };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/selectable-text.ts
+import { h_flex as h_flex7, TextView as TextView2, v_flex as v_flex5 } from "gpui-base";
+
+// apps/vibest-herdr-app-layout/src/shared/markdown-text.ts
+var FENCE = "(`{3,}(?=[^`\\n]*$)|~{3,}).*\\n";
+var BLOCKS = new RegExp("^" + FENCE + "((?:.*\\n)*?) {0,3}\\1[`~]*[ \\t]*$|^[ \\t>*+\\-\\d.)]+" + FENCE + "(?:.*\\n)*?[ \\t>]*\\3[`~]*[ \\t]*$", "gm");
+var codeBlocks = (markdown) => [...markdown.replaceAll(`\r
+`, `
+`).matchAll(BLOCKS)].flatMap(([, , code]) => code?.trim() ? [code.slice(0, -1)] : []);
+var plainSource = (text) => {
+  const lines = text.replace(/\r\n?/g, `
+`).replace(/^\n+|\n+$/g, "");
+  const kept = (space) => space.replaceAll(" ", "&#32;").replaceAll("\t", "&#9;");
+  return lines.replace(/[!-/:-@[-`{-~]/g, "\\$&").replace(/^[ \t]+|[ \t]+$/gm, kept).replaceAll(`
+`, "\\\n");
+};
+
+// apps/vibest-herdr-app-layout/src/shared/selectable-text.ts
+class ShownBodies {
+  bodies = new Map;
+  item = "";
+  copied = null;
+  blocks(item, id, text) {
+    if (this.item !== item) {
+      this.item = item;
+      this.copied = null;
+      this.bodies.clear();
+    }
+    const known = this.bodies.get(id);
+    if (known?.text === text)
+      return known.blocks;
+    const blocks = codeBlocks(text);
+    this.bodies.set(id, { text, blocks });
+    return blocks;
+  }
+}
+var view = (id, source) => TextView2.markdown(id, source).raw_html(false).selectable(true).on_link_click((url, cx) => cx.open_url(url));
+var plain = (id, text) => view(id, plainSource(text));
+var markdown = (t, shown, item, id, text) => {
+  const blocks = shown.blocks(item, id, text);
+  if (blocks.length === 0)
+    return view(id, text);
+  return v_flex5().gap(INLINE_GAP).child(view(id, text)).child(h_flex7().flex_wrap().gap(INLINE_GAP).children(blocks.map((code, i) => {
+    const name = blocks.length === 1 ? "Copy code" : `Copy code ${i + 1}`;
+    return actionPill(t, `${id}-copy-${i}`, name, shown.copied === code ? "✓ Copied" : name, false, false, (cx) => {
+      cx.write_to_clipboard(code);
+      shown.copied = code;
+      cx.notify();
+    });
+  })));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/attention-card.ts
+var UI_GAP = 8;
+var UI_INSET = 12;
+var MARK2 = 16;
+var FIELD_HEIGHT = 32;
+var LONG_FIELD_HEIGHT = 112;
+var fieldsAtFirst = (surface) => fieldsOf(layout2(surface, surface.data));
+var mountUi = (surface) => ({
+  state: "drawn",
+  surface,
+  data: copyData(surface.data),
+  words: new Map(fieldsAtFirst(surface).map(({ id, value }) => [id, value])),
+  missed: null
+});
+var filledIn = (shown) => shown?.state === "drawn" && (JSON.stringify(shown.data) !== JSON.stringify(shown.surface.data) || fieldsAtFirst(shown.surface).some(({ id, value }) => shown.words.get(id) !== value));
+var mark = (t, round, on) => h_flex8().size(MARK2).flex_none().items_center().justify_center().rounded(round ? MARK2 / 2 : RADIUS_SMALL).border(1).border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background).text_size(META).text_color(t.accent_foreground).child(on ? round ? "•" : "✓" : "");
+var pressable = (el, disabled, onPress) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()).when(!disabled, (it) => it.cursor_pointer().on_click((_e, cx) => {
+  cx.stop_propagation();
+  onPress(cx);
+}));
+var drawnUi = (t, item, shown, tree, ui) => {
+  const disabled = ui.sending || ui.closed;
+  const at = (id) => `att-${item.attentionId}-${id}`;
+  const quiet = (id, text) => div9().text_size(BODY).text_color(t.muted).child(plain(at(id), text));
+  const label = (id, text) => div9().text_size(BODY).font_medium().text_color(t.foreground).child(plain(at(id), text));
+  const fieldError = (id, text) => div9().w_full().whitespace_normal().text_size(META).line_height(META_LINE).text_color(t.ansi1).child(plain(at(id), text));
+  const grown = (el, grow) => el.when(grow, (it) => it.flex_1().min_w(0));
+  const put = (path, value, cx) => {
+    if (path !== null)
+      setAt(shown.data, path, value);
+    cx.notify();
+  };
+  const node = (d) => {
+    switch (d.kind) {
+      case "column":
+      case "row":
+        return grown(d.kind === "column" ? v_flex6() : h_flex8().flex_wrap(), d.grow).gap(UI_GAP).when(d.align === "start", (it) => it.items_start()).when(d.align === "center", (it) => it.items_center()).when(d.align === "end", (it) => it.items_end()).when(d.justify === "center", (it) => it.justify_center()).when(d.justify === "end", (it) => it.justify_end()).when(d.justify === "spaceBetween", (it) => it.justify_between()).children(d.children.map(node));
+      case "card":
+        return grown(v_flex6(), d.grow).p(UI_INSET).rounded(RADIUS).border(1).border_color(t.border).bg(t.background).child(node(d.child));
+      case "divider":
+        return div9().h(1).flex_none().bg(t.border);
+      case "text":
+        return d.caption ? grown(quiet(d.id, d.text), d.grow) : grown(div9(), d.grow).text_size(BODY).text_color(t.foreground).child(markdown(t, ui.bodies, item.attentionId, at(d.id), d.text));
+      case "button": {
+        if (ui.away)
+          return div9();
+        const reply = d.reply;
+        const missed = !ui.closed && d.blocked !== null && shown.missed === d.id;
+        return h_flex8().gap(INLINE_GAP).items_center().child(actionPill(t, at(d.id), d.label, d.label, d.primary, reply === null || disabled, (cx) => {
+          if (d.blocked === null)
+            ui.answer(reply, cx);
+          else {
+            shown.missed = d.id;
+            cx.notify();
+          }
+        })).when(missed, (it) => it.child(quiet(d.id + "-missed", d.blocked || "Complete the form first.").text_color(t.blocked).flex_initial().min_w(0)));
+      }
+      case "field": {
+        const words = shown.words.get(d.id) ?? "";
+        const input = ui.closed ? null : ui.inputs.element(askKey(item), {
+          id: at(d.id),
+          long: d.long,
+          words,
+          placeholder: d.placeholder,
+          write: (next) => {
+            shown.words.set(d.id, next);
+            if (d.path !== null)
+              setAt(shown.data, d.path, next);
+          }
+        });
+        const frame = div9().px(CONTROL_INSET_X).rounded(RADIUS).border(1).border_color(t.input).bg(t.background).text_size(BODY).text_color(t.foreground).when(!ui.closed, (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()));
+        return grown(v_flex6(), d.grow).gap(INLINE_GAP_TIGHT).when(d.label !== "", (it) => it.child(label(d.id + "-label", d.label))).child(ui.closed ? frame.py(INLINE_GAP).min_h(FIELD_HEIGHT).max_h(LONG_FIELD_HEIGHT).id(at(d.id)).overflow_y_scroll().child(plain(at(d.id + "-draft"), words)) : d.long ? frame.py(INLINE_GAP).h(LONG_FIELD_HEIGHT).when(input !== null, (el) => el.child(input.size_full().disabled(disabled))) : frame.h(FIELD_HEIGHT).flex().items_center().when(input !== null, (el) => el.child(input.h_full().disabled(disabled)))).when(d.error !== null && d.error !== "", (it) => it.child(fieldError(d.id + "-error", d.error)));
+      }
+      case "check":
+        return v_flex6().gap(INLINE_GAP_TIGHT).child(pressable(h_flex8().id(at(d.id)).gap(UI_GAP).items_start(), disabled, (cx) => put(d.path, !d.on, cx)).child(mark(t, false, d.on).mt(2)).child(div9().flex_1().min_w(0).whitespace_normal().text_size(BODY).line_height(BODY_LINE).child(d.label))).when(d.error !== null && d.error !== "", (it) => it.child(fieldError(d.id + "-error", d.error)));
+      case "choice": {
+        const option = (each, i) => d.chips ? actionPill(t, at(`${d.id}-${i}`), each.label, each.label, each.on, disabled, (cx) => put(d.path, chosen(d, each.value), cx)) : pressable(h_flex8().id(at(`${d.id}-${i}`)).gap(UI_GAP).items_start(), disabled, (cx) => put(d.path, chosen(d, each.value), cx)).child(mark(t, !d.many, each.on).mt(2)).child(div9().flex_1().min_w(0).whitespace_normal().text_size(BODY).line_height(BODY_LINE).child(each.label));
+        return grown(v_flex6(), d.grow).gap(UI_GAP).when(d.label !== "", (it) => it.child(label(d.id + "-label", d.label))).child((d.chips ? h_flex8().flex_wrap() : v_flex6()).gap(UI_GAP).children(d.options.map(option))).when(d.error !== null && d.error !== "", (it) => it.child(fieldError(d.id + "-error", d.error)));
+      }
+    }
+  };
+  const { body, dock } = splitAnswer(tree);
+  const awayFields = dock !== null && ui.away && dock.kind === "column" ? dock.children.filter((child) => child.kind === "field") : null;
+  const drawnDock = dock === null ? null : dock.kind === "column" && awayFields !== null ? awayFields.length === 0 ? null : node({ ...dock, children: awayFields }) : node(dock);
+  return { body: node(body), dock: drawnDock };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/question-answer.ts
+var INSTEAD = "What should it do instead?";
+var planOf = (request) => {
+  if (!("fields" in request) || request.metadata.kind !== "plan")
+    return null;
+  const choice = request.fields.find((field) => !field.when?.length);
+  const feedback = request.fields.find((field) => field.when?.some((test) => test.key === choice?.key && test.op === "eq"));
+  return { choice, feedback };
+};
+var fieldsOfRequest = (request) => {
+  if (!("fields" in request))
+    return [{ key: "message", type: "string", placeholder: INSTEAD }];
+  const plan = planOf(request);
+  if (!plan)
+    return request.fields;
+  return plan.feedback ? [{ key: plan.feedback.key, type: "string", placeholder: "Or say what to change" }] : [];
+};
+var takesWords = (field) => !field.options || field.custom === true;
+var offers = (request) => {
+  if ("fields" in request)
+    return [];
+  return [
+    { decision: "once", label: "Yes" },
+    { decision: "reject", label: "No" },
+    ...request.always ? [{ decision: "always", label: request.always }] : []
+  ];
+};
+
+class QuestionAnswer {
+  ref;
+  request;
+  choices = new Map;
+  words = new Map;
+  status = "open";
+  error = "";
+  constructor(ref, request) {
+    this.ref = ref;
+    this.request = request;
+    for (const field of fieldsOfRequest(request)) {
+      if (field.default === undefined)
+        continue;
+      if (field.type === "string" && !field.options)
+        this.words.set(field.key, field.default);
+      else
+        this.choices.set(field.key, [field.default].flat());
+    }
+  }
+  get planButtons() {
+    const plan = planOf(this.request);
+    if (!plan)
+      return null;
+    const { choice, feedback } = plan;
+    const words = feedback && this.words.get(feedback.key)?.trim();
+    return (choice?.options ?? []).map(({ value, label }) => {
+      const answer = { [choice.key]: value };
+      if (words && feedback.when.some((test) => test.key === choice.key && test.op === "eq" && test.value === value))
+        answer[feedback.key] = words;
+      return { value, label, answer };
+    });
+  }
+  get filled() {
+    return this.status !== "sent" && (this.status === "sending" || fieldsOfRequest(this.request).some((field) => {
+      const words = this.words.get(field.key) ?? "";
+      if (!field.options)
+        return words !== (field.default ?? "");
+      const initial = field.default === undefined ? [] : [field.default].flat();
+      return words !== "" || JSON.stringify(this.choices.get(field.key) ?? []) !== JSON.stringify(initial);
+    }));
+  }
+  choose(field, value) {
+    const on = this.choices.get(field.key) ?? [];
+    const next = field.type === "string" ? [value] : on.includes(value) ? on.filter((each) => each !== value) : [...on, value];
+    this.choices.set(field.key, next);
+    if (field.type === "string")
+      this.words.delete(field.key);
+  }
+  write(field, words) {
+    this.words.set(field.key, words);
+    if (field.type === "string" && words.trim())
+      this.choices.delete(field.key);
+  }
+  get form() {
+    const answer = Object.create(null);
+    const fields = [];
+    let missing = false;
+    for (const field of fieldsOfRequest(this.request)) {
+      const { key, when = [] } = field;
+      if (!when.every((test) => answer[test.key] === test.value === (test.op === "eq")))
+        continue;
+      if (!field.hidden)
+        fields.push(field);
+      const words = this.words.get(key)?.trim();
+      const selected = this.choices.get(key) ?? [];
+      const values = words ? [...selected, words] : selected;
+      if (values.length)
+        answer[key] = field.type === "multiselect" ? values : values[0];
+      else if (field.required)
+        missing = true;
+    }
+    return { answer, fields, missing };
+  }
+  decision(decision) {
+    const message = this.words.get("message")?.trim();
+    return decision === "reject" && message ? { decision, message } : { decision };
+  }
+  async send(payload, reply) {
+    if (this.status !== "open")
+      return;
+    this.status = "sending";
+    this.error = "";
+    try {
+      await reply(this.ref, payload);
+      this.status = "sent";
+    } catch (cause) {
+      const tag = cause instanceof VibestdError ? cause.tag : "";
+      if (tag === "PermissionNotFound" || tag === "FormNotFound" || tag === "SessionNotFound") {
+        this.status = "closed";
+        return;
+      }
+      this.status = "open";
+      this.error = tag === "InvalidFormAnswer" ? "Check your answer. This question may need words." : "Couldn't confirm your answer. Check the session.";
+    }
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/agent-questions.ts
+class AgentQuestions {
+  redraw;
+  drafts = new Map;
+  reads = new Map;
+  constructor(redraw) {
+    this.redraw = redraw;
+  }
+  status(state, session) {
+    if (state.note || isDisconnected(state, session.environmentId))
+      return "failed";
+    return this.reads.get(sessionKey(session))?.status ?? "ready";
+  }
+  retry(session) {
+    for (const [key, read] of this.reads) {
+      if (read.status === "failed" && (!session || sessionKey(session) === key))
+        read.revision = -1;
+    }
+  }
+  rows(state, data, cx, shown) {
+    const asking = waitingAgents(state, []).filter(isAsking);
+    const live = new Set(asking.map(({ session }) => sessionKey(session)));
+    for (const [key, read] of this.reads) {
+      if (state.note || isDisconnected(state, read.environmentId))
+        read.revision = -1;
+      else if (!live.has(key))
+        this.reads.delete(key);
+    }
+    if (!checking4() && window5()?.visible && !state.note) {
+      for (const { session } of asking) {
+        if (!shown(session))
+          continue;
+        const key = sessionKey(session);
+        const previous = this.reads.get(key);
+        if (previous?.revision === data.revision)
+          continue;
+        const read = {
+          environmentId: session.environmentId,
+          revision: data.revision,
+          status: "loading",
+          requests: previous?.requests ?? []
+        };
+        this.reads.set(key, read);
+        const reading = async () => {
+          const { status, requests, refs } = await readRequests(session, sessionRequests, read.requests);
+          if (this.reads.get(key) !== read)
+            return;
+          read.status = status;
+          read.requests = refs;
+          requests?.forEach((request, index) => {
+            const ref = refs[index];
+            const id = askKey(ref);
+            if (!this.drafts.has(id))
+              this.drafts.set(id, new QuestionAnswer(ref, request));
+          });
+          this.redraw();
+        };
+        cx.spawn(reading, { owner: null });
+      }
+    }
+    const requests = [...this.reads.values()].flatMap((read) => read.requests);
+    return waiting(state, data.attention, requests, (ref) => this.drafts.get(askKey(ref))?.request);
+  }
+}
+var agentBodyParts = (t, options) => {
+  const { group, item, draft, isClosed, status, isBeside, inline, bodies, inputs, answer } = options;
+  const { agent, facts } = item;
+  const { session } = agent;
+  const key = askKey(item);
+  const request = draft?.request;
+  const form = request && "fields" in request ? request : null;
+  const more = form ? form.description : item.more;
+  const closed = isClosed || draft?.status === "closed";
+  const disabled = closed || status !== "ready" || draft?.status !== "open";
+  const text = (value) => div10().whitespace_normal().text_size(BODY).line_height(BODY_LINE).text_color(t.foreground).child(value);
+  const quiet = (value) => div10().whitespace_normal().text_size(BODY).text_color(t.muted).child(value);
+  const explain = (value) => div10().whitespace_normal().text_size(META).line_height(META_LINE).text_color(t.muted).child(value);
+  const fieldsCol = v_flex7().flex_none().gap(SECTION_GAP).when(!!more, (el) => el.child(div10().text_size(BODY).text_color(t.foreground).child(markdown(t, bodies, key, "attention-asked-" + key, more)))).children(facts.map((fact, i) => explain(plain(`attention-fact-${key}-${i}`, fact))));
+  const dock = v_flex7().flex_none().gap(INLINE_GAP);
+  const actions = h_flex9().flex_wrap().gap(INLINE_GAP).items_center();
+  if (draft) {
+    const send = (payload, cx) => answer(draft, payload, cx);
+    const { answer: reply, fields, missing } = draft.form;
+    for (const field of fields) {
+      const id = `${key}-${field.key}`;
+      const section = v_flex7().gap(INLINE_GAP);
+      if (field.title) {
+        const heading = plain(`${id}-title`, field.title);
+        section.child(field.description ? explain(heading).font_medium() : text(heading).font_medium());
+      }
+      if (field.description)
+        section.child(text(plain(`${id}-description`, field.description)).font_medium());
+      for (const [i, option] of (field.options ?? []).entries()) {
+        const on = draft.choices.get(field.key)?.includes(option.value) ?? false;
+        const single = field.type === "string";
+        section.child(button(`${id}-${i}`, option.label).role(single ? "radio_button" : "check_box").checked(on).disabled(disabled).items_start().gap(INLINE_GAP).when(!disabled, (el) => el.cursor_pointer().on_click((_, cx) => {
+          draft.choose(field, option.value);
+          cx.notify();
+        })).child(mark(t, single, on).mt(2)).child(v_flex7().flex_1().min_w(0).gap(2).child(text(option.label)).when(!!option.description, (el) => el.child(explain(option.description)))));
+      }
+      if (takesWords(field)) {
+        const words = draft.words.get(field.key);
+        const frame = div10().rounded(RADIUS).border(1).border_color(t.input).bg(t.background).p(CONTROL_INSET_X).text_size(BODY).text_color(t.foreground);
+        if (closed) {
+          if (words)
+            section.child(frame.child(plain(`${id}-draft`, words)));
+        } else {
+          const input = inputs.element(key, {
+            id,
+            long: true,
+            words: words ?? "",
+            placeholder: field.type === "string" && field.placeholder || (field.options ? "Other…" : field.key === "message" ? INSTEAD : "Your answer"),
+            write: (next) => draft.write(field, next)
+          });
+          section.child(frame.h(64).when(input !== null, (el) => el.child(input.size_full().disabled(disabled))));
+        }
+      }
+      fieldsCol.child(section);
+    }
+    if (closed)
+      dock.child(quiet("Closed elsewhere. Your answer was not sent.").text_color(t.blocked));
+    else {
+      if (draft.error)
+        dock.child(quiet(plain(`${key}-error`, draft.error)).text_color(t.blocked));
+      const plan = draft.planButtons;
+      if (plan) {
+        for (const { value, label, answer: replyAnswer } of plan)
+          actions.child(actionPill(t, `${key}-${value}`, label, label, false, disabled, (cx) => send({ answer: replyAnswer }, cx)));
+      } else if (form) {
+        if (missing)
+          dock.child(quiet("Complete the required fields to answer."));
+        actions.child(actionPill(t, `${key}-answer`, "Answer", "Answer", true, disabled || missing || !Object.keys(reply).length, (cx) => send({ answer: reply }, cx)));
+      } else {
+        for (const { decision, label } of offers(request)) {
+          const decide = (cx) => send(draft.decision(decision), cx);
+          if (decision === "always") {
+            actions.child(button(`${key}-${decision}`, label).disabled(disabled).min_w(0).px(CONTROL_INSET_X).py(4).rounded(RADIUS).border(1).border_color(t.border).bg(t.background).text_size(BODY).font_medium().text_color(disabled ? t.dim : t.foreground).when(!disabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_, cx) => decide(cx))).child(div10().min_w(0).child(label)));
+          } else
+            actions.child(actionPill(t, `${key}-${decision}`, label, label, decision === "once", disabled, decide));
+        }
+      }
+    }
+  } else if (status === "ready")
+    dock.child(quiet(isAsking(agent) ? "Answer in the session." : "Go on in the session."));
+  if (status === "failed")
+    dock.child(quiet(plain(`${key}-unread`, "Cannot read this request now. Reopen it to try again.")).text_color(t.blocked));
+  else if (status === "loading")
+    dock.child(quiet("Reading the request…"));
+  if (!isBeside && (!inline || !draft))
+    actions.child(actionPill(t, "attention-answer-open-" + key, "Open session", "Open session", false, !group || !agent.address, (cx) => openSessionOrStart(group, { session: agent, environmentId: session.environmentId, fresh: false }, cx)));
+  return { fieldsCol, dock: dock.child(actions), form };
+};
+var agentInlineBody = (t, options) => {
+  const { fieldsCol, dock } = agentBodyParts(t, { ...options, inline: true });
+  return v_flex7().w_full().gap(12).child(fieldsCol).child(dock);
+};
+
+// apps/vibest-herdr-app-layout/src/shared/ask-detail.ts
+import { h_flex as h_flex10, v_flex as v_flex9 } from "gpui-base";
+import { div as div12 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/part.ts
+import { v_flex as v_flex8 } from "gpui-base";
+import { div as div11 } from "gpui-kit";
+var part = (t, label, body) => v_flex8().gap(INLINE_GAP).child(div11().text_size(META).font_medium().text_color(t.muted).child(label)).child(body);
+
+// apps/vibest-herdr-app-layout/src/shared/ask-detail.ts
+var dismissOrResolveButton = (t, item, onPress) => {
+  const dismiss = asksForm(item);
+  const verb = dismiss ? "Dismiss" : "Resolve";
+  return iconButton(t, `attention-resolve-${item.attentionId}`, dismiss ? "x" : "check", controlName(verb, item.summary), onPress).tooltip(verb);
+};
+var askInlineBody = (t, state, view) => {
+  const { group, item, closed, context, target, shown, sending, isBeside } = view;
+  const machine = environmentName(environmentPlace(state, item.environmentId));
+  const disconnected = isDisconnected(state, item.environmentId);
+  const key = askKey(item);
+  const tree = shown?.state === "drawn" ? layout2(shown.surface, shown.data) : null;
+  const withForm = hasForm(shown?.state ?? null, tree);
+  const away = disconnected ? `${cannotWatch(state.note) ? state.note : `${machine} is disconnected`}. Answer when it is back.` : null;
+  const taskProse = !withForm && context?.task ? part(t, "Working on", div12().text_size(BODY).text_color(t.foreground).child(markdown(t, view.bodies, item.attentionId, `attention-task-${item.attentionId}`, context.task))) : null;
+  const parts = shown?.state === "drawn" && tree ? drawnUi(t, item, shown, tree, {
+    sending,
+    closed,
+    away: !closed && disconnected,
+    bodies: view.bodies,
+    inputs: view.inputs,
+    answer: (message, cx) => view.send(message, cx)
+  }) : null;
+  const openSession = group === null || !target?.session || isBeside || parts !== null ? null : actionPill(t, `attention-answer-open-${item.attentionId}`, controlName("Open session for", item.summary), "Open session", false, false, (cx) => openSessionOrStart(group, target, cx));
+  const fallback = away === null && shown?.state === "failed" ? h_flex10().gap(INLINE_GAP).items_center().child(div12().flex_1().min_w(0).text_size(BODY).text_color(t.ansi1).child(plain("attention-failed-" + key, "Couldn't load the form: " + shown.why))).child(actionPill(t, "attention-retry", "Try again", "Try again", false, false, (cx) => view.retry(cx))) : away === null && shown?.state === "loading" ? div12().text_size(BODY).text_color(t.muted).child("Loading the form…") : h_flex10().flex_wrap().gap(INLINE_GAP).items_center().justify_between().child(div12().flex_1().min_w(0).whitespace_normal().text_size(BODY).text_color(t.muted).child(away ?? (item.sessionId === null ? "No session asked this, so there is no one to answer. Resolve it when it is done." : "No form for this one. Answer in the session, in your own words."))).when(openSession !== null, (el) => el.child(openSession));
+  return v_flex9().w_full().gap(12).when(taskProse !== null, (el) => el.child(taskProse)).child(parts ? parts.body : fallback).when(closed, (el) => el.child(div12().flex_none().text_size(BODY).text_color(t.blocked).child("Closed elsewhere. Your answer was not sent."))).when(!closed && parts !== null && away !== null, (el) => el.child(div12().flex_none().text_size(BODY).text_color(t.blocked).child(away))).when(!!parts?.dock, (el) => el.child(v_flex9().flex_none().child(parts.dock)));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/inputs.ts
+import { Input, InputState as InputState2, Textarea, TextareaState } from "gpui-base";
+var stateOf = ({ field }) => "area" in field ? field.area : field.input;
+
+class Inputs {
+  cx;
+  focused;
+  item = "";
+  mounted = new Map;
+  constructor(cx, focused) {
+    this.cx = cx;
+    this.focused = focused;
+  }
+  element(item, field) {
+    if (item !== this.item) {
+      this.release();
+      this.item = item;
+    }
+    const known = this.mounted.get(field.id);
+    if (known === undefined)
+      this.mount(field);
+    if (!known)
+      return null;
+    known.write = field.write;
+    if (known.last !== field.words) {
+      known.last = field.words;
+      this.cx.spawn(async (task) => {
+        await task.sleep(0);
+        if (this.mounted.get(field.id) === known)
+          stateOf(known).set_value(known.last);
+      });
+    }
+    return "area" in known.field ? Textarea.new(known.field.area) : Input.new(known.field.input);
+  }
+  mount({ id, long, words, placeholder, write }) {
+    this.mounted.set(id, null);
+    this.cx.spawn(async (task) => {
+      await task.sleep(0);
+      if (this.mounted.get(id) !== null)
+        return;
+      const options = { value: words, placeholder };
+      const mounted = {
+        field: long ? { area: TextareaState.new(options) } : { input: InputState2.new(options) },
+        last: words,
+        write
+      };
+      const state = stateOf(mounted);
+      state.on("change", (_e, cx) => {
+        mounted.last = state.value();
+        mounted.write(mounted.last);
+        cx.notify();
+      });
+      state.on("focus", () => this.focused(true));
+      state.on("blur", () => this.focused(false));
+      this.mounted.set(id, mounted);
+      task.notify();
+    });
+  }
+  release() {
+    if (this.mounted.size > 0)
+      this.focused(false);
+    for (const known of this.mounted.values())
+      if (known)
+        stateOf(known).release();
+    this.mounted.clear();
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/kept-drafts.ts
+class KeptDrafts {
+  filled;
+  open = new Set;
+  last = new Map;
+  constructor(filled) {
+    this.filled = filled;
+  }
+  unlisted(items) {
+    this.open = new Set(items.map(askKey));
+    for (const item of items)
+      this.last.set(askKey(item), item);
+    for (const key of this.last.keys()) {
+      if (!this.open.has(key) && !this.filled(key))
+        this.last.delete(key);
+    }
+    return [...this.last].flatMap(([key, item]) => this.open.has(key) ? [] : [item]);
+  }
+  has(key) {
+    return this.last.has(key);
+  }
+  forget(key) {
+    if (!this.open.has(key))
+      this.last.delete(key);
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/keyed-lookup.ts
+class KeyedLookup {
+  entries = new Map;
+  peek(key) {
+    return this.entries.get(key);
+  }
+  read(key, start) {
+    const known = this.entries.get(key);
+    if (known !== undefined)
+      return known;
+    const pending = { loading: true, value: null };
+    this.entries.set(key, pending);
+    start((value) => {
+      if (this.entries.get(key) !== pending)
+        return;
+      this.entries.set(key, { loading: false, value });
+    });
+    return pending;
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/shared/shared-asks.ts
+class SharedAsks {
+  uis = new Map;
+  busy = new Set;
+  questions = new AgentQuestions(() => this.redraw());
+  issues = new KeyedLookup;
+  askers = new KeyedLookup;
+  drafts = new KeptDrafts((key) => this.filled(key));
+  waiters = [];
+  changed() {
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+  redraw() {
+    const { waiters } = this;
+    this.waiters = [];
+    for (const wake of waiters)
+      wake();
+  }
+  filled(key) {
+    return Boolean(this.questions.drafts.get(key)?.filled) || filledIn(this.uis.get(key));
+  }
+  sending(key) {
+    return this.busy.has(key) || this.questions.drafts.get(key)?.status === "sending";
+  }
+  isClosed(state, item) {
+    const key = askKey(item);
+    if (this.sending(key))
+      return false;
+    if ("agent" in item)
+      return this.questions.drafts.get(key)?.status === "closed" || this.questions.status(state, item.agent.session) === "ready";
+    return !state.note && !isDisconnected(state, item.environmentId);
+  }
+  unlisted(open) {
+    const unlisted = this.drafts.unlisted(open);
+    for (const drafts of [this.questions.drafts, this.uis]) {
+      for (const key of drafts.keys())
+        if (!this.drafts.has(key))
+          drafts.delete(key);
+    }
+    return unlisted;
+  }
+  forget(key) {
+    this.drafts.forget(key);
+  }
+}
+var asks = new SharedAsks;
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/overview-attention-state.ts
+class OverviewAttentionState {
+  openByProject = new Map;
+  seenClosed = null;
+  scrollGoal = null;
+  openKey(projectKey) {
+    return this.openByProject.get(projectKey) ?? null;
+  }
+  toggle(projectKey, key) {
+    const current = this.openKey(projectKey);
+    if (current === key) {
+      this.openByProject.set(projectKey, null);
+      this.scrollGoal = null;
+      return this.takeSeenClosed(null);
+    }
+    this.openByProject.set(projectKey, key);
+    this.scrollGoal = { kind: "item", key, waitingForForm: false };
+    return this.takeSeenClosed(null);
+  }
+  requestSection() {
+    this.scrollGoal = { kind: "section" };
+  }
+  answered(projectKey, key) {
+    if (this.openKey(projectKey) === key)
+      this.openByProject.set(projectKey, null);
+    if (this.scrollGoal?.kind === "item" && this.scrollGoal.key === key)
+      this.scrollGoal = null;
+  }
+  leave() {
+    this.scrollGoal = null;
+    return this.takeSeenClosed(null);
+  }
+  syncVisible(projectKey, items, isClosed) {
+    const current = this.openKey(projectKey);
+    const chosen = chosenOf(items, current);
+    const nextKey = chosen ? askKey(chosen) : null;
+    if (nextKey !== current)
+      this.openByProject.set(projectKey, nextKey);
+    const closedKey = chosen && isClosed(chosen) ? nextKey : null;
+    const forgotten = this.takeSeenClosed(closedKey);
+    return { openKey: nextKey, forgotten };
+  }
+  takeScrollIndex(headingIndex, cardIndexes, isFormLoading) {
+    const goal = this.scrollGoal;
+    if (goal === null)
+      return null;
+    if (goal.kind === "section") {
+      if (headingIndex === null)
+        return null;
+      this.scrollGoal = null;
+      return headingIndex;
+    }
+    const index = cardIndexes.get(goal.key);
+    if (index === undefined)
+      return null;
+    const loading = isFormLoading(goal.key);
+    if (loading) {
+      if (goal.waitingForForm)
+        return null;
+      this.scrollGoal = { kind: "item", key: goal.key, waitingForForm: true };
+      return index;
+    }
+    this.scrollGoal = null;
+    return index;
+  }
+  takeSeenClosed(nextClosed) {
+    const previous = this.seenClosed;
+    this.seenClosed = nextClosed;
+    return previous !== null && previous !== nextClosed ? previous : null;
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/overview-attention.ts
+var LIST_TITLE_MAX = 40;
+var hubData = () => {
+  const stored = viewState.hub.get();
+  return stored === null ? null : { ...stored, revision: stored.revision ?? 0, attention: viewState.attention.get() };
+};
+
+class OverviewAttention {
+  cx;
+  feed;
+  selection = new OverviewAttentionState;
+  inputs;
+  bodies = new ShownBodies;
+  hovered = null;
+  inputFocused = false;
+  beside = null;
+  on = false;
+  constructor(cx, feed) {
+    this.cx = cx;
+    this.feed = feed;
+    this.inputs = new Inputs(cx, (focused) => {
+      this.inputFocused = focused;
+      setPanelFocus("agents", focused);
+    });
+    if (!checking5()) {
+      cx.spawn(async (task) => {
+        for (;; ) {
+          await asks.changed();
+          task.notify();
+        }
+      });
+    }
+  }
+  close() {
+    this.inputs.release();
+  }
+  leave() {
+    if (!this.on)
+      return;
+    this.on = false;
+    const forgotten = this.selection.leave();
+    if (forgotten)
+      asks.forget(forgotten);
+    this.inputs.release();
+    asks.questions.retry();
+  }
+  isFormLoading(key) {
+    return asks.uis.get(key)?.state === "loading";
+  }
+  conversationBeside(groups, state) {
+    if (checking5() || panelMode(liveLayout()) === "panel" || projectPageKey() !== null && heldConversation() === null)
+      return null;
+    return sessionInFront(groups, state.sessions, panes3())?.session.session ?? null;
+  }
+  isBeside(ref) {
+    return this.beside !== null && sameSession(this.beside, ref);
+  }
+  uiOf(item) {
+    if (item.ui?.type !== "a2ui" || checking5())
+      return null;
+    const key = askKey(item);
+    const known = asks.uis.get(key);
+    if (known)
+      return known;
+    const loading = { state: "loading" };
+    asks.uis.set(key, loading);
+    const reading = async () => {
+      const result = await attentionUi(item.projectId, item.environmentId, item.attentionId).then((answer) => {
+        if (answer === null)
+          return { state: "failed", why: "No response from vibest." };
+        const surface = surfaceOf(answer.messages);
+        return surface === null ? { state: "summary" } : mountUi(surface);
+      }, (cause) => ({ state: "failed", why: cause instanceof Error ? cause.message : String(cause) }));
+      if (asks.uis.get(key) !== loading)
+        return;
+      asks.uis.set(key, result);
+      asks.redraw();
+    };
+    this.cx.spawn(reading, { owner: null });
+    return loading;
+  }
+  issueOfItem(item, disconnected) {
+    if (item.issueId === null || checking5())
+      return null;
+    const update = issueUpdate(this.feed.issues, item);
+    if (update !== null)
+      return { number: update.number, title: update.title, status: update.status };
+    const key = `${item.environmentId}:${item.issueId}`;
+    if (disconnected) {
+      const known = asks.issues.peek(key);
+      return known === undefined ? null : known.loading ? "loading" : known.value;
+    }
+    const entry = asks.issues.read(key, (finish) => {
+      this.cx.spawn(async () => {
+        const found = await issueOf(item.projectId, item.environmentId, item.issueId).then((issue) => issue === null ? null : { number: issue.number, title: issue.title, status: issue.status }, () => null);
+        finish(found);
+        asks.redraw();
+      }, { owner: null });
+    });
+    return entry.loading ? "loading" : entry.value;
+  }
+  linkedAsker({ environmentId, sessionId }, disconnected) {
+    if (sessionId === null || checking5())
+      return null;
+    const ref = { environmentId, sessionId };
+    const key = sessionKey(ref);
+    if (disconnected) {
+      const known = asks.askers.peek(key);
+      return known && !known.loading ? known.value : null;
+    }
+    const entry = asks.askers.read(key, (finish) => {
+      this.cx.spawn(async () => {
+        const session = await linkedSession(ref).catch(() => null);
+        finish(session);
+        asks.redraw();
+      }, { owner: null });
+    });
+    return entry.loading ? null : entry.value;
+  }
+  send(projectKey, item, message, cx) {
+    const key = askKey(item);
+    if (asks.busy.has(key))
+      return;
+    asks.busy.add(key);
+    cx.notify();
+    const sending = async () => {
+      try {
+        if (message === null)
+          await resolveAttention(item.projectId, item.environmentId, item.attentionId);
+        else
+          await replyAttention(item.projectId, item.environmentId, item.attentionId, message);
+        asks.uis.set(key, { state: "summary" });
+        asks.busy.delete(key);
+        this.selection.answered(projectKey, key);
+        asks.redraw();
+      } catch {
+        asks.busy.delete(key);
+        asks.redraw();
+        notify4({
+          title: `Couldn't ${message === null ? "resolve" : "answer"} ${oneLine2(item.summary)}`,
+          level: "error"
+        });
+      }
+    };
+    this.cx.spawn(sending, { owner: null });
+  }
+  answer(projectKey, draft, payload, cx) {
+    const key = askKey(draft.ref);
+    const sending = async () => {
+      await draft.send(payload, answerSession);
+      if (draft.status === "sent")
+        this.selection.answered(projectKey, key);
+      asks.redraw();
+    };
+    this.cx.spawn(sending, { owner: null });
+    cx.notify();
+  }
+  card(t, state, group, item, isOpen, closed, now) {
+    const key = askKey(item);
+    const id = "agent" in item ? `${sessionKey(item.agent.session)}-${item.requestId ?? "wait"}` : item.attentionId;
+    const disconnected = isDisconnected(state, item.environmentId);
+    const machine = environmentPlace(state, item.environmentId).label;
+    const busy = asks.busy.has(key);
+    const tone = disconnected || closed ? t.muted : t.foreground;
+    const resolve = closed || "agent" in item ? null : item;
+    const info = "agent" in item ? null : answerFor(group, item, disconnected);
+    const liveAsker = "agent" in item ? item.agent.session : info?.context ?? null;
+    const asker = liveAsker ?? (!("agent" in item) && info?.canAnswer ? this.linkedAsker(item, disconnected) : null);
+    const issue = "agent" in item ? null : this.issueOfItem(item, disconnected);
+    const issueKnown = issue !== null && issue !== "loading" ? issue : null;
+    const draft = "agent" in item ? asks.questions.drafts.get(key) : undefined;
+    const request = draft?.request;
+    const agentForm = request && "fields" in request ? request : null;
+    const fullSummary = "agent" in item ? agentForm?.title ?? item.summary : item.summary;
+    const headSummary = oneLine2(fullSummary);
+    const openLink = (() => {
+      if (!isOpen || disconnected)
+        return null;
+      const openButton = (buttonId, open) => button(buttonId, "Open session").text_size(META).text_color(t.muted).hover((el) => el.text_color(t.foreground)).cursor_pointer().on_click((_e, cx) => {
+        cx.stop_propagation();
+        open(cx);
+      }).child("Open session");
+      if ("agent" in item) {
+        if (this.isBeside(item.agent.session) || !item.agent.address)
+          return null;
+        return openButton(`attention-open-${id}`, (cx) => openSessionOrStart(group, { session: item.agent, environmentId: item.environmentId, fresh: false }, cx));
+      }
+      if (!info?.target?.session || this.isBeside(info.target.session.session))
+        return null;
+      const target = info.target;
+      return openButton(`attention-open-${item.attentionId}`, (cx) => openSessionOrStart(group, target, cx));
+    })();
+    const issueLink = !("agent" in item) && issueKnown !== null ? disconnected ? div13().text_size(META).text_color(t.muted).child(`I-${issueKnown.number}`) : button(`attention-issue-${item.attentionId}`, `I-${issueKnown.number}`).text_size(META).text_color(t.muted).hover((el) => el.text_color(t.foreground)).cursor_pointer().tooltip(`I-${issueKnown.number} ${issueKnown.title}`).on_click((_e, cx) => {
+      cx.stop_propagation();
+      showAttentionIssue(group, item, lastActiveProjectTab(readProjectTabs(), group.key), {
+        conversation: (shown, top) => openTop(shown, top, cx),
+        home: showProjectHome,
+        issue: showPanelIssue
+      });
+    }).child(`I-${issueKnown.number}`) : null;
+    const body = (() => {
+      if (!isOpen)
+        return null;
+      if ("agent" in item) {
+        return agentInlineBody(t, {
+          group,
+          item,
+          draft,
+          isClosed: closed,
+          status: asks.questions.status(state, item.agent.session),
+          isBeside: this.isBeside(item.agent.session),
+          inline: true,
+          bodies: this.bodies,
+          inputs: this.inputs,
+          answer: (d, payload, cx) => this.answer(group.key, d, payload, cx)
+        });
+      }
+      const shown = closed || disconnected ? asks.uis.get(key) : info.canAnswer ? this.uiOf(item) : null;
+      return askInlineBody(t, state, {
+        group,
+        tile: null,
+        item,
+        closed,
+        issue,
+        context: asker,
+        target: info.target,
+        shown,
+        sending: busy,
+        isBeside: Boolean(info.target?.session && this.isBeside(info.target.session.session)),
+        bodies: this.bodies,
+        inputs: this.inputs,
+        retry: (cx) => {
+          asks.uis.delete(key);
+          cx.notify();
+        },
+        send: (message, cx) => this.send(group.key, item, message, cx)
+      });
+    })();
+    const facts = h_flex11().w_full().flex_wrap().items_center().gap(INLINE_GAP).when(asker !== null, (el) => el.child(svg6(icon(harnessVisual(asker.harness, []).icon)).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div13().text_size(META).text_color(t.muted).child(asker.title))).child(div13().text_size(META).text_color(t.muted).child(ago(item.updatedAt, now))).when(machine !== null, (el) => el.child(div13().text_size(META).text_color(t.muted).child(`on ${machine}`))).when(issueLink !== null, (el) => el.child(issueLink)).when(openLink !== null, (el) => el.child(openLink)).when(disconnected, (el) => el.child(div13().text_size(META).text_color(t.muted).child("disconnected"))).when(closed, (el) => el.child(div13().text_size(META).text_color(t.muted).child("closed elsewhere")));
+    const head = button(`ask-${id}`, headSummary || "Attention").flex_col().items_stretch().w_full().gap(CARD_PART_GAP).px(CARD_INSET_X).py(CARD_INSET_Y).rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_hover((hovered, cx) => {
+      this.hovered = hovered ? key : this.hovered === key ? null : this.hovered;
+      cx.notify();
+    }).on_click((_e, cx) => {
+      const forgotten = this.selection.toggle(group.key, key);
+      if (forgotten)
+        asks.forget(forgotten);
+      if ("agent" in item && this.selection.openKey(group.key) === key)
+        asks.questions.retry(item.agent.session);
+      cx.notify();
+    }).child(h_flex11().w_full().items_start().gap(INLINE_GAP).child(div13().flex_1().min_w(0).text_size(BODY).font_medium().text_color(tone).when(isOpen, (el) => el.whitespace_normal().child(fullSummary)).when(!isOpen, (el) => el.max_h(LIST_TITLE_MAX).overflow_hidden().child(headSummary))).child(h_flex11().flex_none().items_center().gap(INLINE_GAP_TIGHT).when(resolve !== null && (isOpen || this.hovered === key) && !busy && !disconnected, (el) => el.child(dismissOrResolveButton(t, resolve, (cx) => this.send(group.key, resolve, null, cx)))).child(chevron(isOpen).text_color(t.muted)))).child(facts);
+    return raisedSurface(t, v_flex10().id(`overview-ask-${id}`).flex_none().w_full()).child(head).when(body !== null, (el) => el.child(div13().w_full().h(1).bg(t.border)).child(v_flex10().id(`attention-open-body-${id}`).w_full().px(CARD_INSET_X).py(12).gap(12).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(body)));
+  }
+  render(t, state, groups, group, now, visible) {
+    const empty = { elements: [], headingOffset: null, cardOffsets: new Map };
+    if (!group || !visible) {
+      this.leave();
+      return empty;
+    }
+    const data = hubData();
+    if (data === null)
+      return empty;
+    this.on = true;
+    this.beside = this.conversationBeside(groups, state);
+    if (!checking5() && takeOverviewAttention())
+      this.selection.requestSection();
+    const members = new Set(group.members.map(memberKeyOf));
+    const here = ({ environmentId, projectId }) => members.has(`${environmentId}:${projectId}`);
+    const open = asks.questions.rows(state, data, this.cx, here);
+    const unlisted = new Set(asks.unlisted(open).filter(here));
+    const openHere = open.filter(here);
+    const items = [...unlisted, ...openHere];
+    const gone = (item) => unlisted.has(item) && asks.isClosed(state, item);
+    const { openKey, forgotten } = this.selection.syncVisible(group.key, items, gone);
+    if (forgotten)
+      asks.forget(forgotten);
+    if (openKey === null)
+      this.inputs.release();
+    if (items.length === 0)
+      return empty;
+    const openCount = openHere.length;
+    const title = openCount === 0 ? "Waiting for you" : `${openCount} waiting for you`;
+    const elements = [sectionLabel(title, t.blocked)];
+    const cardOffsets = new Map;
+    items.forEach((item, index) => {
+      const key = askKey(item);
+      cardOffsets.set(key, index + 1);
+      elements.push(this.card(t, state, group, item, openKey === key, gone(item), now));
+    });
+    return { elements, headingOffset: 0, cardOffsets };
   }
 }
 
@@ -4146,244 +7152,512 @@ class ProjectReads {
   }
 }
 
+// packages/state/src/worktrees.ts
+var trimmed = (path) => path.length > 1 ? path.replace(/\/+$/, "") : path;
+var samePath = (a, b) => trimmed(a) === trimmed(b);
+var parentOf = (path) => trimmed(path).replace(/\/[^/]*$/, "") || "/";
+var ownsWorktree = (directory, worktree) => samePath(directory, worktree) || samePath(directory, parentOf(worktree));
+var soleTitle = (owners, worktree) => {
+  const [first, ...rest] = owners.filter((s) => ownsWorktree(s.directory, worktree));
+  return rest.every((s) => s.sessionId === first?.sessionId) ? first?.title || null : null;
+};
+var parseWorktrees = (porcelain) => porcelain.split(`
+
+`).flatMap((block) => {
+  const lines = block.split(`
+`).filter(Boolean);
+  const field = (name) => lines.find((line) => line.startsWith(`${name} `))?.slice(name.length + 1) ?? null;
+  const path = field("worktree");
+  if (path === null || lines.some((line) => line === "bare" || line.startsWith("prunable")))
+    return [];
+  return [{ path, branch: field("branch")?.replace(/^refs\/heads\//, "") ?? null, head: field("HEAD") ?? "" }];
+});
+
+// packages/state/src/pulls.ts
+var PROGRESS_LABELS = {
+  checksRunning: "Checks running",
+  checksPassed: "Checks passed",
+  notReviewed: "Not reviewed",
+  approved: "Approved"
+};
+var ROW = "number title url state isDraft additions deletions updatedAt headRefName";
+var STEPS = "mergeable reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }";
+var repositoryQuery = (name, index, fields) => {
+  const [owner, repo] = name.split("/");
+  return `r${index}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(repo)}) { ${fields} }`;
+};
+var CONNECTIONS = ["open", "merged", "closed"];
+var listQuery = (names, of) => {
+  const row = of === "open" ? `${ROW} ${STEPS}` : ROW;
+  const newest = `pullRequests(first: 100, states: ${of.toUpperCase()}, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes { ${row} } }`;
+  return `query { ${names.map((name, i) => repositoryQuery(name, i, newest)).join(" ")} }`;
+};
+var pullState = (state, draft) => state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : draft ? "draft" : "open";
+var checksOf2 = (pull) => pull.commits?.nodes[0]?.commit.statusCheckRollup?.state;
+var progress = (pull) => {
+  if (pull.state !== "OPEN")
+    return [];
+  const checks = checksOf2(pull);
+  return [
+    ...checks === "SUCCESS" ? ["checksPassed"] : [],
+    ...checks === "PENDING" || checks === "EXPECTED" ? ["checksRunning"] : [],
+    ...pull.reviewDecision === "APPROVED" ? ["approved"] : [],
+    ...pull.reviewDecision === "REVIEW_REQUIRED" ? ["notReviewed"] : []
+  ];
+};
+var blockers = (pull) => {
+  if (pull.state !== "OPEN")
+    return [];
+  const checks = checksOf2(pull);
+  return [
+    ...checks === "FAILURE" || checks === "ERROR" ? ["checks"] : [],
+    ...pull.mergeable === "CONFLICTING" ? ["conflicts"] : [],
+    ...pull.reviewDecision === "CHANGES_REQUESTED" ? ["changes"] : []
+  ];
+};
+var reply = (json) => {
+  const parsed = JSON.parse(json);
+  if (parsed.errors?.length)
+    throw new Error(parsed.errors[0].message);
+  return parsed.data;
+};
+var NONE = { loaded: 0, total: 0 };
+var NO_PULLS = { rows: [], totals: { open: NONE, merged: NONE, closed: NONE } };
+var connectionOf = (state) => state === "draft" ? "open" : state;
+var pullRows = (json, repos, owners, of, known) => {
+  const data = reply(json);
+  const pages = repos.map((_, index) => data[`r${index}`].pullRequests);
+  const rows = repos.flatMap(({ name, worktrees }, index) => {
+    const agent = (branch) => {
+      const tree = worktrees.find((w) => w.branch === branch);
+      return tree ? soleTitle(owners, tree.path) : null;
+    };
+    return pages[index].nodes.map((pull) => ({
+      url: pull.url,
+      repository: name,
+      number: pull.number,
+      title: pull.title,
+      state: pullState(pull.state, pull.isDraft),
+      branch: pull.headRefName,
+      additions: pull.additions,
+      deletions: pull.deletions,
+      updatedAt: Date.parse(pull.updatedAt),
+      blockers: blockers(pull),
+      progress: progress(pull),
+      agent: agent(pull.headRefName)
+    }));
+  });
+  const fresh = new Set(rows.map((row) => row.url));
+  const kept = known.rows.filter((row) => connectionOf(row.state) !== of && !fresh.has(row.url));
+  const total = pages.reduce((n, page) => n + page.totalCount, 0);
+  return { rows: [...kept, ...rows], totals: { ...known.totals, [of]: { loaded: rows.length, total } } };
+};
+var checkState = (node) => {
+  const value = node.__typename === "CheckRun" ? node.conclusion : node.state;
+  if (value === "SUCCESS" || value === "NEUTRAL" || value === "SKIPPED")
+    return "pass";
+  if (!value || value === "PENDING" || value === "EXPECTED")
+    return "pending";
+  return "fail";
+};
+var detailQuery = (name, number) => `query { ${repositoryQuery(name, 0, `pullRequest(number: ${number}) {
+      number title url state isDraft body author { login } headRefName baseRefName additions deletions
+      files(first: 100) { totalCount nodes { path additions deletions } }
+      commits(first: 100) { totalCount nodes { commit { abbreviatedOid messageHeadline committedDate author { name user { login } } } } }
+      tip: commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { totalCount nodes {
+        __typename ... on CheckRun { name conclusion } ... on StatusContext { context state }
+      } } } } } }
+      reviews(first: 100) { totalCount nodes { author { login } state body submittedAt } }
+    }`)} }`;
+var REVIEW_LABELS = new Map([
+  ["APPROVED", "Approved"],
+  ["CHANGES_REQUESTED", "Requested changes"],
+  ["COMMENTED", "Commented"],
+  ["DISMISSED", "Dismissed"],
+  ["PENDING", "Pending"]
+]);
+var pullDetail = (json) => {
+  const pull = reply(json).r0.pullRequest;
+  if (!pull)
+    throw new Error("Pull request not found");
+  const contexts = pull.tip.nodes[0]?.commit.statusCheckRollup?.contexts;
+  const checks = (contexts?.nodes ?? []).map((node) => ({
+    name: (node.__typename === "CheckRun" ? node.name : node.context) ?? "",
+    state: checkState(node)
+  }));
+  return {
+    number: pull.number,
+    title: pull.title,
+    url: pull.url,
+    state: pullState(pull.state, pull.isDraft),
+    body: pull.body,
+    author: pull.author?.login ?? null,
+    head: pull.headRefName,
+    base: pull.baseRefName,
+    additions: pull.additions,
+    deletions: pull.deletions,
+    files: pull.files.nodes,
+    fileCount: pull.files.totalCount,
+    commitCount: pull.commits.totalCount,
+    commits: pull.commits.nodes.map(({ commit }) => ({
+      oid: commit.abbreviatedOid,
+      headline: commit.messageHeadline,
+      at: Date.parse(commit.committedDate),
+      author: commit.author?.user?.login ?? commit.author?.name ?? null
+    })),
+    checks,
+    checkCount: contexts?.totalCount ?? 0,
+    passed: checks.filter((check) => check.state === "pass").length,
+    reviewCount: pull.reviews.totalCount,
+    reviews: pull.reviews.nodes.map((review) => ({
+      author: review.author?.login ?? null,
+      state: REVIEW_LABELS.get(review.state) ?? review.state,
+      body: review.body,
+      at: review.submittedAt === null ? null : Date.parse(review.submittedAt)
+    }))
+  };
+};
+var OFFLINE = "Offline";
+var NO_ANSWER = "GitHub did not answer";
+var AWAY = /is unreachable|still connecting to|lost the line to|didn't answer within|needs a login/i;
+var CORE_GONE = /lost the core|no reply from core|the core (stopped|restarted)/i;
+var install = (machine) => `Install the GitHub CLI on ${machine ?? "this computer"}`;
+var ghNotStarted = (error, machine) => {
+  if (AWAY.test(error) || CORE_GONE.test(error))
+    return OFFLINE;
+  return /no such file|not found|not installed|enoent/i.test(error) ? install(machine) : NO_ANSWER;
+};
+var ghFailed = (code, stderr, machine) => {
+  if (code === 127)
+    return install(machine);
+  if (code === 4 || /gh auth login|HTTP 401|bad credentials/i.test(stderr))
+    return `Run gh auth login on ${machine ?? "this computer"}`;
+  return /error connecting|dial tcp|no such host|network is unreachable/i.test(stderr) ? OFFLINE : NO_ANSWER;
+};
+
+// packages/state/src/finish.ts
+var branchQuery = (repository, branch) => `query { ${repositoryQuery(repository, 0, `pullRequests(headRefName: ${JSON.stringify(branch)}, first: 10, orderBy: {field: CREATED_AT, direction: DESC}) { nodes { number url state isDraft headRefOid isCrossRepository } }`)} }`;
+var branchPull = (json) => {
+  const { nodes } = reply(json).r0.pullRequests;
+  const pull = nodes.find((each) => !each.isCrossRepository);
+  return pull ? { number: pull.number, url: pull.url, state: pullState(pull.state, pull.isDraft), tip: pull.headRefOid } : null;
+};
+var COMMIT_PUSH_OPEN = "Commit, push and open a pull request";
+var PUSH_OPEN = "Push and open a pull request";
+var ON_A_NEW_BRANCH = new Map([
+  [COMMIT_PUSH_OPEN, "Commit on a new branch, push it and open a pull request"],
+  [PUSH_OPEN, "Put the commits on a new branch, push it and open a pull request"]
+]);
+var isOpen = (state) => state === "open" || state === "draft";
+var LOOKS = "GitHub looks whether it can be merged…";
+var nextQuery = (repository, number) => `query { ${repositoryQuery(repository, 0, `viewerPermission squashMergeAllowed mergeCommitAllowed rebaseMergeAllowed pullRequest(number: ${number}) { id headRefOid isCrossRepository mergeable mergeStateStatus reviewDecision }`)} }`;
+var CAN_WRITE = ["ADMIN", "MAINTAIN", "WRITE"];
+var CAN_MERGE = ["CLEAN", "HAS_HOOKS", "UNSTABLE"];
+var mergeWay = (now) => {
+  if (!CAN_WRITE.includes(now.viewerPermission ?? ""))
+    return null;
+  if (now.squashMergeAllowed)
+    return { method: "SQUASH", commits: "as one commit" };
+  if (now.mergeCommitAllowed)
+    return { method: "MERGE", commits: "with a merge commit" };
+  return now.rebaseMergeAllowed ? { method: "REBASE", commits: "with each of its commits" } : null;
+};
+var ready = (id) => ({
+  label: "Ready for review",
+  doing: "Marking as ready…",
+  failed: "Couldn't mark it as ready",
+  question: null,
+  mutation: `mutation { markPullRequestReadyForReview(input: {pullRequestId: ${JSON.stringify(id)}}) { clientMutationId } }`
+});
+var merge = (now, pull) => {
+  const way = mergeWay(now);
+  const { id, headRefOid } = now.pullRequest;
+  return way && {
+    label: "Merge",
+    doing: "Merging…",
+    failed: "Couldn't merge",
+    question: { title: `Merge #${pull.number}?`, detail: `${pull.title} goes into ${pull.base} ${way.commits}.` },
+    mutation: `mutation { mergePullRequest(input: {pullRequestId: ${JSON.stringify(id)}, mergeMethod: ${way.method}, expectedHeadOid: ${JSON.stringify(headRefOid)}}) { clientMutationId } }`
+  };
+};
+var wait = (why) => ({ kind: "wait", why });
+var pullErrand = (now, pull, label, words) => {
+  const { name, words: task } = pullTask(pull.number, pull.title, pull.head);
+  return {
+    label,
+    about: pull.url,
+    branch: now.pullRequest.isCrossRepository ? null : pull.head,
+    words,
+    task: `${task}${words}
+`,
+    name
+  };
+};
+var pullNext = (now, pull) => {
+  if (!isOpen(pull.state))
+    return null;
+  const { id, headRefOid, mergeable, mergeStateStatus, reviewDecision } = now.pullRequest;
+  const ask = (label, words) => ({ kind: "ask", errand: pullErrand(now, pull, label, words) });
+  if (mergeable === "CONFLICTING")
+    return ask("Resolve the conflicts", `Resolve the conflicts with ${pull.base} of ${pull.url}`);
+  const failing = pull.checks.filter((check) => check.state === "fail").map((check) => check.name);
+  if (failing.length > 0)
+    return ask("Fix the failing checks", `Fix the failing checks (${failing.join(", ")}) of ${pull.url}`);
+  if (pull.state === "draft")
+    return { kind: "do", act: ready(id) };
+  if (pull.checks.some((check) => check.state === "pending"))
+    return wait(PROGRESS_LABELS.checksRunning);
+  const last = pull.commits.length < pull.commitCount ? undefined : pull.commits.at(-1);
+  if (last && !headRefOid.startsWith(last.oid))
+    return wait(LOOKS);
+  if (CAN_MERGE.includes(mergeStateStatus)) {
+    const act = merge(now, pull);
+    return act ? { kind: "do", act } : wait("Can be merged");
+  }
+  if (mergeStateStatus === "UNKNOWN")
+    return wait(LOOKS);
+  if (mergeStateStatus === "BEHIND")
+    return wait("Behind its base branch");
+  if (reviewDecision === "CHANGES_REQUESTED")
+    return ask("Address the review", `Address the review of ${pull.url}`);
+  return wait(reviewDecision === "REVIEW_REQUIRED" ? PROGRESS_LABELS.notReviewed : "Blocked by a rule of the repository");
+};
+var follows = (url) => {
+  const pull = githubPull(url);
+  return pull && `Follow ${pull.repository}#${pull.number}`;
+};
+var pullFollow = (now, pull) => {
+  const name = follows(pull.url);
+  if (!isOpen(pull.state) || name === null)
+    return null;
+  return {
+    ...pullErrand(now, pull, "Follow until merged", `Follow ${pull.url} until it is merged or closed: have a vibest automation named "${name}" watch its checks, conflicts and reviews, repair what you can and tell me what you cannot.`),
+    about: `${pull.url} until merged`
+  };
+};
+var pullSteps = (json, pull) => {
+  const now = reply(json).r0;
+  return { next: pullNext(now, pull), follow: pullFollow(now, pull) };
+};
+var ghRefused = (code, stderr, machine) => {
+  const what = ghFailed(code, stderr, machine);
+  const why = /^gh: ([^]*)$/.exec(stderr.trim())?.[1];
+  return why !== undefined && what === NO_ANSWER ? why : what;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/github.ts
+class GitHubNotice extends Error {
+}
+var TIMEOUT = 15000;
+
+class GitHub {
+  run;
+  constructor(run) {
+    this.run = run;
+  }
+  async exec(place, command, args, cwd = place.cwd) {
+    try {
+      return await this.run(command, args, { cwd, on: place.on, timeout: TIMEOUT });
+    } catch (error) {
+      throw new GitHubNotice(ghNotStarted(String(error), place.on));
+    }
+  }
+  async api(place, args, why = ghFailed) {
+    const result = await this.exec(place, "gh", ["api", ...args, "--hostname", "github.com"]);
+    if (result.code === 0)
+      return result.stdout;
+    throw new GitHubNotice(why(result.code, result.stderr, place.on));
+  }
+  graphql(place, query) {
+    return this.api(place, ["graphql", "-f", `query=${query}`]);
+  }
+  async worktrees(place, path) {
+    const trees = await this.exec(place, "git", ["worktree", "list", "--porcelain"], path).catch(() => null);
+    return trees?.code === 0 ? parseWorktrees(trees.stdout) : [];
+  }
+  async list(place, known, show) {
+    const repos = await Promise.all(place.repositories.map(async ({ path, name }) => ({ name, worktrees: await this.worktrees(place, path) })));
+    const names = repos.map((r) => r.name);
+    let list = known;
+    const asked = await Promise.allSettled(CONNECTIONS.map(async (of) => {
+      const reply = await this.graphql(place, listQuery(names, of));
+      const before = new Set(list.rows);
+      list = pullRows(reply, repos, place.owners, of, list);
+      show(list, list.rows.filter((row) => !before.has(row)));
+    }));
+    const failed = asked.find((each) => each.status === "rejected");
+    if (failed)
+      throw failed.reason;
+    return list;
+  }
+  async pull(place, repository, number) {
+    const folder = place.repositories.find((each) => each.name.toLowerCase() === repository.toLowerCase());
+    const [shown, now, worktrees] = await Promise.all([
+      this.graphql(place, detailQuery(repository, number)),
+      this.graphql(place, nextQuery(repository, number)).catch(() => null),
+      folder ? this.worktrees(place, folder.path) : []
+    ]);
+    const detail = pullDetail(shown);
+    return { detail, worktrees, ...now === null ? { next: null, follow: null } : pullSteps(now, detail) };
+  }
+  async branchPull(place, repository, branch) {
+    return branchPull(await this.graphql(place, branchQuery(repository, branch)));
+  }
+  async act(place, mutation) {
+    await this.api(place, ["graphql", "-f", `query=${mutation}`], ghRefused);
+  }
+  diff(place, repository, number) {
+    return this.api(place, [`repos/${repository}/pulls/${number}`, "-H", "Accept: application/vnd.github.v3.diff"]);
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/review-pulls.ts
+var pullsDemand = (options) => {
+  if (options.overviewShown) {
+    const readKey = reviewPullsKey(options.projectKey, options.ready);
+    return readKey === null ? null : { scope: "overview", readKey };
+  }
+  if (options.showingIssues && options.activeIssue !== null && hasPull(options.activeIssue)) {
+    return { scope: "issue", readKey: `issues:${options.projectKey}:${options.bundleLoadedAt}` };
+  }
+  return null;
+};
+var githubPullReader = (run) => {
+  const github = new GitHub(run);
+  return (place, known, show) => github.list(place, known, (list) => show(list));
+};
+
+class ReviewPulls {
+  read;
+  lists = new Map;
+  askedKeys = new Map;
+  readingKeys = new Map;
+  active = null;
+  constructor(read) {
+    this.read = read;
+  }
+  rows(projectKey) {
+    return this.lists.get(projectKey)?.rows ?? [];
+  }
+  leave(projectKey) {
+    this.askedKeys.delete(projectKey);
+    this.readingKeys.delete(projectKey);
+    if (this.active?.projectKey === projectKey)
+      this.active = null;
+  }
+  follow(projectKey, demand, place, cx) {
+    const nextScope = demand?.scope ?? null;
+    if (this.active !== null && (this.active.projectKey !== projectKey || this.active.scope !== nextScope)) {
+      this.leave(this.active.projectKey);
+    }
+    if (demand === null)
+      return;
+    this.active = { projectKey, scope: demand.scope };
+    this.syncOnce(projectKey, demand.readKey, place, cx);
+  }
+  syncOnce(projectKey, readKey, place, cx) {
+    if (readKey === null || place === null || place.repositories.length === 0)
+      return;
+    if (this.askedKeys.get(projectKey) === readKey || this.readingKeys.get(projectKey) === readKey)
+      return;
+    this.readingKeys.set(projectKey, readKey);
+    const known = this.lists.get(projectKey) ?? NO_PULLS;
+    cx.spawn(async (task) => {
+      try {
+        const fresh = await this.read(place, known, (partial) => {
+          if (this.readingKeys.get(projectKey) === readKey) {
+            this.lists.set(projectKey, partial);
+            task.notify();
+          }
+        });
+        if (this.readingKeys.get(projectKey) === readKey)
+          this.lists.set(projectKey, fresh);
+      } catch {
+        this.lists.set(projectKey, this.lists.get(projectKey) ?? known);
+      } finally {
+        if (this.readingKeys.get(projectKey) === readKey) {
+          this.readingKeys.delete(projectKey);
+          this.askedKeys.set(projectKey, readKey);
+          task.notify();
+        }
+      }
+    });
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/review-work.ts
+var MAX_FOLDERS = 64;
+var folderKey2 = (folder, on) => `${on ?? ""}:${folder}`;
+var workStamp = (session) => `${session.session.activeAt ?? 0}:${session.session.execution?.executionId ?? ""}:${session.branch}`;
+
+class ReviewWork {
+  read;
+  reading = new Map;
+  saidMap = new Map;
+  constructor(read) {
+    this.read = read;
+  }
+  leave() {
+    this.reading.clear();
+  }
+  sync(shown, machineOf, cx) {
+    const wanted = new Map;
+    for (const session of shown) {
+      const on = machineOf(session);
+      const folder = session.session.directory;
+      if (on === undefined || !folder)
+        continue;
+      const key = folderKey2(folder, on);
+      const stamp = workStamp(session);
+      const existing = wanted.get(key);
+      if (!existing || stamp > existing.stamp)
+        wanted.set(key, { folder, on, stamp });
+    }
+    for (const [key, stamp] of this.reading) {
+      if (wanted.get(key)?.stamp !== stamp)
+        this.reading.delete(key);
+    }
+    for (const [key, target] of wanted) {
+      if (this.saidMap.get(key)?.stamp === target.stamp || this.reading.get(key) === target.stamp)
+        continue;
+      this.reading.set(key, target.stamp);
+      cx.spawn(async (task) => {
+        const summary = await this.read(target.folder, target.on).catch(() => null);
+        if (this.reading.get(key) === target.stamp) {
+          this.reading.delete(key);
+          this.saidMap.set(key, { stamp: target.stamp, summary });
+          task.notify();
+        }
+      });
+    }
+    if (this.saidMap.size > MAX_FOLDERS) {
+      for (const key of this.saidMap.keys()) {
+        if (!wanted.has(key))
+          this.saidMap.delete(key);
+      }
+    }
+  }
+  said(session, on) {
+    if (on === undefined || !session.session.directory)
+      return null;
+    return this.saidMap.get(folderKey2(session.session.directory, on))?.summary ?? null;
+  }
+}
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/view.ts
-import { v_flex as v_flex9 } from "gpui-base";
-import { div as div10 } from "gpui-kit";
+import { v_flex as v_flex19 } from "gpui-base";
+import { div as div22 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/agents-panel.ts
-import { h_flex as h_flex5, v_flex as v_flex4 } from "gpui-base";
-import { div as div6 } from "gpui-kit";
+import { h_flex as h_flex12, v_flex as v_flex11 } from "gpui-base";
+import { div as div14 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/away-line.ts
 var offlineLine = (environments, computer) => computer.status === "needs_login" ? environmentNote(environments, computer) : `${computer.name} is disconnected.`;
 
-// apps/vibest-herdr-app-layout/src/shared/card.ts
-import { h_flex as h_flex4, v_flex as v_flex3 } from "gpui-base";
-import { div as div5, svg as svg6 } from "gpui-kit";
-var card = (t, id, name, open, hoveredText = t.foreground) => {
-  const row = open === null ? v_flex3().id(id).role("group") : button(id, name).flex_col().items_stretch().cursor_pointer().hover((s) => s.bg(t.hover).text_color(hoveredText)).on_click(open);
-  return raisedSurface(t, row.flex_none().px(CARD_INSET_X).py(CARD_INSET_Y));
-};
-var chevron = (shown) => svg6(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
-var sectionLabel = (text, color) => h_flex4().px(CARD_INSET_X).h(ROW_HEIGHT).gap(INLINE_GAP).items_center().text_size(META).child(div5().font_medium().text_color(color).child(text));
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
-  cx.stop_propagation();
-  onClick(cx);
-})).child(label);
-
-// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec as exec3, notify as notify3, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared10, spaces as spaces5, terminals as terminals2, window as window4 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
-var CONTEXT_ROW_H = MENU_ROW_H;
-var SEPARATOR_H = 9;
-var MENU_PAD_Y = 12;
-var contextMenuHeight = (items) => {
-  let height = MENU_PAD_Y;
-  for (const item of items) {
-    height += item.kind === "separator" ? SEPARATOR_H : CONTEXT_ROW_H;
-  }
-  return Math.max(MENU_PAD_Y + CONTEXT_ROW_H, height);
-};
-var pinItem = ({ address, pinned }) => ({
-  kind: "action",
-  id: "ses-pin",
-  label: pinned ? "Unpin" : "Pin",
-  icon: pinned ? "pin-off" : "pin",
-  action: { kind: "pin-terminal", terminal: address, pinned: !pinned }
-});
-var agentRowContextItems = (input) => {
-  const { environmentId, sessionId, running, terminal } = input;
-  const items = [];
-  if (terminal !== null)
-    items.push(pinItem(terminal));
-  items.push({
-    kind: "action",
-    id: "ses-copy-id",
-    label: "Copy session ID",
-    icon: "files",
-    action: { kind: "copy-text", text: sessionId }
-  });
-  items.push({ kind: "separator" });
-  if (running) {
-    items.push({
-      kind: "action",
-      id: "ses-handoff",
-      label: "Hand off…",
-      icon: "mods/vibest-start/arrow-up.svg",
-      action: { kind: "handoff-session", session: { environmentId, sessionId } }
-    });
-    items.push({
-      kind: "action",
-      id: "ses-stop",
-      label: "Stop session",
-      icon: "square",
-      action: { kind: "stop-session", session: { environmentId, sessionId } }
-    });
-    items.push({ kind: "separator" });
-  }
-  items.push({
-    kind: "action",
-    id: "ses-archive",
-    label: "Archive",
-    icon: "archive",
-    action: { kind: "archive-session", session: { environmentId, sessionId } }
-  });
-  return items;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
-import { openOverlay, setShared as setShared6, shared as shared7 } from "herdr";
-var OPEN_MENU_KEY = SIGNAL.openMenu;
-var openMenu = (spec) => {
-  const menu = `${Date.now()}:${Math.random()}`;
-  setShared6(OPEN_MENU_KEY, menu);
-  openOverlay({ ...spec, props: { ...spec.props, menu } });
-};
-
-// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-import {
-  checking as checking2,
-  hc,
-  notify as notify2,
-  openOverlay as openOverlay2,
-  panes as panes2,
-  run as run2,
-  setShared as setShared7,
-  shared as shared9,
-  spaces as spaces4
-} from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
-import { machines, shared as shared8, spaces as spaces3 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
-var harnessTitle = (title, harness) => harness ? `${harness.label} · ${title}` : title;
-var STATIC_HARNESS_ICONS = new Map([
-  ["agy", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["antigravity", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["claude", { icon: "icons/claude.svg", tint: false, label: "Claude Code" }],
-  ["codex", { icon: "icons/codex.svg", tint: true, label: "Codex" }],
-  ["grok", { icon: "icons/grok.svg", tint: true, label: "Grok" }],
-  ["pi", { icon: "icons/pi.svg", tint: true, label: "Pi" }],
-  ["opencode", { icon: "icons/opencode.svg", tint: true, label: "OpenCode" }],
-  ["gemini", { icon: "icons/gemini.svg", tint: false, label: "Gemini" }],
-  ["amp", { icon: "icons/amp.svg", tint: false, label: "Amp" }],
-  ["goose", { icon: "icons/goose.svg", tint: true, label: "Goose" }],
-  ["kimi", { icon: "icons/kimi.svg", tint: true, label: "Kimi" }]
-]);
-var harnessVisual = (harness, known) => {
-  const key = harness.trim().toLowerCase();
-  const matched = known.find((p) => p.key.toLowerCase() === key || p.name.toLowerCase() === key);
-  if (matched?.icon) {
-    return { icon: matched.icon, tint: matched.tint, label: matched.name || harness };
-  }
-  return STATIC_HARNESS_ICONS.get(key) ?? { icon: "icons/agent.svg", tint: true, label: harness };
-};
-
-// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-var RECENT_KEEP = 8;
-var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
-var leaveFullPanel = () => {
-  if (panelMode(liveLayout()) === "panel")
-    setPanelMode("chat");
-};
-var peekSession = (s) => {
-  if (s.address === null)
-    return false;
-  clearPanelFocus();
-  run2("terminal.peek", { terminal: s.address });
-  return true;
-};
-var START = SIGNAL.starting;
-var activeTab = (allSpaces) => allSpaces.find((s) => s.active)?.tabs.find((t) => t.active)?.id ?? null;
-var VIEW_CHILD = new Map([
-  ["project", "project-view"],
-  ["space", "space-view"],
-  ["hub", "hub-view"],
-  ["first", "first-view"]
-]);
-var leaveHub = () => {
-  if (shared9(SIGNAL.startAsked))
-    setShared7(SIGNAL.startAsked, null);
-  if (hubPage() !== null)
-    setShared7(SIGNAL.hubPage, null);
-};
-var setStart = (page) => setShared7(START, page ? JSON.stringify(page) : null);
-var showStart = (request) => {
-  clearPanelFocus();
-  leaveHub();
-  setStart(request);
-  run2("layout.select", { stack: MAIN, child: request ? "start" : "terminals" });
-};
-var showAttention = (item) => {
-  setShared7(SIGNAL.hubItem, JSON.stringify(item));
-  showPanelTab("attention");
-};
-var rememberPlace = (key) => {
-  const places = viewState.recentPlaces.get();
-  if (places[0] !== key)
-    viewState.recentPlaces.set([key, ...places.filter((k) => k !== key)].slice(0, RECENT_KEEP));
-};
-var remember = (key) => {
-  leaveHub();
-  viewState.recentProjects.set([key, ...viewState.recentProjects.get().filter((k) => k !== key)].slice(0, RECENT_KEEP));
-  rememberPlace(key);
-};
-var newTop = (group, fresh, environmentId = group.members[0].environmentId, task, behindPopup = false) => {
-  const panelKey = memberKeyOf(group.members[0]);
-  if (group.sessions.length === 0 && !(panelKey in viewState.panels.get()))
-    updatePanel({ active: "agents" }, panelKey);
-  remember(group.key);
-  showStart({
-    key: group.key,
-    label: group.label,
-    fresh,
-    places: startPlaces(group),
-    environmentId,
-    launched: null,
-    originTab: activeTab(spaces4()),
-    task,
-    opened: behindPopup ? undefined : Math.random()
-  });
-};
-var startWithTask = (group, task, environmentId) => {
-  leaveFullPanel();
-  newTop(group, true, environmentId, task);
-};
-
-// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
-var FILES_ACTION_KEY = SIGNAL.filesAction;
-var STOP_PENDING_KEY = SIGNAL.stopPending;
-var ARCHIVE_PENDING_KEY = SIGNAL.archivePending;
-var MENU_WIDTH = 210;
-var openContextMenu = (items, subject) => {
-  if (items.length === 0)
-    return;
-  openMenu({
-    mod: "vibest-context-menu",
-    kind: "popup",
-    width: MENU_WIDTH,
-    height: contextMenuHeight(items),
-    at: "pointer",
-    props: { items, subject }
-  });
-};
-var sessionTerminal = (sessionId) => {
-  const found = terminals2().find((t) => t.labels?.["vibest.session"] === sessionId);
-  return found ? { address: found.address, pinned: isPinned(found) } : null;
-};
-var openAgentRowMenu = (session) => {
-  const { environmentId, sessionId, title } = session.session;
-  const terminal = sessionTerminal(sessionId);
-  const running = runningInHc(session) && !session.away;
-  openContextMenu(agentRowContextItems({ environmentId, sessionId, running, terminal }), title || sessionId);
-};
-
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/agents-panel.ts
 var statusText = (t, status) => readable("status", statusLabel(status)).flex_none().text_size(META).text_color(t[STATUS_TONE[status]]);
-var AGENT_TILE = 20;
+var AGENT_TILE = 18;
 var TAG_ICON = 12;
 var DEPTH_INSET = 16;
 var LETTER_WIDTH = META * 0.6;
@@ -4391,8 +7665,8 @@ var ISSUE_PREFIX_WIDTH = LETTER_WIDTH;
 var written = (words) => words.length * LETTER_WIDTH;
 var tagWidth = (words) => written(words) + TAG_INSET_X * 2;
 var agentIcon = (harness) => toolTile(harnessVisual(harness, []).icon, AGENT_TILE);
-var cardAttribute = (t, text) => div6().flex_initial().min_w(0).truncate().text_size(META).text_color(t.dim).child(text);
-var issueTag = (t, issue, agent) => button(`agent-issue-${issue.issueId}`, `Open I-${issue.number} for`, agent).flex_none().h(TAG_HEIGHT).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS_SMALL).bg(t.hover).text_size(META).cursor_pointer().hover((el) => el.bg(hoverFill(t))).on_click((_e, cx) => {
+var cardAttribute = (t, text) => div14().flex_initial().min_w(0).truncate().text_size(META).text_color(t.muted).child(text);
+var issueTag = (t, issue, agent) => button(`agent-issue-${issue.issueId}`, `Open I-${issue.number} for`, agent).flex_none().h(TAG_HEIGHT).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(MENU_ITEM_RADIUS).bg(t.hover).text_size(META).font_medium().cursor_pointer().hover((el) => el.bg(hoverFill(t))).on_click((_e, cx) => {
   cx.stop_propagation();
   showPanelIssue(issue.issueId);
 }).child(statusIcon(t, issue.status, TAG_ICON)).child(`I-${issue.number}`);
@@ -4418,33 +7692,59 @@ var agentCard = (t, item, now, group, ui) => {
   return card(t, id, `Open agent ${name}`, s.address ? () => peekSession(s) : null, isLight(t) ? t.foreground : t.muted).on_mouse_down("right", (_e, cx) => {
     cx.stop_propagation();
     openAgentRowMenu(s);
-  }).ml(item.depth * DEPTH_INSET).text_color(t.muted).when(s.away === true, (el) => el.opacity(0.6)).gap(CARD_PART_GAP).child(h_flex5().gap(INLINE_GAP).items_center().when(item.under > 0, (el) => el.child(iconButton(t, id + "-fold", item.folded ? "chevron-right" : "chevron-down", item.folded ? "Show the agents under it" : "Hide the agents under it", (cx) => ui.toggleGroup(sessionKey(s.session), cx)))).child(agentIcon(s.session.harness)).child((s.address ? oneLine(s.session.title) : readableLine("agent-title", s.session.title, name)).flex_initial().min_w(0).text_size(BODY).font_medium().text_color(isBusy(shownStatus(s)) ? t.foreground : t.muted)).when(item.pinned, (el) => el.child(cardAttribute(t, "Pinned").flex_none())).when(item.role !== null, (el) => el.child(cardAttribute(t, item.role ?? "").flex_none())).child(div6().flex_1()).when(!s.away, (el) => el.child(statusText(t, shownStatus(s)))).child(div6().flex_none().text_size(META).text_color(t.dim).child(relativeTime(s.session.activeAt, now)))).when(why !== null, (el) => el.child(cardAttribute(t, why))).when(placed, (el) => el.child(h_flex5().gap(INLINE_GAP).items_center().when(item.folded, (row) => row.child(cardAttribute(t, under).flex_none())).when(item.folded && item.waiting > 0, (row) => row.child(div6().flex_none().text_size(META).text_color(t.blocked).child(waiting))).children(item.issues.slice(0, line.issues).map((issue) => issueTag(t, issue, name))).when(more > 0, (row) => row.child(cardAttribute(t, `+${more}`).flex_none())).when(line.branch, (row) => row.child(cardAttribute(t, branch))).when(!s.local, (row) => row.child(div6().flex_initial().min_w(0).truncate().when(line.branch, (el) => el.flex_none()).px(TAG_INSET_X).rounded(RADIUS_SMALL).bg(t.hover).text_size(META).child(machine)))));
+  }).ml(item.depth * DEPTH_INSET).text_color(t.muted).when(s.away === true, (el) => el.opacity(0.6)).gap(CARD_PART_GAP).child(h_flex12().gap(INLINE_GAP).items_center().child(agentIcon(s.session.harness)).child((s.address ? oneLine(s.session.title).id(`${id}-title`) : readableLine(`${id}-title`, s.session.title, name)).flex_initial().min_w(0).text_size(BODY).text_color(isBusy(shownStatus(s)) ? t.foreground : t.muted).tooltip(s.session.title)).when(item.under > 0, (el) => el.child(iconButton(t, id + "-fold", item.folded ? "chevron-right" : "chevron-down", item.folded ? "Show the agents under it" : "Hide the agents under it", (cx) => ui.toggleGroup(sessionKey(s.session), cx)).size(18))).when(item.pinned, (el) => el.child(cardAttribute(t, "Pinned").flex_none())).when(item.role !== null, (el) => el.child(cardAttribute(t, item.role ?? "").flex_none())).child(div14().flex_1()).when(!s.away, (el) => el.child(statusText(t, shownStatus(s)))).child(div14().flex_none().text_size(META).text_color(t.muted).child(relativeTime(s.session.activeAt, now)))).when(why !== null, (el) => el.child(div14().id(`${id}-failure`).min_w(0).truncate().text_size(META).text_color(t.muted).tooltip(why).child(why))).when(placed, (el) => el.child(h_flex12().gap(INLINE_GAP).items_center().when(item.folded, (row) => row.child(cardAttribute(t, under).flex_none())).when(item.folded && item.waiting > 0, (row) => row.child(div14().flex_none().text_size(META).text_color(t.blocked).child(waiting))).children(item.issues.slice(0, line.issues).map((issue) => issueTag(t, issue, name))).when(more > 0, (row) => row.child(cardAttribute(t, `+${more}`).flex_none())).when(line.branch, (row) => row.child(cardAttribute(t, branch).id(`${id}-branch`).tooltip(branch))).when(!s.local, (row) => row.child(div14().flex_initial().min_w(0).truncate().when(line.branch, (el) => el.flex_none()).px(TAG_INSET_X).rounded(MENU_ITEM_RADIUS).bg(t.hover).text_size(META).child(machine)))));
+};
+var earlierCard = (t, session, now, state, group, ui) => {
+  const id = `agent-${sessionKey(session)}`;
+  const place = group?.members.find((m) => m.environmentId === session.environmentId)?.label;
+  const title = session.title || session.sessionId;
+  const name = sessionName(session, place);
+  const local = session.environmentId === state.localEnvironmentId;
+  const machine = place ?? session.environmentId;
+  return card(t, id, `Open agent ${name}`, () => ui.openEarlier(session), isLight(t) ? t.foreground : t.muted).text_color(t.muted).gap(CARD_PART_GAP).child(h_flex12().gap(INLINE_GAP).items_center().child(agentIcon(session.harness)).child(oneLine(title).id(`${id}-title`).flex_initial().min_w(0).text_size(BODY).text_color(t.muted).tooltip(title)).child(div14().flex_1()).child(readable("status", "Ended").flex_none().text_size(META).text_color(t.unknown)).child(div14().flex_none().text_size(META).text_color(t.muted).child(relativeTime(lastSpoke(session), now)))).when(!local, (el) => el.child(h_flex12().gap(INLINE_GAP).items_center().child(div14().flex_initial().min_w(0).truncate().px(TAG_INSET_X).rounded(RADIUS_SMALL).bg(t.hover).text_size(META).child(machine))));
+};
+var earlierSection = (t, state, now, group, ui) => {
+  const open = ui.earlierShown > 0;
+  const shown = open ? ui.earlier.slice(0, ui.earlierShown) : [];
+  const more = open && ui.earlier.length > ui.earlierShown;
+  const heading = button("agents-earlier", `Earlier ${ui.earlier.length}`).w_full().h(HEADING_HEIGHT).px(CARD_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => ui.toggleEarlier(cx)).child(iconPlace(chevron(open).text_color(t.muted))).child(div14().text_size(META).font_medium().text_color(t.muted).child("Earlier")).child(div14().text_size(META).text_color(t.muted).child(String(ui.earlier.length)));
+  if (!open)
+    return heading;
+  return v_flex11().w_full().gap(CARD_STACK_GAP).child(heading).children(shown.map((session) => earlierCard(t, session, now, state, group, ui))).when(more, (el) => el.child(h_flex12().child(actionPill(t, "agents-more", "Show more", "Show more", false, false, (cx) => ui.moreEarlier(cx)))));
 };
 var agentsBody = (t, shown, state, now, ui) => {
   const group = shown?.group;
   const cards = ui.agents;
   const offline = projectOfflineEnvironments(group, state.environments);
-  return v_flex4().id("agents-list").role("list").flex_1().min_h(0).p(PANEL_INSET).gap(CARD_STACK_GAP).on_size_change((size, cx) => ui.resize(size.width, cx)).overflow_y_scrollbar().when(cards.length === 0, (el) => el.child(readable("agents-empty", group ? "Ask your agent to start others. They appear here." : "No vibest projects yet.").text_size(BODY).text_color(t.muted))).children(cards.map((item) => agentCard(t, item, now, group, ui))).children(offline.map((m) => div6().id(`offline-${m.environmentId}`).px(CARD_INSET_X).text_size(META).text_color(t.dim).truncate().child(offlineLine(state.environments, m))));
+  return v_flex11().id("agents-list").role("list").flex_1().min_h(0).px(PANEL_INSET).pb(PANEL_INSET).gap(CARD_STACK_GAP).overflow_y_scrollbar().when(cards.length === 0 && ui.earlier.length === 0, (el) => el.child(readable("agents-empty", group ? "Ask your agent to start others. They appear here." : "No vibest projects yet.").text_size(BODY).text_color(t.muted))).children(cards.map((item) => agentCard(t, item, now, group, ui))).when(ui.earlier.length > 0, (el) => el.child(earlierSection(t, state, now, group, ui))).children(offline.map((m) => div14().id(`offline-${m.environmentId}`).px(CARD_INSET_X).text_size(BODY).text_color(t.muted).truncate().child(offlineLine(state.environments, m))));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issues-panel.ts
-import { h_flex as h_flex6, Input as Input2, v_flex as v_flex6 } from "gpui-base";
-import { div as div8, svg as svg8 } from "gpui-kit";
-import { openOverlay as openOverlay4 } from "herdr";
+import { h_flex as h_flex14, Input as Input4, v_flex as v_flex15 } from "gpui-base";
+import { div as div18, svg as svg9 } from "gpui-kit";
+import { openOverlay as openOverlay5 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-chips.ts
-var startsOnPress = ({ issue, target }, away) => !target && !issue.sessions.length && !away && !isClosedIssue(issue.status);
 var namedChips = ({ issue, chips }) => withControlNames(chips, (chip) => controlName(chip.name, `for I-${issue.number}`)).map((chip) => chip.note ? { ...chip, controlName: `${chip.controlName}. ${chip.note}` } : chip);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-menu.ts
-import { Checkbox, Input, Popover, v_flex as v_flex5 } from "gpui-base";
-import { div as div7, svg as svg7 } from "gpui-kit";
-var menu = (t) => v_flex5().w(208).p(PANEL_INSET).rounded(RADIUS).border_1().border_color(t.border).shadow_md().bg(t.popover).text_color(t.foreground).text_size(BODY).on_mouse_down("left", (_, cx) => cx.stop_propagation());
-var item = (t, row) => row.h(32).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().hover((el) => el.bg(t.hover));
+import { Checkbox, Input as Input2, Popover as Popover2, v_flex as v_flex13 } from "gpui-base";
+import { div as div16, svg as svg7 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/menu.ts
+import { Popover, v_flex as v_flex12 } from "gpui-base";
+import { div as div15 } from "gpui-kit";
+var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size(BODY);
+var menuBox = (t, el) => menuSurface(t, el).rounded(CARD_RADIUS).border(1).border_color(t.border).shadow_md();
+var menuItem = (el) => el.h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(MENU_ITEM_RADIUS).items_center();
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-menu.ts
+var menu = (t) => menuBox(t, v_flex13().w(208)).text_color(t.foreground).on_mouse_down("left", (_, cx) => cx.stop_propagation());
+var item = (t, row) => menuItem(row).cursor_pointer().hover((el) => el.bg(t.hover));
 var statusMenu = (t, state, issue) => {
   const input = issue ? state.statusSearch : state.filterSearch;
   const query = input.value().toLowerCase().trim();
-  return menu(t).id("issue-status-menu").role("menu").child(Input.new(input).accessibility_label(issue ? controlName("Search statuses for", `I-${issue.number}`) : "Filter statuses").h(HEADING_HEIGHT).text_size(META).text_color(t.foreground)).children(ISSUE_ORDER.filter((s) => issueLabel(s).toLowerCase().includes(query)).map((status) => {
+  return menu(t).id("issue-status-menu").role("menu").child(Input2.new(input).accessibility_label(issue ? controlName("Search statuses for", `I-${issue.number}`) : "Filter statuses").h(HEADING_HEIGHT).text_size(BODY).text_color(t.foreground)).children(ISSUE_ORDER.filter((s) => issueLabel(s).toLowerCase().includes(query)).map((status) => {
     const selected = issue ? issue.status === status : state.statuses.has(status);
     const choice = Checkbox.new("issue-choice-" + status).h_flex().role(issue ? "menu_item_radio" : "menu_item_check_box").checked(selected).accessibility_label(controlName(issue ? `Set I-${issue.number} to` : "Filter by", issueLabel(status)));
     return item(t, choice).on_change((_, cx) => {
@@ -4456,15 +7756,16 @@ var statusMenu = (t, state, issue) => {
       } else {
         if (!state.statuses.delete(status))
           state.statuses.add(status);
+        state.searchFolds.clear();
         state.match = 0;
         state.reveal = true;
         cx.notify();
       }
-    }).child(statusIcon(t, status)).child(div7().flex_1().child(issueLabel(status))).child(div7().size(INLINE_ICON).rounded(3).when(!issue, (el) => el.border_1().border_color(t.border)).when(selected, (el) => el.child(svg7(icon("check")).size_full().text_color(t.foreground))));
+    }).child(iconPlace(statusIcon(t, status, INLINE_ICON))).child(div16().flex_1().child(issueLabel(status))).child(div16().size(INLINE_ICON).rounded(3).when(!issue, (el) => el.border_1().border_color(t.border)).when(selected, (el) => el.child(svg7(icon("check")).size_full().text_color(t.foreground))));
   }));
 };
 var trigger = (t, id, name, tip = name) => button(id, name).size(HIT_BOX).flex_none().items_center().justify_center().cursor_pointer().rounded(RADIUS).tooltip(tip).hover((el) => el.bg(hoverOnGround(t)));
-var popover = (id, state, trigger, content) => Popover.new(id).open(state.menu === id).on_open_change((open, cx) => {
+var popover = (id, state, trigger, content) => Popover2.new(id).open(state.menu === id).on_open_change((open, cx) => {
   if (open || state.menu === id)
     state.setMenu(open ? id : "", cx);
 }).trigger(trigger).when(state.menu === id, (el) => el.content(content()));
@@ -4475,9 +7776,10 @@ var clickPopover = (id, state, trigger, content) => {
   });
   return popover(id, state, toggle, content);
 };
-var statusFilter = (t, state) => clickPopover("filter-status", state, trigger(t, "issues-filter", "Filter by status").when(state.statuses.size > 0, (el) => el.bg(t.border)).child(svg7("mods/vibest-agents/filter.svg").size(CHROME_ICON).text_color(state.statuses.size ? t.accent : t.muted)), () => statusMenu(t, state)).anchor("top_right");
+var statusFilter = (t, state) => clickPopover("filter-status", state, trigger(t, "issues-filter", "Filter by status").when(state.statuses.size > 0, (el) => el.bg(t.border)).child(svg7(icon("filter")).size(CHROME_ICON).text_color(state.statuses.size ? t.accent : t.muted)), () => statusMenu(t, state)).anchor("top_right");
 var changeId = (issue) => "change-status-" + issue.issueId;
 var issueStatus = (t, state, issue) => clickPopover(changeId(issue), state, trigger(t, "issue-status-" + issue.issueId, controlName("Change status for", `I-${issue.number}`), "Change status: " + issueLabel(issue.status)).child(statusIcon(t, issue.status)), () => statusMenu(t, state, issue));
+var issueStatusBadge = (t, state, issue) => clickPopover(`page-${changeId(issue)}`, state, button("issue-page-status", controlName("Change status:", issueLabel(issue.status))).h(TAG_HEIGHT).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(MENU_ITEM_RADIUS).bg(t.hover).hover((el) => el.bg(hoverOnGround(t))).cursor_pointer().tooltip("Change status").child(statusIcon(t, issue.status, INLINE_ICON)).child(div16().text_size(META).font_medium().text_color(t.foreground).child(issueLabel(issue.status))).child(svg7(icon("chevron-down")).size(INLINE_ICON).flex_none().text_color(t.muted)), () => statusMenu(t, state, issue));
 var startAgent = ({ projectId, environmentId }, { issueId, number, title }) => {
   const { chosen } = panelProject();
   if (chosen)
@@ -4486,7 +7788,7 @@ var startAgent = ({ projectId, environmentId }, { issueId, number, title }) => {
 var issueMenu = (t, state, issue, row) => popover("actions-" + issue.issueId, state, row, () => menu(t).id("issue-actions").role("menu").child(item(t, button("issue-actions-status", "Status for", `I-${issue.number}`).role("menu_item")).on_click((_, cx) => {
   cx.stop_propagation();
   state.setMenu(changeId(issue), cx);
-}).child(statusIcon(t, issue.status)).child(div7().flex_1().child("Status")).child(svg7(icon("chevron-right")).size(INLINE_ICON))).child(item(t, button("issue-actions-rename", "Rename", `I-${issue.number}`).role("menu_item")).on_click((_, cx) => {
+}).child(statusIcon(t, issue.status)).child(div16().flex_1().child("Status")).child(svg7(icon("chevron-right")).size(INLINE_ICON))).child(item(t, button("issue-actions-rename", "Rename", `I-${issue.number}`).role("menu_item")).on_click((_, cx) => {
   cx.stop_propagation();
   state.startRename(issue, cx);
 }).child(svg7(icon("square-pen")).size(INLINE_ICON)).child("Rename")).child(item(t, button("issue-actions-start", "Start an agent on", `I-${issue.number}`).role("menu_item")).on_click((_, cx) => {
@@ -4495,19 +7797,114 @@ var issueMenu = (t, state, issue, row) => popover("actions-" + issue.issueId, st
   startAgent(state, issue);
 }).child(svg7(icon("terminal")).size(INLINE_ICON)).child("Start an agent"))).mouse_button("right");
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-page.ts
+import { h_flex as h_flex13, Input as Input3, v_flex as v_flex14 } from "gpui-base";
+import { div as div17, svg as svg8 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
+var PULL_ICONS = {
+  open: "pull-request",
+  draft: "pull-request-draft",
+  merged: "git-merge",
+  closed: "pull-request-closed"
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/issue-page.ts
+var LEAD_TILE = 18;
+var READ_MAX = 760;
+var AGE_MIN = 32;
+var place2 = (sign) => h_flex13().w(LEAD_TILE).h(BODY_LINE_PX).flex_none().items_center().justify_center().child(sign);
+var section = (t, one, more, rows) => {
+  if (rows.length === 0)
+    return null;
+  const plural = more !== null && rows.length > 1;
+  const label = plural ? more : one;
+  return v_flex14().w_full().child(h_flex13().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().child(div17().text_size(META).font_medium().text_color(t.muted).child(label)).when(plural, (el) => el.child(div17().text_size(META).text_color(t.muted).child(String(rows.length))))).children(rows);
+};
+var lineRow = (t, id, sign, words, below, tone, trailing, onClick) => {
+  const base = onClick !== null ? button(id, words).cursor_pointer().hover((el) => el.bg(t.hover)).on_click((_e, cx) => onClick(cx)) : h_flex13().id(id);
+  return base.w_full().px(CONTROL_INSET_X).py(INLINE_GAP_TIGHT).gap(INLINE_GAP).items_start().rounded(RADIUS).child(place2(sign)).child(v_flex14().flex_1().min_w(0).child(div17().w_full().whitespace_normal().text_size(BODY).line_height(BODY_LINE).text_color(tone).child(words)).when(below !== null && below !== "", (el) => el.child(div17().w_full().whitespace_normal().text_size(META).text_color(t.muted).child(below)))).when(trailing !== null, (el) => el.child(trailing));
+};
+var trailingState = (t, word, at, now) => h_flex13().flex_none().h(BODY_LINE_PX).items_center().gap(INLINE_GAP_TIGHT).when(word !== null, (el) => el.child(word)).when(at !== null, (el) => el.child(div17().min_w(AGE_MIN).text_right().text_size(META).text_color(t.muted).child(relativeTime(at, now))));
+var liveAgentRow = (t, s, now) => {
+  const status = shownStatus(s);
+  const label = statusLabel(status);
+  const why = failureOf(s.session);
+  const word = div17().flex_none().text_size(META).text_color(status === "idle" ? t.muted : t[STATUS_TONE[status]]).child(label);
+  return lineRow(t, `issue-agent-${sessionKey(s.session)}`, toolTile(harnessVisual(s.session.harness, []).icon, LEAD_TILE), s.session.title || s.session.sessionId, why, t.foreground, trailingState(t, word, s.session.activeAt, now), s.address !== null ? () => peekSession(s) : null);
+};
+var endedAgentRow = (t, agent, now) => {
+  const word = agent.activeAt !== null ? div17().flex_none().text_size(META).text_color(t.muted).child(agent.isArchived ? "Archived" : "Stopped") : null;
+  const sign = agent.harness ? toolTile(harnessVisual(agent.harness, []).icon, LEAD_TILE) : div17().size(6).rounded_full().bg(t.dim);
+  return lineRow(t, `issue-ended-${agent.environmentId}:${agent.sessionId}`, sign, agent.title || agent.sessionId, null, t.muted, trailingState(t, word, agent.activeAt, now), null);
+};
+var fileRow = (t, file, openArtifact) => {
+  const below = `artifacts/${file.path}`;
+  return lineRow(t, `issue-file-${file.path}`, fileGlyph(t, file.path), file.title, below, t.foreground, null, () => openArtifact(file.path));
+};
+var pullRow = (t, pull, pullMachine) => {
+  const state = pullStateOf(pull);
+  const iconName = state ? PULL_ICONS[state] : "pull-request";
+  const color = state ? pullColor(t, state) : t.muted;
+  const title = pull.known ? `${pull.known.title} #${pull.number}` : `Pull request #${pull.number}`;
+  const word = state ? div17().flex_none().text_size(META).text_color(color).child(PULL_LABELS[state]) : null;
+  return lineRow(t, `issue-pull-${pull.url}`, svg8(icon(iconName)).size(INLINE_ICON).flex_none().text_color(color), title, null, t.foreground, word, (cx) => {
+    if (pullMachine !== undefined)
+      showPanelPull(pull.url, pullMachine);
+    else
+      cx.open_url(pull.url);
+  });
+};
+var externalRow = (t, url) => lineRow(t, `issue-link-${url}`, svg8(icon("link")).size(INLINE_ICON).flex_none().text_color(t.muted), url, null, t.foreground, null, (cx) => cx.open_url(url));
+var barShell = (edge, t) => h_flex13().flex_none().w_full().min_h(TOOLBAR_HEIGHT).pl(edge?.kind === "back" ? 0 : CONTROL_INSET_X).flex_wrap().gap(INLINE_GAP).items_center().when(edge?.kind === "back", (el) => el.child(backButton(t, "issue-back", (cx) => edge.kind === "back" && edge.onBack(cx))));
+var toggleControl = (edge, t) => edge?.kind === "toggle" ? listToggleButton(t, "issues-toggle-list", edge.shown, (cx) => edge.onToggle(cx)) : null;
+var issuePageView = (t, ui) => {
+  const { issue, edge, state, parts, now } = ui;
+  const toggle = toggleControl(edge, t);
+  const scope = edge === null ? "kept" : "list";
+  if (issue === null) {
+    const top = barShell(edge, t).px(PANEL_INSET).child(div17().flex_1()).when(toggle !== null, (el) => el.child(toggle));
+    const note = ui.loadFailed ? ISSUES_NOT_LOADED : "Loading issue…";
+    return v_flex14().id(`${scope}-page-${ui.ref.issueId}`).size_full().min_h(0).child(top).child(paneText(t, note));
+  }
+  const editing = state.editing?.issueId === issue.issueId && state.editingOnPage;
+  const header = barShell(edge, t).child(issueStatusBadge(t, state, issue)).child(div17().flex_1().min_w(0).text_size(META).text_color(t.muted).child(`I-${issue.number}`)).child(h_flex13().flex_none().items_center().gap(INLINE_GAP).child(actionPill(t, "issue-page-start", "Start an agent", "Start an agent", false, state.away, () => startAgent(state, issue))).child(h_flex13().flex_none().items_center().gap(INLINE_GAP_TIGHT).child(iconButton(t, "issue-page-rename", "square-pen", "Rename", (cx) => state.startRename(issue, cx, true)).tooltip("Rename")).when(toggle !== null, (el) => el.child(toggle))));
+  const titleEl = editing ? div17().w_full().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).child(Input3.new(state.rename).accessibility_label(`Rename I-${issue.number}`).h(HEADING_HEIGHT + 4).text_size(TITLE).text_color(t.foreground)) : div17().w_full().whitespace_normal().text_size(TITLE).font_semibold().text_color(t.foreground).child(issue.title);
+  const when = `Changed ${relativeTime(issue.updatedAt, now)} · Made on ${fullDate(issue.createdAt)}`;
+  const head = v_flex14().w_full().px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).child(titleEl).child(div17().w_full().whitespace_normal().text_size(META).text_color(t.muted).child(when));
+  const agentRows = parts.agents.map((s) => liveAgentRow(t, s, now));
+  if (parts.ended.length > 0) {
+    const count = parts.ended.length;
+    const endedLabel = `${count} ended`;
+    agentRows.push(button(`issue-ended-toggle-${issue.issueId}`, endedLabel).w_full().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).text_size(BODY).text_color(t.muted).cursor_pointer().hover((el) => el.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => ui.toggleEnded(cx)).child(place2(chevron(ui.endedOpen).text_color(t.dim))).child(endedLabel));
+    if (ui.endedOpen) {
+      for (const ended of parts.ended)
+        agentRows.push(endedAgentRow(t, ended, now));
+    }
+  }
+  const sections = [
+    section(t, "Agents", null, agentRows),
+    section(t, "File", "Files", parts.files.map((file) => fileRow(t, file, ui.openArtifact))),
+    section(t, "Pull request", "Pull requests", parts.pulls.map((pull) => pullRow(t, pull, ui.pullMachine))),
+    section(t, "Link", "Links", parts.links.map((url) => externalRow(t, url)))
+  ].filter((each) => each !== null);
+  const body = v_flex14().w_full().max_w(READ_MAX).gap(SECTION_GAP * 2).pt(INLINE_GAP_TIGHT).pb(SECTION_GAP * 2).child(head).children(sections).when(sections.length === 0, (el) => el.child(readable("issue-page-empty", "No agent, file or pull request yet.").px(CONTROL_INSET_X).text_size(BODY).text_color(t.muted)));
+  return v_flex14().id(`${scope}-page-${issue.issueId}`).size_full().min_h(0).px(PANEL_INSET).pb(PANEL_INSET).child(header).child(v_flex14().id(`issue-page-${issue.issueId}`).flex_1().min_h(0).overflow_y_scrollbar().child(body));
+};
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/issues-panel.ts
 var highlighted = (t, text, active) => {
   if (!text.matches.length)
-    return div8().min_w(0).truncate().child(text.value);
+    return div18().min_w(0).truncate().child(text.value);
   const parts = [];
   let from = 0;
   for (const { start, end, index } of text.matches) {
     if (start > from)
-      parts.push(div8().min_w(0).truncate().child(text.value.slice(from, start)));
-    parts.push(div8().flex_none().bg(t.selection).when(index === active, (el) => el.bg(t.accent).text_color(t.accent_foreground)).child(text.value.slice(start, end)));
+      parts.push(div18().min_w(0).truncate().child(text.value.slice(from, start)));
+    parts.push(div18().flex_none().bg(t.selection).when(index === active, (el) => el.bg(t.accent).text_color(t.accent_foreground)).child(text.value.slice(start, end)));
     from = end;
   }
-  return h_flex6().min_w(0).overflow_hidden().children(parts).child(div8().min_w(0).truncate().child(text.value.slice(from)));
+  return h_flex14().min_w(0).overflow_hidden().children(parts).child(div18().min_w(0).truncate().child(text.value.slice(from)));
 };
 var open = (target, ui, cx) => {
   switch (target.type) {
@@ -4526,113 +7923,168 @@ var open = (target, ui, cx) => {
 };
 var chip = (t, id, { label, target, note, controlName: name }, ui) => {
   const enabled = note !== undefined || target.type !== "session" || target.session?.address != null;
-  const mark = target.type === "session" ? div8().size(6).rounded_full().flex_none().bg(target.session ? t[STATUS_TONE[shownStatus(target.session)]] : t.dim) : svg8(target.type === "pr" ? "mods/vibest-agents/pull-request.svg" : icon("file-text")).size(INLINE_ICON).flex_none();
+  const mark = target.type === "session" ? div18().size(6).rounded_full().flex_none().bg(target.session ? t[STATUS_TONE[shownStatus(target.session)]] : t.dim) : svg9(icon(target.type === "pr" ? "pull-request" : "file-text")).size(INLINE_ICON).flex_none();
   const link = button(id, name).disabled(!enabled).h(HIT_BOX).px(TAG_INSET_X).gap(INLINE_GAP_TIGHT).items_center().min_w(0).max_w_full().rounded_full().border_1().border_color(t.border).text_size(META).text_color(t.muted).tooltip(note ? label.value + " · " + note : label.value).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(hoverOnGround(t)).text_color(t.foreground))).child(mark).child(highlighted(t, label, ui.issues.match));
   return link.on_click((_, cx) => {
     cx.stop_propagation();
     open(target, ui, cx);
   });
 };
-var issueCard = (t, row, ui) => {
-  const { issue, title, subtitle, chips, target } = row;
+var issueCard = (t, row, ui, board, selectedIssueId) => {
+  const { issue, title, subtitle, chips } = row;
   const state = ui.issues;
-  const board = ui.issueFilter.view === "board";
   const closed = isClosedIssue(issue.status);
-  const editing = state.editing?.issueId === issue.issueId;
+  const editing = state.editing?.issueId === issue.issueId && !state.editingOnPage;
   const pointed = board ? hoverOnGround(t) : t.hover;
+  const selected = selectedIssueId === issue.issueId;
   const issueName = `I-${issue.number}`;
   const name = controlName(issueName, issue.title);
-  const start = startsOnPress(row, state.away) ? () => startAgent(state, issue) : undefined;
-  const press = editing ? undefined : target ? (cx) => open(target, ui, cx) : start;
-  const label = v_flex6().flex_1().min_w(0).justify_center().text_size(BODY).when(closed, (el) => el.text_color(t.muted)).child((press ? div8() : button("title", name).role("label").tab_stop(false)).when(closed, (el) => el.line_through()).child(highlighted(t, title, state.match))).when(!!subtitle, (el) => el.child(readableLine("subtitle", subtitle).text_size(META).text_color(t.muted)));
-  const links = h_flex6().min_w(0).flex_wrap().gap(INLINE_GAP_TIGHT).when(!board, (el) => el.max_w_3_5().justify_end()).children(namedChips(row).map((link, i) => chip(t, "issue-chip-" + issue.issueId + "-" + i, link, ui)));
-  const body = h_flex6().items_center().gap(INLINE_GAP_TIGHT).child(issueStatus(t, state, issue)).child(editing ? div8().flex_1().min_w(0).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(Input2.new(state.rename).accessibility_label(controlName("Rename", issueName)).h(HEADING_HEIGHT).text_size(BODY).text_color(t.foreground)) : label).when(!editing && !board && chips.length > 0, (el) => el.child(links));
+  const label = v_flex15().flex_1().min_w(0).justify_center().text_size(BODY).when(closed, (el) => el.text_color(t.muted)).child(div18().when(closed, (el) => el.line_through()).child(highlighted(t, title, state.match))).when(!!subtitle, (el) => el.child(readableLine("subtitle", subtitle).text_size(META).text_color(t.muted)));
+  const links = h_flex14().min_w(0).flex_wrap().gap(INLINE_GAP_TIGHT).when(!board, (el) => el.max_w_3_5().justify_end()).children(namedChips(row).map((link, i) => chip(t, "issue-chip-" + issue.issueId + "-" + i, link, ui)));
+  const body = h_flex14().items_center().gap(INLINE_GAP_TIGHT).child(issueStatus(t, state, issue)).child(editing ? div18().flex_1().min_w(0).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(Input4.new(state.rename).accessibility_label(controlName("Rename", issueName)).h(HEADING_HEIGHT).text_size(BODY).text_color(t.foreground)) : label).when(!editing && !board && selectedIssueId === null && chips.length > 0, (el) => el.child(links));
   const id = "issue-" + issue.issueId;
-  const rowControl = press ? button(id, name).flex_col().items_stretch().cursor_pointer().on_click((_, cx) => press(cx)) : v_flex6().id(id).role("group");
-  const card = rowControl.w_full().min_w(0).flex_none().justify_center().min_h(subtitle ? 58 : 42).gap(INLINE_GAP_TIGHT).px(CONTROL_INSET_X).py(CARD_INSET_Y).rounded(RADIUS).text_color(t.foreground).when(board, (el) => el.bg(t.background).border_1().border_color(t.border)).when(state.marked === issue.issueId, (el) => el.bg(pointed)).hover((el) => el.bg(pointed)).tooltip("I-" + issue.number + " · " + issue.title + " · " + relativeTime(issue.updatedAt, ui.now)).child(body).when(board && !editing && chips.length > 0, (el) => el.child(links));
+  const rowControl = editing ? v_flex15().id(id).role("group") : button(id, name).selected(selected).flex_col().items_stretch().cursor_pointer().on_click((event, cx) => {
+    ui.openListIssue(issue, event.click_count === 2);
+    cx.notify();
+  });
+  const card = rowControl.w_full().min_w(0).flex_none().justify_center().min_h(subtitle ? 58 : 42).gap(2).px(CONTROL_INSET_X).py(board ? CARD_INSET_X : INLINE_GAP_TIGHT).rounded(RADIUS).text_color(t.foreground).when(board, (el) => el.bg(t.background).border_1().border_color(t.border)).when(selected, (el) => el.bg(hoverFill(t))).when(!selected && state.marked === issue.issueId, (el) => el.bg(pointed)).hover((el) => el.bg(selected ? hoverFill(t) : pointed)).tooltip("I-" + issue.number + " · " + issue.title + " · " + relativeTime(issue.updatedAt, ui.now)).child(body).when(board && !editing && chips.length > 0, (el) => el.child(links));
   return issueMenu(t, state, issue, card);
 };
-var heading = (t, g, ui) => {
-  const board = ui.issueFilter.view === "board";
-  return button("issues-" + g.key, "Toggle", issueLabel(g.status)).flex_none().h(CARD_ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).when(!board || g.folded, (el) => el.bg(t.hover)).text_size(SECTION).hover((s) => s.bg(hoverFill(t))).cursor_pointer().on_click((_, cx) => ui.toggleGroup(g.key, cx)).when(!board, (el) => el.child(chevron(!g.folded).text_color(t.dim))).child(statusIcon(t, g.status)).child(div8().font_semibold().text_color(t.foreground).child(issueLabel(g.status))).child(readable("count", String(g.count)).text_size(META).text_color(t.dim)).when(board && !g.folded, (el) => el.child(div8().flex_1()).child(svg8("mods/vibest-agents/eye.svg").size(CHROME_ICON).text_color(t.muted)));
-};
-var list = (t, groups, ui, active) => {
+var heading = (t, g, ui, board) => button("issues-" + g.key, "Toggle", issueLabel(g.status)).flex_none().h(HEADING_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).hover((s) => s.bg(hoverFill(t))).cursor_pointer().on_click((_, cx) => ui.toggleGroup(g.key, cx)).when(!board, (el) => el.child(iconPlace(chevron(!g.folded).text_color(t.dim)))).child(iconPlace(statusIcon(t, g.status, INLINE_ICON))).child(countedLabel(t, issueLabel(g.status), String(g.count))).when(board && !g.folded, (el) => el.child(div18().flex_1()).child(svg9(icon("eye")).size(INLINE_ICON).text_color(t.muted)));
+var list = (t, groups, ui, selectedIssueId, active) => {
   const children = [];
   for (const g of groups) {
-    children.push(heading(t, g, ui));
+    children.push(heading(t, g, ui, false));
     if (g.folded)
       continue;
     for (const row of g.rows) {
       if (active === row.issue.issueId)
         ui.issues.scroll.scroll_to_item(children.length);
-      children.push(issueCard(t, row, ui));
+      children.push(issueCard(t, row, ui, false, selectedIssueId));
     }
   }
-  return v_flex6().id("issues-list").role("list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().track_scroll(ui.issues.scroll).children(children);
+  return v_flex15().id("issues-list").role("list").flex_1().min_h(0).gap(2).overflow_y_scrollbar().track_scroll(ui.issues.scroll).children(children);
 };
 var board = (t, groups, ui, active) => {
   const folded = groups.filter((g) => g.folded);
   const visible = groups.filter((g) => !g.folded);
-  return h_flex6().id("issues-board").role("group").flex_1().min_h(0).min_w(0).overflow_scrollbar().track_scroll(ui.issues.scroll).gap(SECTION_GAP).items_start().children(visible.map((g, index) => {
+  return h_flex14().id("issues-board").role("group").flex_1().min_h(0).min_w(0).overflow_scrollbar().track_scroll(ui.issues.scroll).gap(SECTION_GAP).items_start().children(visible.map((g, index) => {
     const scroll = ui.issues.columns.get(g.status);
     const at = g.rows.findIndex((r) => r.issue.issueId === active);
     if (at >= 0) {
       ui.issues.scroll.scroll_to_item(index);
       scroll.scroll_to_item(at);
     }
-    return v_flex6().w(COLUMN_WIDTH + 48).flex_none().max_h_full().p(CARD_STACK_GAP).rounded(RADIUS).bg(t.hover).child(heading(t, g, ui)).child(v_flex6().id("issues-cards-" + g.status).min_h(0).gap(CARD_STACK_GAP).overflow_y_scrollbar().track_scroll(scroll).children(g.rows.map((r) => issueCard(t, r, ui))));
-  })).when(folded.length > 0, (el) => el.child(v_flex6().w(COLUMN_WIDTH).flex_none().gap(CARD_STACK_GAP).children(folded.map((g) => heading(t, g, ui)))));
+    return v_flex15().w(COLUMN_WIDTH + 48).flex_none().max_h_full().p(CARD_STACK_GAP).rounded(CARD_RADIUS).bg(t.hover).child(heading(t, g, ui, true)).child(v_flex15().id("issues-cards-" + g.status).min_h(0).gap(CARD_STACK_GAP).overflow_y_scrollbar().track_scroll(scroll).children(g.rows.map((r) => issueCard(t, r, ui, true, null))));
+  })).when(folded.length > 0, (el) => el.child(v_flex15().w(COLUMN_WIDTH).flex_none().gap(CARD_STACK_GAP).children(folded.map((g) => heading(t, g, ui, true)))));
 };
 var newIssue = ({ issues: { projectId, environmentId } }) => {
-  openOverlay4({
+  openOverlay5({
     mod: "vibest-new-issue",
     kind: "dialog",
     width: 360,
-    height: 104,
+    height: 112,
     props: { projectId, environmentId }
   });
 };
-var toolbar = (t, ui) => {
+var toolbar = (t, ui, allowBoardToggle) => {
   const state = ui.issues;
-  return h_flex6().flex_none().h(CARD_ROW_HEIGHT).gap(INLINE_GAP_TIGHT).items_center().child(h_flex6().flex_1().max_w(320).min_w(0).h(HEADING_HEIGHT).px(PANEL_INSET).items_center().gap(INLINE_GAP_TIGHT).rounded(RADIUS).border_1().border_color(t.border).text_size(META).text_color(t.muted).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(button("issues-search", "Search issues").size(INLINE_ICON).flex_none().on_click(() => state.search.focus()).child(svg8(icon("search")).size(INLINE_ICON))).child(Input2.new(state.search).accessibility_label("Search issues").flex_1().min_w(0).h_full().text_size(BODY).text_color(t.foreground)).when(state.search.value() !== "", (el) => el.child(readable("match-count", state.count ? state.match + 1 + " of " + state.count : "0 of 0").flex_none()).child(iconButton(t, "issues-clear", "x", "Clear issue search", (cx) => {
+  return h_flex14().flex_none().h(CARD_ROW_HEIGHT).gap(INLINE_GAP_TIGHT).items_center().child(h_flex14().flex_1().max_w(320).min_w(0).h(32).px(12).items_center().gap(INLINE_GAP_TIGHT).rounded(CARD_RADIUS).border_1().border_color(t.border).text_size(META).text_color(t.muted).on_mouse_down("left", (_, cx) => cx.stop_propagation()).child(button("issues-search", "Search issues").size(INLINE_ICON).flex_none().on_click(() => state.search.focus()).child(svg9(icon("search")).size(INLINE_ICON))).child(Input4.new(state.search).accessibility_label("Search issues").flex_1().min_w(0).h_full().text_size(BODY).text_color(t.foreground)).when(state.search.value() !== "", (el) => el.child(readable("match-count", state.count ? state.match + 1 + " of " + state.count : "0 of 0").flex_none()).child(iconButton(t, "issues-clear", "x", "Clear issue search", (cx) => {
     state.search.set_value("");
     state.search.focus();
     cx.notify();
-  })))).child(div8().flex_grow(1)).child(statusFilter(t, state)).child(iconButton(t, "issues-view", ui.issueFilter.view === "board" ? "mods/vibest-agents/view-list.svg" : "mods/vibest-agents/view-board.svg", ui.issueFilter.view === "board" ? "Show issue list" : "Show issue board", (cx) => ui.toggleIssuesView(cx))).child(iconButton(t, "issues-new", "plus", "New issue", () => newIssue(ui)));
+  })))).child(div18().flex_grow(1)).child(statusFilter(t, state)).when(allowBoardToggle, (el) => el.child(iconButton(t, "issues-view", ui.issueFilter.view === "board" ? "view-list" : "view-board", ui.issueFilter.view === "board" ? "Show issue list" : "Show issue board", (cx) => ui.toggleIssuesView(cx)))).child(iconButton(t, "issues-new", "plus", "New issue", () => newIssue(ui)));
 };
-var issuesBody = (t, group, member, bundle, ui) => {
-  if (!group || !member)
-    return noProject(t);
+var issueDetailBody = (t, ref, bundle, ui, edge) => {
+  const issue = bundle?.issues.find((each) => each.issueId === ref.issueId) ?? null;
+  const state = ui.issues;
+  const parts = issue ? issueParts(issue, {
+    live: state.details.live,
+    past: state.details.past,
+    headings: state.details.headings,
+    pulls: ui.ready.knownPulls
+  }) : { agents: [], ended: [], files: [], pulls: [], links: [] };
+  return issuePageView(t, {
+    ref,
+    issue,
+    loading: bundle?.loading ?? true,
+    loadFailed: bundle?.loadFailed ?? false,
+    state,
+    parts,
+    edge,
+    endedOpen: state.endedOpen.has(ref.issueId),
+    pullMachine: state.pullMachine,
+    now: ui.now,
+    toggleEnded: (cx) => {
+      if (!state.endedOpen.delete(ref.issueId))
+        state.endedOpen.add(ref.issueId);
+      cx.notify();
+    },
+    openArtifact: ui.openArtifact
+  });
+};
+var issuesListPane = (t, bundle, ui, forcedList, selectedIssueId) => {
   const state = ui.issues;
   const issues = bundle?.issues ?? [];
-  const { groups, hits } = issueResults(issues, state.details, ui.issueFilter);
+  const filter = forcedList ? { ...ui.issueFilter, view: "list" } : ui.issueFilter;
+  const { groups, hits } = issueResults(issues, state.details, filter);
   state.count = hits.length;
   if (state.match >= state.count)
     state.match = 0;
   const active = state.reveal ? state.marked ?? hits[state.match]?.issueId : undefined;
   state.reveal = false;
-  const body = v_flex6().flex_1().min_h(0).p(PANEL_INSET).gap(CARD_STACK_GAP).text_size(BODY).text_color(t.muted).when(!!bundle?.loadFailed, (el) => el.child(readable("load-error", ISSUES_NOT_LOADED).text_size(META)));
+  const body = v_flex15().flex_1().min_h(0).size_full().px(PANEL_INSET).pb(PANEL_INSET).gap(CARD_STACK_GAP).text_size(BODY).text_color(t.muted).when(!!bundle?.loadFailed, (el) => el.child(readable("load-error", ISSUES_NOT_LOADED).text_size(BODY)));
   if (!issues.length) {
     if (bundle?.loadFailed)
       return body;
     if (!bundle?.loadedAt)
       return body.child(readable("loading", "Loading issues…"));
-    return body.items_center().justify_center().child(readable("empty", "Nothing to track yet").font_semibold().text_color(t.foreground)).child(readable("empty-help", "Ask your agent to create an issue and track its progress here.").px(CARD_INSET_X).text_center()).child(actionPill(t, "issues-new", "New issue", "New issue", true, false, () => newIssue(ui)));
+    return body.items_center().justify_center().child(readable("empty", "Nothing to track yet").text_size(TITLE).font_semibold().text_color(t.foreground)).child(readable("empty-help", "Ask your agent to create an issue and track its progress here.").px(CARD_INSET_X).text_center()).child(actionPill(t, "issues-new", "New issue", "New issue", true, false, () => newIssue(ui)));
   }
-  body.child(toolbar(t, ui));
+  body.child(toolbar(t, ui, !forcedList));
   if (!groups.some((g) => g.count))
-    return body.child(readable("no-hits", "No matching issues"));
-  return body.child(ui.issueFilter.view === "board" ? board(t, groups, ui, active) : list(t, groups, ui, active));
+    return body.child(readable("no-hits", "No matching issues").px(CONTROL_INSET_X));
+  return body.child(!forcedList && filter.view === "board" ? board(t, groups, ui, active) : list(t, groups, ui, selectedIssueId, active));
+};
+var issuesBody = (t, group, member, bundle, ui) => {
+  if (!group || !member)
+    return noProject(t);
+  const openRef = ui.openIssue;
+  if (openRef === null)
+    return issuesListPane(t, bundle, ui, false, null);
+  if (isNarrowList(ui.width)) {
+    return issueDetailBody(t, openRef, bundle, ui, {
+      kind: "back",
+      onBack: (cx) => {
+        listBackPanel("issues");
+        cx.notify();
+      }
+    });
+  }
+  const shown = ui.issuesListShown;
+  const detail = issueDetailBody(t, openRef, bundle, ui, {
+    kind: "toggle",
+    shown,
+    onToggle: (cx) => {
+      toggleListPanel("issues");
+      cx.notify();
+    }
+  });
+  const side = shown ? issuesListPane(t, bundle, ui, true, openRef.issueId) : null;
+  return besideLayout("issues-beside", detail, side, ui.width, ui.issues.listWidth, (width, cx) => {
+    ui.issues.listWidth = width;
+    cx.notify();
+  });
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/notes-panel.ts
-import { v_flex as v_flex7 } from "gpui-base";
+import { v_flex as v_flex16 } from "gpui-base";
 var LOAD_FAILED = "Couldn't load notes";
 var notesBody = (t, member, bundle) => {
   if (!member)
     return noProject(t);
   if (bundle?.notes) {
-    return v_flex7().flex_1().min_h(0).when(bundle.loadFailed, (el) => el.child(readable("notes-failed", LOAD_FAILED).px(PANEL_INSET).pt(PANEL_INSET).text_size(META).text_color(t.dim))).child(button("notes", bundle.notes).role("label").tab_stop(false).size_full().child(markdownView(`notes-${bundle.memberKey}`, bundle.notes, t.foreground, BODY)));
+    return v_flex16().flex_1().min_h(0).when(bundle.loadFailed, (el) => el.child(readable("notes-failed", LOAD_FAILED).px(PANEL_INSET).text_size(BODY).text_color(t.muted))).child(button("notes", bundle.notes).role("label").tab_stop(false).size_full().child(markdownView(`notes-${bundle.memberKey}`, bundle.notes, t.foreground, BODY, 10)));
   }
   if (bundle?.loadFailed)
     return paneText(t, LOAD_FAILED);
@@ -4644,74 +8096,211 @@ var notesBody = (t, member, bundle) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/overview-panel.ts
-import { h_flex as h_flex7, v_flex as v_flex8 } from "gpui-base";
-import { div as div9, svg as svg9 } from "gpui-kit";
-var focusCard = (t, item, environmentId, disconnected) => {
-  const agent = item.session;
-  const title = item.kind === "session" && agent && failureLine(agent) === null ? harnessTitle(agent.session.title, harnessVisual(agent.session.harness, [])) : item.title;
-  const target = item.kind === "issue" ? "issues" : focusCardTarget(item);
-  const unanswerable = disconnected && item.kind === "attention";
-  const detail = [unanswerable ? "disconnected" : "", item.detail].filter((part) => part !== "").join(" · ");
-  const open = item.kind === "attention" ? () => showAttention({ environmentId, attentionId: item.id }) : target === null ? null : () => {
-    if (target === "issues")
-      showPanelIssue(item.id);
+import { h_flex as h_flex17, v_flex as v_flex18 } from "gpui-base";
+import { div as div21, svg as svg11 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/ready-panel.ts
+import { h_flex as h_flex16, v_flex as v_flex17 } from "gpui-base";
+import { div as div20, svg as svg10 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/changed-file.ts
+import { h_flex as h_flex15 } from "gpui-base";
+import { div as div19 } from "gpui-kit";
+var lineCounts2 = (t, el, add, del) => el.when(add > 0, (row) => row.child(div19().flex_none().text_size(META).text_color(t.done).child(`+${add}`))).when(del > 0, (row) => row.child(div19().flex_none().text_size(META).text_color(t.ansi1).child(`−${del}`)));
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/ready-panel.ts
+var LEAD_TILE2 = 18;
+var many = (count, singular) => count === 1 ? `1 ${singular}` : `${count} ${singular}s`;
+var part2 = (t, id, label) => button(id, label).h(HIT_BOX).px(6).rounded(MENU_ITEM_RADIUS).gap(INLINE_GAP_TIGHT).items_center().text_size(META).text_color(t.muted).cursor_pointer().hover((el) => el.bg(hoverFill(t)).text_color(t.foreground));
+var pullMark = (t, pull) => {
+  const state = pullStateOf(pull);
+  const name = state ? PULL_ICONS[state] : "pull-request";
+  const color = state ? pullColor(t, state) : t.muted;
+  return svg10(icon(name)).size(INLINE_ICON).flex_none().text_color(color);
+};
+var changesPart = (t, id, session, totals, ui) => {
+  const label = many(totals.files, "file");
+  return lineCounts2(t, part2(t, id, label).on_click((_e, cx) => {
+    cx.stop_propagation();
+    ui.openChanges(session);
+  }).child(label), totals.add, totals.del);
+};
+var pullPart = (t, id, pull, pullMachine) => {
+  const state = pullStateOf(pull);
+  const label = state ? `#${pull.number} ${PULL_LABELS[state]}` : `#${pull.number}`;
+  const title = pull.known?.title ?? pull.url;
+  return part2(t, id, label).tooltip(title).on_click((_e, cx) => {
+    cx.stop_propagation();
+    if (pullMachine !== undefined)
+      showPanelPull(pull.url, pullMachine);
     else
-      peekSession(target);
-  };
-  const name = item.session && item.kind !== "issue" ? controlName(item.kind === "attention" ? item.title + " for" : "Open session", sessionName(item.session.session)) : item.title;
-  return card(t, `focus-${item.id}`, name, open).gap(CARD_PART_GAP).child((open === null || item.kind === "session" ? readable("title", title) : div9().child(title)).text_size(BODY).text_color(unanswerable ? t.dim : t.foreground)).when(detail !== "", (el) => el.child(div9().truncate().text_size(META).text_color(t.dim).child(detail)));
+      cx.open_url(pull.url);
+  }).child(pullMark(t, pull)).child(label);
 };
-var focusSection = (t, title, color, items, environmentId, disconnected) => v_flex8().flex_none().gap(CARD_STACK_GAP).child(sectionLabel(title, color)).children(items.map((item) => focusCard(t, item, environmentId, disconnected)));
-var jump = (t, tab, label) => button(`overview-${tab}`, "Show", label).h(ROW_HEIGHT).items_center().text_size(META).text_color(t.dim).hover((el) => el.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab(tab)).child(label);
-var elsewhere = (t, working, openIssues) => h_flex7().flex_none().px(CARD_INSET_X).gap(INLINE_GAP).items_center().when(working > 0, (el) => el.child(jump(t, "agents", `${working} working`))).when(working > 0 && openIssues > 0, (el) => el.child(div9().text_size(META).text_color(t.dim).child("·"))).when(openIssues > 0, (el) => el.child(jump(t, "issues", openIssues === 1 ? "1 open issue" : `${openIssues} open issues`)));
+var docPart = (t, id, doc, ui) => {
+  const name = fileName(doc.path);
+  return part2(t, id, name).tooltip(doc.path).on_click((_e, cx) => {
+    cx.stop_propagation();
+    ui.openArtifact(doc.path);
+  }).child(fileGlyph(t, doc.path)).child(name);
+};
+var issuePart = (t, id, issue, withIcon, ui) => {
+  const name = `I-${issue.number}`;
+  return part2(t, id, name).tooltip(issue.title).on_click((_e, cx) => {
+    cx.stop_propagation();
+    ui.openIssue(issue);
+  }).when(withIcon, (el) => el.child(statusIcon(t, issue.status, INLINE_ICON))).child(name);
+};
+var childRow = (t, child, ui) => {
+  const s = child.session;
+  const key = sessionKey(s.session);
+  const totals = ui.hasChanges(s) ? ui.workOf(s)?.totals : undefined;
+  const files = totals && totals.files > 0 ? totals : null;
+  const label = s.session.title || "Agent";
+  const base = s.address !== null ? button(`ready-kid-${key}`, label).cursor_pointer().on_click((_e, cx) => {
+    cx.stop_propagation();
+    peekSession(s);
+  }) : h_flex16().id(`ready-kid-${key}`);
+  return base.w_full().h(HEADING_HEIGHT).px(6).rounded(MENU_ITEM_RADIUS).gap(INLINE_GAP).items_center().hover((el) => el.bg(hoverFill(t))).child(toolTile(harnessVisual(s.session.harness, []).icon, CHROME_ICON)).child(div20().when(child.reply === null, (el) => el.flex_1()).min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(label)).when(child.reply !== null, (el) => el.child(div20().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child(child.reply))).when(files !== null, (el) => el.child(lineCounts2(t, h_flex16().flex_none().items_center().gap(INLINE_GAP_TIGHT).child(div20().text_size(META).text_color(t.muted).child(many(files.files, "file"))), files.add, files.del)));
+};
+var agentRow = (t, agent, ui) => {
+  const s = agent.session;
+  const key = sessionKey(s.session);
+  const group = [s, ...agent.children.map((child) => child.session)];
+  const title = s.session.title || "Agent";
+  const age = relativeTime(s.session.activeAt, ui.now);
+  const lead = h_flex16().w(LEAD_TILE2).h(BODY_LINE_PX).flex_none().items_center().justify_center().child(toolTile(harnessVisual(s.session.harness, []).icon, LEAD_TILE2));
+  const head = h_flex16().w_full().h(BODY_LINE_PX).items_center().gap(6).child(div20().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(title)).child(div20().flex_none().text_size(META).text_color(t.muted).child(age));
+  const wordsBox = s.address !== null ? button(`ready-open-${key}`, title).flex_col().items_stretch().cursor_pointer().on_click((_e, cx) => {
+    ui.dismiss(group, cx);
+    peekSession(s);
+  }) : v_flex17().id(`ready-open-${key}`);
+  const words = wordsBox.w_full().pl(6).pr(HIT_BOX + INLINE_GAP).rounded(MENU_ITEM_RADIUS).child(head).when(agent.reply !== null, (el) => el.child(div20().w_full().whitespace_normal().text_size(BODY).line_height(BODY_LINE).text_color(t.foreground).child(agent.reply)));
+  const work = ui.workOf(s);
+  const parts = [];
+  if (ui.hasChanges(s) && work && work.totals.files > 0) {
+    parts.push(changesPart(t, `ready-changes-${key}`, s, work.totals, ui));
+  }
+  const pull = agentPull(s.branch, work?.branch, work?.base, agent.issues, ui.knownPulls);
+  if (pull !== null)
+    parts.push(pullPart(t, `ready-pull-${key}`, pull, ui.pullMachine));
+  for (const doc of agent.documents) {
+    parts.push(docPart(t, `ready-doc-${key}-${doc.path}`, doc, ui));
+  }
+  for (const issue of agent.issues) {
+    parts.push(issuePart(t, `ready-issue-${key}-${issue.issueId}`, issue, true, ui));
+  }
+  const isOpen = ui.unfolded.has(key);
+  if (agent.children.length > 0) {
+    const label = many(agent.children.length, "agent");
+    parts.push(part2(t, `ready-agents-${key}`, label).on_click((_e, cx) => {
+      cx.stop_propagation();
+      ui.toggleHelpers(key, cx);
+    }).child(chevron(isOpen).text_color(t.muted)).child(label));
+  }
+  const body = v_flex17().flex_1().min_w(0).child(words).when(parts.length > 0, (el) => el.child(h_flex16().w_full().flex_wrap().gap(INLINE_GAP_TIGHT).pt(INLINE_GAP_TIGHT).children(parts))).when(isOpen && agent.children.length > 0, (el) => el.child(v_flex17().id(`ready-kids-${key}`).w_full().pt(2).children(agent.children.map((child) => childRow(t, child, ui)))));
+  return h_flex16().id(`ready-agent-${key}`).relative().w_full().items_start().gap(2).p(INLINE_GAP).rounded(RADIUS).hover((el) => el.bg(t.hover)).on_hover((over, cx) => ui.hover(over ? key : ui.hovered === key ? null : ui.hovered, cx)).child(lead).child(body).when(ui.hovered === key, (el) => el.child(div20().absolute().top(CARD_PART_GAP).right(6).child(iconButton(t, `ready-seen-${key}`, "check", "Mark as seen", (cx) => ui.dismiss(group, cx)).tooltip("Mark as seen"))));
+};
+var issueRow2 = (t, issue, ui) => {
+  const title = issue.title || `I-${issue.number}`;
+  const lead = h_flex16().w(LEAD_TILE2).h(BODY_LINE_PX).flex_none().items_center().justify_center().child(statusIcon(t, issue.status, CHROME_ICON));
+  const parts = [
+    issuePart(t, `ready-issue-number-${issue.issueId}`, issue, false, ui),
+    ...issuePulls(issue, ui.knownPulls).map((pull) => pullPart(t, `ready-issue-pull-${issue.issueId}-${pull.number}`, pull, ui.pullMachine))
+  ];
+  const body = v_flex17().flex_1().min_w(0).child(button(`ready-issue-open-${issue.issueId}`, title).flex_col().items_stretch().w_full().pl(6).rounded(MENU_ITEM_RADIUS).cursor_pointer().on_click(() => ui.openIssue(issue)).child(div20().w_full().whitespace_normal().text_size(BODY).line_height(BODY_LINE).text_color(t.foreground).child(title))).child(h_flex16().w_full().flex_wrap().gap(INLINE_GAP_TIGHT).pt(INLINE_GAP_TIGHT).children(parts));
+  return h_flex16().id(`ready-issue-row-${issue.issueId}`).w_full().items_start().gap(2).p(INLINE_GAP).rounded(RADIUS).hover((el) => el.bg(t.hover)).child(lead).child(body);
+};
+var readySection = (t, ui) => {
+  const { agents, issues } = ui.ready;
+  if (agents.length === 0 && issues.length === 0)
+    return null;
+  return v_flex17().id("overview-to-review").flex_none().w_full().gap(CARD_STACK_GAP).child(sectionLabel("Ready to review", t.done)).children(agents.map((agent) => agentRow(t, agent, ui))).children(issues.map((issue) => issueRow2(t, issue, ui)));
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-agents/overview-panel.ts
+var jump = (t, tab, label) => button(`overview-${tab}`, "Show", label).h(HEADING_HEIGHT).items_center().text_size(BODY).text_color(t.muted).hover((el) => el.text_color(t.foreground)).cursor_pointer().on_click(() => showPanelTab(tab)).child(label);
+var elsewhere = (t, working, openIssues) => h_flex17().flex_none().px(CARD_INSET_X).gap(INLINE_GAP).items_center().when(working > 0, (el) => el.child(jump(t, "agents", `${working} working`))).when(working > 0 && openIssues > 0, (el) => el.child(div21().text_size(BODY).text_color(t.muted).child("·"))).when(openIssues > 0, (el) => el.child(jump(t, "issues", openIssues === 1 ? "1 open issue" : `${openIssues} open issues`)));
 var DETAIL_ROW = 28;
-var detailRow = (t, id, iconName, value, detail, open) => {
-  const row = open === null ? h_flex7().id(`context-${id}`) : button(`context-${id}`, "Show", value).cursor_pointer().hover((el) => el.bg(t.hover)).on_click(open);
-  return row.flex_none().h(DETAIL_ROW).px(CARD_INSET_X - CARD_PART_GAP).rounded(RADIUS_SMALL).gap(INLINE_GAP).items_center().child(svg9(icon(iconName)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(readableLine(`context-${id}-value`, value).flex_1().text_size(BODY).text_color(t.foreground)).child(detail);
+var detailRow = (t, id, glyph, value, detail, open, tip = null) => {
+  const row = open === null ? h_flex17().id(`context-${id}`) : button(`context-${id}`, "Show", value).cursor_pointer().hover((el) => el.bg(t.hover)).on_click(open);
+  return row.flex_none().h(DETAIL_ROW).px(CARD_INSET_X - CARD_PART_GAP).rounded(MENU_ITEM_RADIUS).gap(INLINE_GAP).items_center().child(glyph).child(readableLine(`context-${id}-value`, value).flex_1().text_size(BODY).text_color(t.foreground).when(tip !== null, (el) => el.tooltip(tip))).child(detail);
 };
-var dimText = (t, text) => div9().flex_none().text_size(META).text_color(t.muted).child(text);
-var lineCounts2 = (t, add, del) => h_flex7().flex_none().gap(INLINE_GAP_TIGHT).text_size(META).when(add > 0, (el) => el.child(div9().text_color(t.ansi2).child(`+${add}`))).when(del > 0, (el) => el.child(div9().text_color(t.ansi1).child(`−${del}`)));
-var contextSection = (t, member, work, state) => {
+var detailIcon = (t, iconName) => svg11(icon(iconName)).size(INLINE_ICON).flex_none().text_color(t.muted);
+var dimText = (t, text) => div21().flex_none().text_size(META).text_color(t.muted).child(text);
+var lineCounts3 = (t, add, del) => h_flex17().flex_none().gap(INLINE_GAP_TIGHT).text_size(META).when(add > 0, (el) => el.child(div21().text_color(t.ansi2).child(`+${add}`))).when(del > 0, (el) => el.child(div21().text_color(t.ansi1).child(`−${del}`)));
+var contextSection = (t, group, tile, member, work, state) => {
   const root = member.project.project.directory;
   const directory = work.where?.directory ?? root;
+  const folder = shortFolder(directory, root);
   const c = work.context;
   const environment = state.environments.find((each) => each.environmentId === member.environmentId);
   const comingBack = environment?.here === undefined || hcMachine(environment) !== undefined;
   const unavailable = isDisconnected(state, member.environmentId) || member.machine === undefined && !comingBack;
   const pending = unavailable ? "Folder unavailable" : work.failed ? "Not a git checkout" : "Loading…";
-  return raisedSurface(t, v_flex8().flex_none().p(CARD_PART_GAP)).child(detailRow(t, "machine", member.machine === null ? "monitor" : "server", member.label ?? "This computer", dimText(t, ""), null)).child(detailRow(t, "folder", "folder", shortFolder(directory, root), dimText(t, directory === root ? "" : "worktree"), null)).when(hasRepositories(member), (el) => el.child(detailRow(t, "branch", "git-branch", c ? branchLabel(c) : pending, dimText(t, c ? syncLabel(c) : ""), null))).when(c !== null, (el) => el.child(detailRow(t, "changes", "git-compare", changesLabel(c), lineCounts2(t, c.add, c.del), () => showPanelTab("changes"))));
+  return raisedSurface(t, v_flex18().id("overview-context").flex_none().p(CARD_PART_GAP)).when(group !== undefined && tile !== null, (el) => el.child(detailRow(t, "project", tile, fullName(group), dimText(t, ""), null))).child(detailRow(t, "machine", detailIcon(t, member.machine === null ? "monitor" : "server"), member.label ?? "This computer", dimText(t, ""), null)).when(group === undefined || folder !== group.label, (el) => el.child(detailRow(t, "folder", detailIcon(t, "folder"), folder, dimText(t, directory === root ? "" : "worktree"), null, directory))).when(hasRepositories(member), (el) => el.child(detailRow(t, "branch", detailIcon(t, "git-branch"), c ? branchLabel(c) : pending, dimText(t, c ? syncLabel(c) : ""), null, c ? branchLabel(c) : null))).when(c !== null, (el) => el.child(detailRow(t, "changes", detailIcon(t, "git-compare"), changesLabel(c), lineCounts3(t, c.add, c.del), () => showPanelChanges())));
 };
-var overviewBody = (t, shown, member, bundle, state, attention, work) => {
+var overviewBody = (t, shown, member, bundle, state, now, ui) => {
   const unknown = overviewUnknown(member, bundle);
   if (unknown !== "")
     return paneText(t, unknown);
-  const disconnected = member !== null && isDisconnected(state, member.environmentId);
   const group = shown?.group;
   const issues = bundle?.issues ?? [];
-  const cards = agentCards(projectRows(group), issues);
-  const focus = focusOf(cards, issues, attention);
-  const working = group ? workingAmong(focus, groupAgents(group, shown.top)) : 0;
-  return v_flex8().id("overview").flex_1().min_h(0).p(PANEL_INSET).gap(SECTION_GAP).overflow_y_scrollbar().when(member !== null, (el) => el.child(contextSection(t, member, work, state))).when(!!bundle?.loadFailed, (el) => el.child(readable("load-error", ISSUES_NOT_LOADED).text_size(META).text_color(t.muted))).when(waitsForYou(focus.status), (el) => el.child(readable("attention", focus.headline).text_size(BODY).font_medium().text_color(t.foreground))).when(focus.needsYou.length > 0, (el) => el.child(focusSection(t, "Waiting for you", t.blocked, focus.needsYou, member.environmentId, disconnected))).when(focus.toReview.length > 0, (el) => el.child(focusSection(t, "Ready to review", t.done, focus.toReview, member.environmentId, disconnected))).child(elsewhere(t, working, openIssueCount(issues)));
+  const working = group ? workingAgentCount(groupAgents(group, shown.top), ui.attention) : 0;
+  const openIssues = openIssueCount(issues);
+  const children = [];
+  if (member !== null)
+    children.push(contextSection(t, group, ui.projectTile, member, ui.work, state));
+  if (bundle?.loadFailed)
+    children.push(readable("load-error", ISSUES_NOT_LOADED).text_size(BODY).text_color(t.muted));
+  const ready = readySection(t, ui.ready);
+  if (ready !== null)
+    children.push(ready);
+  if (working > 0 || openIssues > 0)
+    children.push(elsewhere(t, working, openIssues));
+  const base = children.length;
+  const rendered = ui.overviewAttention.render(t, state, ui.groups, group, now, ui.overviewVisible);
+  for (const el of rendered.elements)
+    children.push(el);
+  const headingIndex = rendered.headingOffset === null ? null : base + rendered.headingOffset;
+  const cardIndexes = new Map;
+  for (const [key, offset] of rendered.cardOffsets)
+    cardIndexes.set(key, base + offset);
+  const scrollTarget = ui.overviewAttention.selection.takeScrollIndex(headingIndex, cardIndexes, (key) => ui.overviewAttention.isFormLoading(key));
+  if (scrollTarget !== null)
+    ui.overviewScroll.scroll_to_item(scrollTarget);
+  return v_flex18().id("overview").flex_1().min_h(0).px(PANEL_INSET).pb(PANEL_INSET).gap(SECTION_GAP).overflow_y_scrollbar().track_scroll(ui.overviewScroll).children(children);
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/view.ts
 var inspectorBody = (t, shown, member, bundle, state, now, ui) => {
+  if (ui.keptIssue !== null)
+    return issueDetailBody(t, ui.keptIssue, bundle, ui, null);
   switch (ui.tab) {
     case "overview":
-      return overviewBody(t, shown, member, bundle, state, ui.attention, ui.work);
+      return overviewBody(t, shown, member, bundle, state, now, ui);
     case "agents":
       return agentsBody(t, shown, state, now, ui);
     case "issues":
       return issuesBody(t, shown?.group, member, bundle, ui);
     case "library":
-      return ui.library.body(t, shown ? fullName(shown.group) : undefined, member, bundle, ui.flipped, ui.toggleGroup);
+      return ui.library.body(t, shown ? fullName(shown.group) : undefined, member, bundle, ui.flipped, ui.toggleGroup, {
+        openDoc: ui.openLibraryDoc,
+        listShown: ui.libraryListShown,
+        width: ui.width,
+        onFocus: ui.onDocFocus,
+        openFile: ui.openListDoc,
+        onPress: ui.onMouseDown
+      });
     case "notes":
       return notesBody(t, member, bundle);
   }
 };
-var panelNote = (t, note) => div10().h(ROW_HEIGHT).px(PANEL_INSET).flex_none().truncate().text_size(META).text_color(t.dim).child(note);
+var panelNote = (t, note) => div22().h(ROW_HEIGHT).px(PANEL_INSET).flex_none().truncate().text_size(BODY).text_color(t.muted).child(note);
 var inspectorView = (t, shown, member, bundle, state, now, ui) => {
-  return v_flex9().id("agents").size_full().min_h(0).bg(t.background).overflow_hidden().track_focus(ui.handle).on_mouse_down("left", (_e, cx) => ui.focusPanel(cx)).on_key_down((e, cx) => ui.onKeyDown(e, cx)).child(inspectorBody(t, shown, member, bundle, state, now, ui)).when(ui.tab === "agents" && state.note !== "", (el) => el.child(panelNote(t, state.note)));
+  return v_flex19().id("agents").size_full().min_h(0).overflow_hidden().on_size_change((size, cx) => ui.resize(size.width, cx)).track_focus(ui.handle).on_mouse_down("left", (e, cx) => {
+    ui.onMouseDown(e, cx);
+  }).on_key_down((e, cx) => ui.onKeyDown(e, cx)).child(inspectorBody(t, shown, member, bundle, state, now, ui)).when(ui.keptIssue === null && ui.tab === "agents" && state.note !== "", (el) => el.child(panelNote(t, state.note)));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-agents/index.ts
@@ -4726,6 +8315,9 @@ class Agents extends View {
   library;
   work;
   issues;
+  overviewAttention;
+  overviewScroll;
+  tiles;
   handle;
   reads;
   activeMember;
@@ -4733,6 +8325,19 @@ class Agents extends View {
   seenMachine;
   seenShown;
   width;
+  earlierRaw;
+  earlierFor;
+  earlierRead;
+  earlierShown;
+  earlierTop;
+  openingEarlier;
+  reviewWork;
+  reviewPulls;
+  recentOpen;
+  activeListTab;
+  markedSeen;
+  unfoldedReady;
+  hoveredReady;
   init(_props, cx) {
     this.now = Date.now();
     this.feed = new SharedVibestState;
@@ -4742,6 +8347,9 @@ class Agents extends View {
     this.library = new Library(cx.focus_handle());
     this.work = new WorkContextState(readWorkContext);
     this.issues = new IssueState(cx);
+    this.overviewAttention = new OverviewAttention(cx, this.feed);
+    this.overviewScroll = ScrollHandle2.new();
+    this.tiles = new ProjectTiles(cx);
     this.reads = new ProjectReads({
       snapshot: projectSnapshot,
       mayRead: (member) => mayRead(this.feed.state, this.feed.harnesses, member)
@@ -4751,7 +8359,20 @@ class Agents extends View {
     this.seenMachine = undefined;
     this.seenShown = 0;
     this.width = 0;
-    if (checking3())
+    this.earlierRaw = [];
+    this.earlierFor = null;
+    this.earlierRead = null;
+    this.earlierShown = 0;
+    this.earlierTop = null;
+    this.openingEarlier = null;
+    this.reviewWork = new ReviewWork(readReviewWork);
+    this.reviewPulls = new ReviewPulls(githubPullReader(exec6));
+    this.recentOpen = new RecentListOpen;
+    this.activeListTab = null;
+    this.markedSeen = new Map;
+    this.unfoldedReady = new Set;
+    this.hoveredReady = null;
+    if (checking6())
       return;
     cx.spawn(async () => {
       for (;; ) {
@@ -4772,13 +8393,17 @@ class Agents extends View {
   }
   close() {
     setPanelFocus("agents", false);
+    this.overviewAttention.close();
+    this.overviewScroll.release();
     this.issues.close();
-    this.library.list.close();
+    this.library.close();
     this.handle.release();
   }
   onKeyDown(e, cx) {
+    this.recentOpen.clearPress();
     if (e.key === "escape" && this.issues.editing) {
       this.issues.editing = null;
+      this.issues.editingOnPage = false;
       this.handle.focus();
       cx.stop_propagation();
       cx.notify();
@@ -4793,19 +8418,73 @@ class Agents extends View {
       cx.notify();
     }
   }
+  readEarlier(group, force) {
+    const members = group.members.filter((m) => mayRead(this.feed.state, this.feed.harnesses, m));
+    const liveIds = group.sessions.map((s) => sessionKey(s.session)).sort().join(",");
+    const wanted = `${group.key} ${members.map(memberKeyOf).sort().join(",")} ${liveIds}`;
+    if (!force && this.earlierRead === wanted)
+      return;
+    if (this.earlierFor !== group.key)
+      this.earlierRaw = [];
+    this.earlierFor = group.key;
+    this.earlierRead = wanted;
+    this.cx.spawn(async (task) => {
+      const lists = await Promise.all(members.map((m) => projectStoppedSessions(m.project.project.projectId, m.environmentId).catch(() => [])));
+      if (this.earlierRead === wanted)
+        this.earlierRaw = lists.flat();
+      task.notify();
+    });
+  }
+  openEarlier(session) {
+    const ref = { environmentId: session.environmentId, sessionId: session.sessionId };
+    this.openingEarlier = ref;
+    this.cx.spawn(async (task) => {
+      const launched = await launch(session.projectId, { sessionId: session.sessionId, runtime: "hc", focus: false }, session.environmentId).catch(() => null);
+      if (launched === null) {
+        if (this.openingEarlier !== null && sameSession(this.openingEarlier, ref))
+          this.openingEarlier = null;
+        notify5({ title: "Couldn't open the agent", level: "error" });
+      }
+      task.notify();
+    });
+  }
+  openListItem(tab, file, keep) {
+    if (keep)
+      this.recentOpen.clear();
+    else
+      this.recentOpen.record(tab, file);
+    showPanelFile(file, keep);
+  }
+  onMouseDown(e, cx) {
+    const kept = this.recentOpen.take(this.activeListTab, e.position);
+    if (kept !== null) {
+      showPanelFile(kept, true);
+      cx.notify();
+      return true;
+    }
+    this.recentOpen.notePress(e.position);
+    this.handle.focus();
+    setPanelFocus("agents", true);
+    cx.notify();
+    return false;
+  }
   render() {
     const state = this.feed.state;
     const { chosen, member, key: nextKey, groups, sessions } = panelProject(state);
-    const panel = readPanel(nextKey);
+    const panel = readPanel(nextKey, member);
     const tab = panel.active;
+    const keptIssue = visibleDoc(panel)?.issue ?? null;
+    const openIssue = listOpen(panel, "issues")?.issue ?? null;
+    const openLibraryDoc = listOpen(panel, "library");
     const previousKey = this.activeMember ? memberKeyOf(this.activeMember) : null;
     const inspector = isInspectorTab(tab) ? tab : this.tab;
     const shownAt = panelShownAt();
     const opened = this.tab !== inspector || shownAt !== this.seenShown;
     this.tab = inspector;
     this.seenShown = shownAt;
+    this.activeListTab = keptIssue === null && (this.tab === "issues" || this.tab === "library") ? this.tab : null;
     this.activeMember = member;
-    const canRead = !checking3() && member !== null && mayRead(state, this.feed.harnesses, member);
+    const canRead = !checking6() && member !== null && mayRead(state, this.feed.harnesses, member);
     if (canRead) {
       const existing = this.reads.bundles.get(nextKey);
       const changed = member.project.changedAt !== this.seenChange || member.machine !== this.seenMachine;
@@ -4818,51 +8497,183 @@ class Agents extends View {
     const bundle = withFeedIssues(this.reads.bundles.get(nextKey) ?? null, projectId, this.feed.issues);
     if (bundle !== null)
       this.reads.bundles.set(nextKey, bundle);
-    const showing = this.tab === "issues" && panelShows("agents");
-    const folds = !checking3() && showing && bundle ? this.issues.follow(bundle, panel) : panel.flipped;
-    if (!showing)
+    const showingIssues = (keptIssue !== null || this.tab === "issues") && panelShows("agents");
+    const folds = !checking6() && showingIssues && bundle ? this.issues.follow(bundle, panel) : panel.flipped;
+    if (!showingIssues)
       this.issues.marked = null;
     const query = this.tab === "issues" ? this.issues.search.value().trim() : "";
-    const flipped = query ? this.issues.searchFolds : new Set(folds);
-    const issueFilter = { query, flipped, view: panel.issuesView, statuses: this.issues.statuses };
+    const { statuses } = this.issues;
+    const narrowed = this.tab === "issues" && isNarrowed({ query, statuses });
+    const flipped = narrowed ? this.issues.searchFolds : new Set(folds);
+    const issueFilter = { query, flipped, view: panel.issuesView, statuses };
+    if (!checking6() && this.openingEarlier !== null) {
+      const resumed = sessions.find((s) => sameSession(s.session, this.openingEarlier) && s.address !== null);
+      if (resumed) {
+        this.openingEarlier = null;
+        peekSession(resumed);
+      }
+    }
+    const topKey = chosen?.top ? `${chosen.group.key}:${sessionKey(chosen.top.session)}` : null;
+    if (topKey !== this.earlierTop) {
+      this.earlierTop = topKey;
+      this.earlierShown = 0;
+    }
+    if (!checking6() && this.tab === "agents" && chosen && panelShows("agents")) {
+      this.readEarlier(chosen.group, opened);
+    }
     const agents = this.tab === "agents" ? agentRows(chosen?.top ?? null, steadyAgents(projectRows(chosen?.group), bundle?.issues ?? []), pinnedTerminals(terminals3()), flipped) : [];
-    if (!checking3()) {
-      const focused = this.handle.is_focused() || this.library.list.focused || this.issues.inputFocused;
-      if (showing && bundle && member) {
-        this.issues.sync(member, bundle, state, canRead, issueFilter, focused);
+    const earlier = this.tab === "agents" && chosen?.top ? endedAgentsUnder(chosen.group.sessions.map((s) => s.session), this.earlierRaw, chosen.top.session) : [];
+    if (!checking6()) {
+      const focused = this.handle.is_focused() || this.library.focused || this.issues.inputFocused || this.overviewAttention.inputFocused;
+      if (showingIssues && bundle && member) {
+        this.issues.sync(member, bundle, state, canRead, issueFilter, focused, keptIssue ?? openIssue);
       }
       setPanelFocus("agents", focused);
       const issues = bundle ? openIssueCount(bundle.issues) : 0;
       if (panel.badges.issues !== issues)
         updatePanel({ badges: { ...panel.badges, issues } }, nextKey);
     }
-    if (this.tab === "overview" && panelShows("agents")) {
-      const focus = focusedVibestSession(groups, sessions, panes3());
+    const overviewShown = keptIssue === null && this.tab === "overview" && panelShows("agents");
+    if (overviewShown) {
+      if (!checking6() && chosen)
+        this.tiles.find([chosen.group]);
+      const focus = focusedVibestSession(groups, sessions, panes4());
       const session = focus !== null && focus.group.key === chosen?.group.key ? focus.session : chosen?.top ?? null;
       const directory = session !== null && session.session.environmentId === member?.environmentId ? session.session.directory : member?.project.project.directory;
       this.work.follow(member && member.machine !== undefined && directory ? { directory, on: member.machine, git: hasRepositories(member) } : null, this.cx);
+    } else if (!checking6()) {
+      this.overviewAttention.leave();
+      this.reviewWork.leave();
     }
-    this.library.follow(tab === "library" ? bundle?.info?.directory : undefined, member?.machine, flipped, this.cx);
+    this.pruneMarkedSeen(sessions);
+    const ready = overviewShown && chosen && bundle && !bundle.loading ? readyToReview(chosen.group.sessions, bundle.issues, this.feed.replies, (s) => this.isMarkedSeen(s)) : EMPTY_READY;
+    const changesMemberOf = (s) => {
+      const place = activeProjectMember(chosen?.group, s);
+      if (!place || !hasRepositories(place) || isDisconnected(state, place.environmentId) || place.machine === undefined)
+        return null;
+      return place;
+    };
+    const activeIssueRef = keptIssue ?? openIssue;
+    const activeIssue = showingIssues && bundle && activeIssueRef ? bundle.issues.find((each) => each.issueId === activeIssueRef.issueId) ?? null : null;
+    const demand = !checking6() && chosen ? pullsDemand({
+      overviewShown,
+      showingIssues,
+      projectKey: nextKey,
+      ready,
+      activeIssue,
+      bundleLoadedAt: bundle?.loadedAt ?? 0
+    }) : null;
+    const repos = (overviewShown || demand !== null) && member ? githubRepositories(member.project.project.repositories) : [];
+    const pullMachine = repos.length > 0 && member && !isDisconnected(state, member.environmentId) ? member.machine : undefined;
+    const ghPlace = demand !== null && member && pullMachine !== undefined && repos.length > 0 ? {
+      on: pullMachine,
+      cwd: member.project.project.directory,
+      owners: sessions.filter((s) => s.session.environmentId === member.environmentId).map((s) => ({
+        sessionId: s.session.sessionId,
+        directory: s.session.directory,
+        title: s.session.title
+      })),
+      repositories: repos
+    } : null;
+    if (!checking6()) {
+      if (overviewShown && chosen) {
+        const shownReady = ready.agents.flatMap((agent) => this.unfoldedReady.has(sessionKey(agent.session.session)) ? [agent.session, ...agent.children.map((child) => child.session)] : [agent.session]);
+        this.reviewWork.sync(shownReady, (s) => changesMemberOf(s)?.machine, this.cx);
+      }
+      this.reviewPulls.follow(nextKey, demand, ghPlace, this.cx);
+    }
+    const onDocFocus = (focused) => {
+      setPanelFocus("agents", focused || this.handle.is_focused() || this.library.focused);
+    };
+    const openArtifact = (rel) => {
+      const folder = bundle?.info;
+      if (folder && chosen && member && member.machine !== undefined)
+        showPanelFile({ ...artifactFile(folder, rel, member.machine, fullName(chosen.group)), shownAt: Date.now() }, false);
+    };
+    this.library.follow(keptIssue === null && tab === "library" ? bundle?.info?.directory : undefined, member?.machine, flipped, openLibraryDoc, nextKey, this.cx, onDocFocus);
+    const theme = themeColors();
+    const projectTile = chosen ? this.tiles.tile(chosen.group, null, theme.raised, undefined, CHROME_ICON) : null;
     const ui = {
       tab: this.tab,
       agents,
+      earlier,
+      earlierShown: this.earlierShown,
+      toggleEarlier: (cx) => {
+        this.earlierShown = this.earlierShown > 0 ? 0 : EARLIER_PAGE;
+        cx.notify();
+      },
+      moreEarlier: (cx) => {
+        this.earlierShown += EARLIER_PAGE;
+        cx.notify();
+      },
+      openEarlier: (session) => this.openEarlier(session),
       now: this.now,
       flipped,
       library: this.library,
       work: this.work,
       attention: viewState.attention.get().filter((item) => item.projectId === projectId && item.environmentId === member?.environmentId),
+      groups,
+      projectTile,
+      overviewAttention: this.overviewAttention,
+      overviewScroll: this.overviewScroll,
+      overviewVisible: overviewShown,
+      ready: {
+        ready,
+        knownPulls: this.reviewPulls.rows(nextKey),
+        pullMachine,
+        now: this.now,
+        hovered: this.hoveredReady,
+        unfolded: this.unfoldedReady,
+        workOf: (s) => this.reviewWork.said(s, changesMemberOf(s)?.machine),
+        hasChanges: (s) => changesMemberOf(s) !== null,
+        openChanges: (s) => {
+          const place = changesMemberOf(s);
+          if (chosen && place) {
+            showPanelChanges({
+              projectKey: chosen.group.key,
+              environmentId: place.environmentId,
+              projectId: place.project.project.projectId,
+              directory: s.session.directory
+            });
+          }
+        },
+        hover: (key, cx) => {
+          if (key === this.hoveredReady)
+            return;
+          this.hoveredReady = key;
+          cx.notify();
+        },
+        toggleHelpers: (key, cx) => {
+          if (!this.unfoldedReady.delete(key))
+            this.unfoldedReady.add(key);
+          cx.notify();
+        },
+        dismiss: (list, cx) => this.dismissReady(list, cx),
+        openIssue: (issue) => {
+          if (member)
+            openPanelIssue(member.environmentId, issue);
+        },
+        openArtifact
+      },
       issueFilter,
       issues: this.issues,
+      openIssue,
+      keptIssue,
+      issuesListShown: listShown(panel, "issues"),
+      openLibraryDoc,
+      libraryListShown: listShown(panel, "library"),
+      onDocFocus,
+      openListIssue: (issue, keep) => {
+        if (member)
+          this.openListItem("issues", issueFile(member.environmentId, issue), keep);
+      },
+      openListDoc: (file, keep) => this.openListItem("library", file, keep),
+      onMouseDown: (e, cx) => this.onMouseDown(e, cx),
       toggleIssuesView: (cx) => {
         updatePanel({ issuesView: panel.issuesView === "board" ? "list" : "board" });
         cx.notify();
       },
       handle: this.handle,
-      focusPanel: (cx) => {
-        this.handle.focus();
-        setPanelFocus("agents", true);
-        cx.notify();
-      },
       onKeyDown: (e, cx) => this.onKeyDown(e, cx),
       width: this.width,
       resize: (width, cx) => {
@@ -4875,17 +8686,50 @@ class Agents extends View {
       toggleGroup: (status, cx) => {
         if (!flipped.delete(status))
           flipped.add(status);
-        if (!query)
+        if (!narrowed)
           updatePanel({ flipped: [...flipped] });
         cx.notify();
       },
-      openArtifact: (rel) => {
-        const folder = bundle?.info;
-        if (folder && chosen && member && member.machine !== undefined)
-          showPanelFile({ ...artifactFile(folder, rel, member.machine, fullName(chosen.group)), shownAt: Date.now() }, true);
-      }
+      openArtifact
     };
-    return inspectorView(themeColors(), chosen, member, bundle, state, this.now, ui);
+    return inspectorView(theme, chosen, member, bundle, state, this.now, ui);
+  }
+  pruneMarkedSeen(sessions) {
+    if (this.markedSeen.size === 0)
+      return;
+    const byKey = new Map(sessions.map((s) => [sessionKey(s.session), s]));
+    for (const [key, stamp] of this.markedSeen) {
+      const live = byKey.get(key);
+      if (!live || sessionNeeds(live) !== "look" || seenStamp(live) !== stamp)
+        this.markedSeen.delete(key);
+    }
+  }
+  isMarkedSeen(session) {
+    return this.markedSeen.get(sessionKey(session.session)) === seenStamp(session);
+  }
+  dismissReady(sessions, cx) {
+    for (const s of sessions) {
+      if (sessionNeeds(s) !== "look")
+        continue;
+      const key = sessionKey(s.session);
+      const stamp = seenStamp(s);
+      if (this.markedSeen.get(key) === stamp)
+        continue;
+      this.markedSeen.set(key, stamp);
+      if (s.session.needs !== "look")
+        continue;
+      this.cx.spawn(async (task) => {
+        try {
+          await markSeen(s.session);
+        } catch {
+          if (this.markedSeen.get(key) === stamp)
+            this.markedSeen.delete(key);
+          notify5({ title: "Couldn't mark as seen", level: "error" });
+          task.notify();
+        }
+      });
+    }
+    cx.notify();
   }
 }
 export {

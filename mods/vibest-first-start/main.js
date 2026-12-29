@@ -1295,9 +1295,10 @@ var require_cronstrue = __commonJS(function(exports, module) {
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
@@ -1390,7 +1391,7 @@ var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.envi
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var shown = (s) => s.address === null ? 0 : 1;
 var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -1436,7 +1437,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -1469,8 +1470,10 @@ import { machines, shared as shared5, spaces as spaces3 } from "herdr";
 var vibestIs = ({ note, installed }) => {
   if (note === "")
     return "ready";
-  if (note === MODS_OUTDATED)
-    return "mismatched";
+  if (note === LAYOUT_TOO_OLD)
+    return "layout-old";
+  if (note === VIBEST_TOO_OLD)
+    return "vibest-old";
   if (note !== NOT_CONNECTED)
     return "waiting";
   return installed === null ? "looking" : installed ? "stopped" : "missing";
@@ -1759,6 +1762,24 @@ var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 
+// packages/state/src/panel-file.ts
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
+
 // packages/state/src/asked.ts
 var ACTIONS = new Map([
   ["command", "Run a command"],
@@ -1798,6 +1819,90 @@ var liveLayout = () => {
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared2, shared as shared2, spaces } from "herdr";
 
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => !isPinnedTab(tab))
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
+};
+var projectPanel = (panels, key, hasRepository = () => false) => {
+  const saved = panels[key];
+  if (!saved)
+    return hasRepository() ? { ...initial, open: [...initial.open, "prs"] } : initial;
+  return { ...initial, ...saved, active: validActive(saved.active), open: openTabs(saved.open) };
+};
+var patchPanel = (panels, key, patch, hasRepository) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key, hasRepository), ...patch }
+});
+
 // apps/vibest-herdr-app-layout/src/shared/view-state-slots.ts
 var text = (stored) => String(stored ?? "");
 var json = (stored, empty) => {
@@ -1827,7 +1932,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -1843,6 +1952,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -1854,7 +1964,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -1874,9 +1984,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -1916,8 +2028,9 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -2035,15 +2148,17 @@ class VibestdError extends Error {
   reason;
   action;
   actionBy;
-  constructor(tag, message, reason, action, actionBy) {
+  status;
+  constructor(tag, message, reason, action, actionBy, status) {
     super(message);
     this.tag = tag;
     this.reason = reason;
     this.action = action;
     this.actionBy = actionBy;
+    this.status = status;
   }
 }
-var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy);
+var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy, status);
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -2166,6 +2281,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -2175,8 +2291,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -2253,7 +2371,10 @@ var launch = async (projectId, payload, environmentId) => {
 var linkIssue = async ({ issueId, projectId, environmentId }, session) => {
   await call("issue.update", { params: { issueId }, payload: { addSessions: [session] }, projectId, environmentId });
 };
-var addProject = async (directory) => (await call("project.add", { payload: { directory } }))?.projectId ?? null;
+var addProject = async (directory, environmentId) => (await call("project.add", {
+  payload: { directory },
+  ...environmentId !== undefined && { environmentId }
+}))?.projectId ?? null;
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -2392,7 +2513,7 @@ var runFixAbovePopup = async (harness) => {
         children: [
           {
             type: "block",
-            size: { px: 34 },
+            size: { px: 40 },
             content: { mod: "vibest-first-start", props: { terminalTitle: fixCommand(harness) } }
           },
           { type: "block", content: { terminal } }
@@ -2426,51 +2547,6 @@ var harnessVisual = (harness, known) => {
   }
   return STATIC_HARNESS_ICONS.get(key) ?? { icon: "icons/agent.svg", tint: true, label: harness };
 };
-
-// packages/state/src/panel-tabs.ts
-var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
-var ALL_TABS = [
-  "overview",
-  "attention",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => !isPinnedTab(tab))
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-
-// packages/state/src/panel-state.ts
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
-};
-var patchPanel = (panels, key, patch) => ({
-  ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
-});
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 import {
@@ -2540,8 +2616,9 @@ var clearPanelFocus = () => {
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
 import { run as run2, setShared as setShared6, shared as shared8, window as window2 } from "herdr";
+var hasRepository = (key, member) => hasRepositories(member ?? panelProject().groups.flatMap((group) => group.members).find((each) => memberKeyOf(each) === key) ?? null);
 var updatePanel = (patch, key = panelProject().key) => {
-  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
+  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch, () => hasRepository(key)));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
@@ -2549,9 +2626,11 @@ import { settings } from "herdr";
 var HERDR_TERMINAL_FONT = "JetBrains Mono";
 var terminalFont = () => String(settings().font ?? "");
 var monoFont = () => terminalFont() || HERDR_TERMINAL_FONT;
-var TITLE = 18;
+var TITLE = 16;
 var BODY = 14;
 var META = 12;
+var BODY_LINE = "20px";
+var META_LINE = "16px";
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 var RECENT_KEEP = 8;
@@ -2631,6 +2710,15 @@ var newTop = (group, fresh, environmentId = group.members[0].environmentId, task
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -2673,6 +2761,7 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -2684,11 +2773,8 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
-
-// apps/vibest-herdr-app-layout/src/mods/vibest-first-start/install-line.ts
-var INSTALL_LINE = "Read https://raw.githubusercontent.com/vibest-dev/vibest/main/docs/install-with-an-agent.md and follow it to install Vibest on this machine. Then tell me how to start using it.";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-first-start/start.ts
 var offeredHarnesses = (harnesses) => {
@@ -2748,21 +2834,39 @@ var startFirst = async (folder, harness, host) => {
   await host.open(await host.listed(projectId), harness);
 };
 
+// apps/vibest-herdr-app-layout/src/shared/vibest-shell.ts
+var UPGRADE_COMMAND = "vibest upgrade";
+var LOGIN_SHELL = [
+  'log=$(mktemp "${TMPDIR:-/tmp}/vibest-layout.XXXXXX") || exit 1',
+  `trap 'rm -f "$log"' EXIT`,
+  'if [ -n "$1" ]; then export VIBEST_HOME="$1"; fi',
+  'PATH="$PATH:$HOME/.local/bin" "${SHELL:-/bin/sh}" -l -i -c "$2" </dev/null >/dev/null 2>"$log"',
+  "code=$?",
+  'cat "$log" >&2',
+  'exit "$code"'
+].join(`
+`);
+var vibestShellArgv = (line, vibestHomeDir = "") => [
+  "/bin/sh",
+  ["-c", LOGIN_SHELL, "vibest-shell", vibestHomeDir, line]
+];
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-first-start/vibest-program.ts
 var LOOK_AGAIN_MS = 3000;
 var START_TIMEOUT_MS = 60000;
 var ANSWER_MS = 15000;
-var WITH_INSTALL_FOLDER = 'PATH="$PATH:$HOME/.local/bin"; ';
 
 class VibestProgram {
   run;
+  homeDir;
   installed = null;
   starting = false;
   failed = false;
   looking = false;
   views = new Set;
-  constructor(run) {
+  constructor(run, homeDir = async () => "") {
     this.run = run;
+    this.homeDir = homeDir;
   }
   join(view) {
     this.views.add(view);
@@ -2780,7 +2884,8 @@ class VibestProgram {
       return;
     this.looking = true;
     view.spawn(async (after) => {
-      const found = await this.run("sh", ["-c", `${WITH_INSTALL_FOLDER}command -v vibest`]).catch(() => null);
+      const [command, args] = vibestShellArgv("command -v vibest", await this.homeDir().catch(() => ""));
+      const found = await this.run(command, args).catch(() => null);
       this.installed = found?.code === 0;
       if (this.installed)
         this.looking = false;
@@ -2799,9 +2904,8 @@ class VibestProgram {
     this.failed = false;
     this.changed();
     view.spawn(async (after) => {
-      const started = await this.run("sh", ["-c", `${WITH_INSTALL_FOLDER}exec vibest server start`], {
-        timeout: START_TIMEOUT_MS
-      }).catch(() => null);
+      const [command, args] = vibestShellArgv("exec vibest server start", await this.homeDir().catch(() => ""));
+      const started = await this.run(command, args, { timeout: START_TIMEOUT_MS }).catch(() => null);
       if (started?.code === 0)
         after(ANSWER_MS, () => this.giveUp());
       else
@@ -2844,8 +2948,8 @@ var projectMark = (name) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-first-start/view.ts
-import { h_flex as h_flex4, v_flex as v_flex3 } from "gpui-base";
-import { div as div6, svg as svg4 } from "gpui-kit";
+import { h_flex as h_flex4, v_flex as v_flex4 } from "gpui-base";
+import { div as div7, svg as svg4 } from "gpui-kit";
 import { home as home2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
@@ -2868,12 +2972,20 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
-var CARD_INSET_X = 12;
+var CARD_RADIUS = 10;
+var CLEAR = "#00000000";
+var CARD_INSET_X = 8;
 var CONTROL_INSET_X = 8;
 var INLINE_GAP = 8;
 var INLINE_GAP_TIGHT = 4;
 var ROW_HEIGHT = 24;
-var raisedSurface = (t, el) => el.rounded(RADIUS).border(1).border_color(t.border).bg(t.selected);
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
+var raisedSurface = (t, el) => el.rounded(CARD_RADIUS).border(1).border_color(t.border).bg(t.surface);
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
@@ -2917,7 +3029,7 @@ var toolTile = (path, size) => {
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
 var HARNESS_TILE = 20;
 var harnessRowIcon = (path, enabled) => toolTile(path, HARNESS_TILE).when(!enabled, (el) => el.opacity(0.45));
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
@@ -2926,7 +3038,7 @@ var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id,
 }).child(svg2(icon(name)).size(CHROME_ICON));
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
@@ -2934,7 +3046,8 @@ var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, 
 // apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
 import { h_flex as h_flex3 } from "gpui-base";
 import { div as div4, image as image2 } from "gpui-kit";
-var TILE = 18;
+var SIDEBAR_TILE = 18;
+var TILE = SIDEBAR_TILE;
 var LETTERS = 0.46;
 var BADGE = 10;
 var badged = (size, body, badge, ring, name) => div4().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div4().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
@@ -2945,24 +3058,46 @@ import { Popover, v_flex as v_flex2 } from "gpui-base";
 import { div as div5 } from "gpui-kit";
 var HINT_MAX = 128;
 var menuLabel = (text) => div5().flex_1().min_w(0).truncate().child(text);
-var menuHint = (t, text) => div5().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
+var menuHint = (t, text) => div5().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.muted).child(text);
+
+// apps/vibest-herdr-app-layout/src/shared/no-agent-notice.ts
+import { TextView, v_flex as v_flex3 } from "gpui-base";
+import { div as div6 } from "gpui-kit";
+import { window as window3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/no-agent.ts
+var NO_AGENT_INSTALL_LINKS = "Install [Claude Code](https://code.claude.com/docs/en/quickstart), [Pi](https://pi.dev), [Grok Build](https://docs.grok.com/build/overview), [Antigravity](https://antigravity.google/docs/cli) or [OpenCode](https://opencode.ai/docs).";
+var noAgentTitleFor = (isMac) => isMac ? "No coding agent found on this Mac" : "No coding agent found on this computer";
+
+// apps/vibest-herdr-app-layout/src/shared/no-agent-notice.ts
+var noAgentTitle = () => noAgentTitleFor(window3()?.platform === "macos");
+var noAgentLinks = (t, id) => div6().w_full().text_size(BODY).text_color(t.muted).child(TextView.markdown(id, NO_AGENT_INSTALL_LINKS).raw_html(false).selectable(true).on_link_click((url, cx) => cx.open_url(url)));
+
+// apps/vibest-herdr-app-layout/src/shared/this-computer.ts
+import { window as window4 } from "herdr";
+var thisComputer = () => window4()?.platform === "macos" ? "this Mac" : "this computer";
+
+// apps/vibest-herdr-app-layout/src/shared/vibest-update.ts
+var updateTitle = (place) => `Vibest on ${place} is older than the layout.`;
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-first-start/install-line.ts
+var INSTALL_LINE = "Read https://raw.githubusercontent.com/vibest-dev/vibest/main/docs/install-with-an-agent.md and follow it to install Vibest on this machine. Then tell me how to start using it.";
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-first-start/view.ts
 var BUTTON_HEIGHT = 32;
 var FIELD_HEIGHT = 38;
 var ROW = 32;
-var POPUP_TITLE = 20;
 var POPUP_INSET = 20;
 var FOUND_WIDTH = 360;
 var LINE_WIDTH = 520;
 var WORDS_WIDTH = 400;
 var GIVE_LINE = "Give this line to the coding agent you already use. It asks you before it installs anything.";
 var GIT_HINT = "Best in a Git repository: each started agent gets its own worktree.";
-var bigButton = (t, id, label, primary, disabled, onClick) => actionPill(t, id, label, label, primary, disabled, onClick).h(BUTTON_HEIGHT).px(16).text_size(BODY);
+var bigButton = (t, id, label, primary, disabled, onClick) => actionPill(t, id, label, label, primary, disabled, onClick).h(BUTTON_HEIGHT).px(16);
 var startButton = (t, { starting, start }) => starting ? bigButton(t, "vibest-start", "Starting…", false, true, start) : bigButton(t, "vibest-start", "Start Vibest", true, false, start);
-var copyButton = (t, { copied, copy }) => bigButton(t, "install-copy", copied ? "Copied" : "Copy", true, false, copy);
-var installLine = (t) => raisedSurface(t, div6().w_full().px(CARD_INSET_X).py(10)).font_family(monoFont()).text_size(META).text_color(t.foreground).child(INSTALL_LINE);
-var failure = (t, text) => div6().text_size(META).text_color(t.blocked).child(text);
+var copyButton = (t, { copied, copy }, line) => bigButton(t, "line-copy", copied ? "Copied" : "Copy", true, false, (cx) => copy(line, cx));
+var lineCard = (t, line) => raisedSurface(t, div7().w_full().px(CARD_INSET_X).py(10)).font_family(monoFont()).text_size(BODY).text_color(t.foreground).child(line);
+var failure = (t, text) => div7().text_size(BODY).text_color(t.blocked).child(text);
 var harnessRow = (t, harness, row, fix) => {
   const { icon: look, label } = harnessVisual(harness.id, []);
   const fixLabel = harnessFixLabel(harness);
@@ -2972,51 +3107,58 @@ var harnessesStatus = (t, { loading, failed, rows }) => {
   if (rows.length > 0)
     return [];
   const words = failed ? "Couldn't load your coding agents" : loading ? "Looking for coding agents…" : "";
-  return [div6().h(ROW).px(INLINE_GAP).flex().items_center().text_size(META).text_color(t.dim).child(words)];
+  return [div7().h(ROW).px(INLINE_GAP).flex().items_center().text_size(BODY).text_color(t.muted).child(words)];
 };
 var foundHarnesses = (t, shown) => {
   const { harnesses, fix } = shown;
-  return v_flex3().w(FOUND_WIDTH).max_w_full().mt(32).gap(INLINE_GAP_TIGHT).child(div6().px(CARD_INSET_X).text_size(META).text_color(t.dim).child(harnesses.noneInstalled ? "Install one of these coding agents first" : "Coding agents on this computer")).child(raisedSurface(t, v_flex3().p(INLINE_GAP_TIGHT)).text_size(BODY).children(harnessesStatus(t, harnesses)).children(harnesses.rows.map((harness) => harnessRow(t, harness, h_flex4(), fix))));
+  return v_flex4().w(FOUND_WIDTH).max_w_full().mt(32).gap(INLINE_GAP_TIGHT).child(div7().px(CARD_INSET_X).text_size(harnesses.noneInstalled ? BODY : META).font_medium().text_color(harnesses.noneInstalled ? t.foreground : t.muted).child(harnesses.noneInstalled ? noAgentTitle() : "Coding agents on this computer")).when(harnesses.noneInstalled, (el) => el.child(div7().px(CARD_INSET_X).child(noAgentLinks(t, "first-start-install-links")))).child(raisedSurface(t, v_flex4().p(INLINE_GAP_TIGHT)).text_size(BODY).children(harnessesStatus(t, harnesses)).children(harnesses.rows.map((harness) => harnessRow(t, harness, h_flex4(), fix))));
 };
 var words = (t, title, text) => [
-  div6().text_size(TITLE).text_color(t.foreground).child(title),
-  ...text === "" ? [] : [div6().max_w(WORDS_WIDTH).text_center().text_color(t.muted).child(text)]
+  div7().text_size(TITLE).font_semibold().text_color(t.foreground).child(title),
+  ...text === "" ? [] : [div7().max_w(WORDS_WIDTH).text_center().text_color(t.muted).child(text)]
 ];
 var pageContent = (t, shown) => {
   const { page, program } = shown;
   if (page === "stopped")
     return [
       ...words(t, "Vibest isn't running", "Start it to see your projects and agents."),
-      div6().mt(INLINE_GAP).child(startButton(t, program)),
+      div7().mt(INLINE_GAP).child(startButton(t, program)),
       ...program.failed ? [failure(t, "Couldn't start Vibest")] : []
     ];
   if (page === "missing")
     return [
       ...words(t, "Vibest isn't installed yet", GIVE_LINE),
-      div6().mt(INLINE_GAP).w(LINE_WIDTH).max_w_full().child(installLine(t)),
-      div6().mt(INLINE_GAP).child(copyButton(t, program))
+      div7().mt(INLINE_GAP).w(LINE_WIDTH).max_w_full().child(lineCard(t, INSTALL_LINE)),
+      div7().mt(INLINE_GAP).child(copyButton(t, program, INSTALL_LINE))
     ];
   if (page === "folder")
     return [
       ...words(t, "Which folder do you want to work in?", "It becomes your first project."),
-      div6().mt(INLINE_GAP).child(bigButton(t, "folder-choose", "Choose folder", true, false, shown.chooseFolder)),
+      div7().mt(INLINE_GAP).child(bigButton(t, "folder-choose", "Choose folder", true, false, shown.chooseFolder)),
       foundHarnesses(t, shown)
     ];
-  if (page === "mismatched")
-    return words(t, MODS_OUTDATED, "");
+  if (page === "layout-old")
+    return words(t, LAYOUT_TOO_OLD, `Vibest on ${thisComputer()} is newer than the layout. Update the layout.`);
+  if (page === "vibest-old")
+    return [
+      ...words(t, updateTitle(thisComputer()), "Update it, then the layout connects by itself."),
+      div7().mt(INLINE_GAP).child(bigButton(t, "vibest-open-update", "Update", true, false, shown.openUpdate)),
+      div7().mt(INLINE_GAP).child(lineCard(t, UPGRADE_COMMAND)),
+      div7().mt(INLINE_GAP).child(copyButton(t, program, UPGRADE_COMMAND))
+    ];
   return [];
 };
-var firstPageView = (t, shown) => v_flex3().id("vibest-first-page").size_full().p(16).gap(INLINE_GAP_TIGHT).items_center().justify_center().bg(t.background).text_size(BODY).children(pageContent(t, shown));
-var fieldLabel = (t, text) => div6().mt(16).mb(INLINE_GAP_TIGHT).text_size(META).text_color(t.muted).child(text);
+var firstPageView = (t, shown) => v_flex4().id("vibest-first-page").size_full().p(16).gap(INLINE_GAP_TIGHT).items_center().justify_center().text_size(BODY).children(pageContent(t, shown));
+var fieldLabel = (t, text) => div7().mt(16).mb(INLINE_GAP_TIGHT).text_size(BODY).font_medium().text_color(t.foreground).child(text);
 var folderField = (t, { folder, chooseFolder }) => {
   if (folder === null)
     return button("popup-folder", "Choose folder").w_full().h(FIELD_HEIGHT).gap(INLINE_GAP).items_center().justify_center().rounded(RADIUS).border(1).border_color(t.border).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => chooseFolder(cx)).child(svg4(icon("folder")).size(CHROME_ICON).flex_none().text_color(t.muted)).child("Choose folder");
   const name = folder.directory.split("/").filter(Boolean).at(-1) ?? folder.directory;
-  return h_flex4().h(FIELD_HEIGHT).pl(CARD_INSET_X).pr(INLINE_GAP).gap(INLINE_GAP).items_center().rounded(RADIUS).border(1).border_color(t.border).child(appTile(projectMark(name), null, null, t.popover)).child(div6().flex_none().child(name)).child(div6().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(shortPath(folder.directory, home2()))).child(actionPill(t, "popup-folder-change", "Change folder", "Change", false, false, chooseFolder));
+  return h_flex4().h(FIELD_HEIGHT).pl(CARD_INSET_X).pr(INLINE_GAP).gap(INLINE_GAP).items_center().rounded(RADIUS).border(1).border_color(t.border).child(appTile(projectMark(name), null, null, t.popover)).child(div7().flex_none().child(name)).child(div7().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child(shortPath(folder.directory, home2()))).child(actionPill(t, "popup-folder-change", "Change folder", "Change", false, false, chooseFolder));
 };
 var harnessField = (t, shown) => {
   const { harnesses, chosen, pick, fix } = shown;
-  return v_flex3().id("popup-harnesses").role("radio_group").p(INLINE_GAP_TIGHT).rounded(RADIUS).border(1).border_color(t.border).children(harnessesStatus(t, harnesses)).children(harnesses.rows.map((harness) => {
+  return v_flex4().id("popup-harnesses").role("radio_group").p(INLINE_GAP_TIGHT).rounded(RADIUS).border(1).border_color(t.border).children(harnessesStatus(t, harnesses)).children(harnesses.rows.map((harness) => {
     if (!usable(harness))
       return harnessRow(t, harness, h_flex4(), fix);
     const on = harness.id === chosen?.id;
@@ -3029,31 +3171,34 @@ var popupContent = (t, shown) => {
   const { page, program, folder, harnesses, chosen, starting, note } = shown;
   if (page === "stopped")
     return [
-      div6().mt(16).child("Vibest isn't running."),
+      div7().mt(16).child("Vibest isn't running."),
       popupEnd(t, program.failed ? "Couldn't start Vibest" : "", startButton(t, program))
     ];
   if (page === "missing")
     return [
-      div6().mt(16).child(`Vibest isn't installed yet. ${GIVE_LINE}`),
-      div6().mt(INLINE_GAP).child(installLine(t)),
-      popupEnd(t, "", copyButton(t, program))
+      div7().mt(16).child(`Vibest isn't installed yet. ${GIVE_LINE}`),
+      div7().mt(INLINE_GAP).child(lineCard(t, INSTALL_LINE)),
+      popupEnd(t, "", copyButton(t, program, INSTALL_LINE))
     ];
   if (page !== null)
     return [];
   return [
     fieldLabel(t, "Folder"),
     folderField(t, shown),
-    ...folder?.git ? [] : [div6().mt(INLINE_GAP_TIGHT).text_size(META).text_color(t.muted).child(GIT_HINT)],
-    fieldLabel(t, harnesses.noneInstalled ? "Install one of these coding agents first" : "Coding agent"),
+    ...folder?.git ? [] : [
+      div7().mt(INLINE_GAP_TIGHT).whitespace_normal().text_size(META).line_height(META_LINE).text_color(t.muted).child(GIT_HINT)
+    ],
+    fieldLabel(t, harnesses.noneInstalled ? noAgentTitle() : "Coding agent"),
+    ...harnesses.noneInstalled ? [div7().mb(INLINE_GAP_TIGHT).child(noAgentLinks(t, "popup-install-links"))] : [],
     harnessField(t, shown),
     popupEnd(t, note, starting ? bigButton(t, "popup-start", "Starting…", false, true, shown.begin) : bigButton(t, "popup-start", "Start", true, folder === null || chosen === null, shown.begin))
   ];
 };
-var popupView = (t, shown) => v_flex3().id("vibest-welcome").track_focus(shown.handle).w_full().p(POPUP_INSET).text_size(BODY).text_color(t.foreground).child(h_flex4().items_center().justify_between().child(div6().text_size(POPUP_TITLE).child("Welcome to Vibest")).child(iconButton(t, "popup-close", "x", "Close", shown.dismiss))).child(div6().text_color(t.muted).child("Run projects, not sessions.")).children(popupContent(t, shown));
-var terminalBar = (t, title, dismiss) => h_flex4().size_full().pl(CARD_INSET_X).pr(INLINE_GAP_TIGHT).gap(INLINE_GAP).items_center().bg(t.background).text_size(BODY).text_color(t.foreground).child(div6().flex_1().min_w(0).truncate().child(title)).child(iconButton(t, "terminal-close", "x", "Close", dismiss));
+var popupView = (t, shown) => v_flex4().id("vibest-welcome").track_focus(shown.handle).w_full().p(POPUP_INSET).text_size(BODY).text_color(t.foreground).child(h_flex4().items_center().justify_between().child(div7().text_size(TITLE).font_semibold().child("Welcome to Vibest")).child(iconButton(t, "popup-close", "x", "Close", shown.dismiss))).child(div7().text_color(t.muted).child("Run projects, not sessions.")).children(popupContent(t, shown));
+var terminalBar = (t, title, dismiss) => h_flex4().size_full().pl(CARD_INSET_X).pr(INLINE_GAP_TIGHT).gap(INLINE_GAP).items_center().bg(t.background).text_size(BODY).text_color(t.foreground).child(div7().flex_1().min_w(0).truncate().child(title)).child(iconButton(t, "terminal-close", "x", "Close", dismiss));
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-first-start/index.ts
-var vibestProgram = new VibestProgram(exec);
+var vibestProgram = new VibestProgram(exec, vibestHome);
 var programView = (cx) => ({
   notify: () => cx.notify(),
   spawn: (task) => {
@@ -3102,8 +3247,8 @@ class FirstStartView extends View {
     if (overlay)
       closeOverlay(overlay);
   }
-  copy(cx) {
-    cx.write_to_clipboard(INSTALL_LINE);
+  copy(line, cx) {
+    cx.write_to_clipboard(line);
     this.copied = true;
     cx.notify();
   }
@@ -3177,14 +3322,15 @@ class FirstStartView extends View {
         failed: vibestProgram.failed,
         copied: this.copied,
         start: () => vibestProgram.start(this.programView),
-        copy: (cx) => this.copy(cx)
+        copy: (line, cx) => this.copy(line, cx)
       },
       harnesses: { ...offeredHarnesses(list.harnesses), loading: list.loading, failed: list.failed },
       chooseFolder: () => run4("vibest-sidebar.add-project"),
-      fix: runFix
+      fix: runFix,
+      openUpdate: () => run4("vibest-sidebar.open-update")
     };
     if (!overlay)
-      return firstPageView(t, shown);
+      return firstPageView(t, viewState.vibestUpdate.get()?.open ? { ...shown, page: null } : shown);
     const folder = this.folder ?? this.projectFolder();
     const chosen = chosenHarness(list.harnesses, this.picked);
     return popupView(t, {

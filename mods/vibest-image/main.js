@@ -63,6 +63,13 @@ var LIGHTS_INSET = 76 - EDGE;
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
 var RADIUS_SMALL = 4;
+var CLEAR = "#00000000";
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
@@ -90,7 +97,7 @@ var GLYPHS = new Map([["shell", "#4ade80"]]);
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
@@ -99,10 +106,18 @@ var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id,
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
 var BODY = 14;
-var META = 12;
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -145,6 +160,7 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -156,7 +172,7 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-image/index.ts
@@ -229,7 +245,7 @@ class ImageView extends View {
   }
   toolbar(title, overlay) {
     const t = themeColors();
-    return h_flex2().h(TOOLBAR_H).w_full().flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border).child(div3().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(title)).child(iconButton(t, "image-zoom-out", "minus", "Zoom out", (cx) => this.zoom(1 / STEP, cx))).child(button("image-fit", "Fit the window").w(52).flex_none().justify_center().rounded(RADIUS_SMALL).text_size(META).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.show(FIT, cx)).child(`${Math.round(this.view.zoom * 100)}%`)).child(iconButton(t, "image-zoom-in", "plus", "Zoom in", (cx) => this.zoom(STEP, cx))).child(iconButton(t, "image-close", "x", "Close", () => {
+    return h_flex2().h(TOOLBAR_H).w_full().flex_none().px(12).gap(4).items_center().border_b(1).border_color(t.border).child(div3().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(title)).child(iconButton(t, "image-zoom-out", "minus", "Zoom out", (cx) => this.zoom(1 / STEP, cx))).child(button("image-fit", "Fit the window").w(60).flex_none().justify_center().rounded(RADIUS_SMALL).text_size(BODY).font_medium().text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => this.show(FIT, cx)).child(`${Math.round(this.view.zoom * 100)}%`)).child(iconButton(t, "image-zoom-in", "plus", "Zoom in", (cx) => this.zoom(STEP, cx))).child(iconButton(t, "image-close", "x", "Close", () => {
       if (overlay)
         closeOverlay(overlay);
     }));

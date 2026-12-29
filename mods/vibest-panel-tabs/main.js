@@ -1386,19 +1386,31 @@ var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo"
 
 // packages/state/src/github-pull.ts
 var pullColor = (t, state) => ({ open: t.ansi2, draft: t.muted, merged: t.ansi5, closed: t.ansi1 })[state];
-var GITHUB = "github.com/";
-var githubRepositories = (repositories) => repositories.flatMap(({ path, identity }) => identity?.startsWith(GITHUB) ? [{ path, name: identity.slice(GITHUB.length) }] : []);
 
 // packages/state/src/panel-file.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
 var fileName = (path) => path.split("/").pop() || path;
 
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
 var ALL_TABS = [
   "overview",
-  "attention",
   "agents",
   "issues",
   "notes",
@@ -1409,7 +1421,6 @@ var ALL_TABS = [
 ];
 var PANEL_LABELS = {
   overview: "Overview",
-  attention: "Attention",
   agents: "Agents",
   issues: "Issues",
   notes: "Notes",
@@ -1456,6 +1467,7 @@ var tabClosable = (tab, open) => open.length > 1 && tab !== PINNED_TAB;
 
 // packages/state/src/panel-state.ts
 var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var isListTab = (tab) => tab === "issues" || tab === "prs" || tab === "library";
 var initial = {
   badges: { agents: 0, issues: 0 },
   open: openTabs([]),
@@ -1467,16 +1479,67 @@ var initial = {
   filesTreeOpen: true,
   mdSource: false
 };
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+var listOpen = (state, tab) => state.lists?.open?.[tab] ?? null;
+var listBack = (state, tab) => {
+  if (!state.lists?.open?.[tab])
+    return state;
+  const nextOpen = { ...state.lists.open };
+  delete nextOpen[tab];
+  return { ...state, lists: { open: nextOpen, hidden: state.lists.hidden ?? [] } };
 };
-var patchPanel = (panels, key, patch) => ({
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
+};
+var projectPanel = (panels, key, hasRepository = () => false) => {
+  const saved = panels[key];
+  if (!saved)
+    return hasRepository() ? { ...initial, open: [...initial.open, "prs"] } : initial;
+  return { ...initial, ...saved, active: validActive(saved.active), open: openTabs(saved.open) };
+};
+var replacePanel = (panels, key, next) => ({
   ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
+  [key]: next
+});
+var patchPanel = (panels, key, patch, hasRepository) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key, hasRepository), ...patch }
 });
 var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "attention" && item !== "files" && item !== "changes" && item !== "prs";
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
 var openItem = (state, item, keep = false) => {
   if (isPanelTab(item))
     return {
@@ -1484,13 +1547,22 @@ var openItem = (state, item, keep = false) => {
       active: item,
       open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
     };
+  const listTab = listTabOf(item);
+  if (listTab !== null) {
+    if (!keep) {
+      const lists = { open: { ...state.lists?.open, [listTab]: item }, hidden: state.lists?.hidden ?? [] };
+      return openItem({ ...state, lists }, listTab, true);
+    }
+    if (sameFile(listOpen(state, listTab), item))
+      state = listBack(state, listTab);
+  }
   const { files, preview } = state;
   const existing = files.find((file) => sameFile(file, item));
   if (existing)
     return {
       ...state,
       active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      files: item.project || item.issue ? files.map((file) => file === existing ? item : file) : files,
       preview: keep && sameFile(item, preview) ? null : preview
     };
   return {
@@ -1500,10 +1572,24 @@ var openItem = (state, item, keep = false) => {
     preview: keep ? preview : item
   };
 };
+var selectItem = (state, item) => {
+  if (isPanelTab(item))
+    return openItem(state, item);
+  const existing = state.files.find((file) => sameFile(file, item));
+  if (existing)
+    return { ...state, active: existing };
+  return openItem(state, item, false);
+};
+var clickTab = (state, tab, visible = true) => {
+  if (visible && state.active === tab && isListTab(tab))
+    return listBack(state, tab);
+  return openItem(state, tab);
+};
 var closeItem = (state, item) => {
   if (isPanelTab(item)) {
-    const { open, next } = closeTab(state.open, item);
-    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
+    const cleared = isListTab(item) ? listBack(state, item) : state;
+    const { open, next } = closeTab(cleared.open, item);
+    return { ...cleared, open, active: item === cleared.active && next !== null ? next : cleared.active };
   }
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
@@ -1511,16 +1597,17 @@ var closeItem = (state, item) => {
   if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
+  return next ? selectItem(rest, next) : openItem(rest, item.pull ? "prs" : item.issue ? "issues" : item.project ? "library" : "files");
 };
 
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
 var sharesName = (environments, { environmentId, name }) => environments.some((each) => each.environmentId !== environmentId && each.name === name);
@@ -1588,7 +1675,7 @@ var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.envi
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var shown = (s) => s.address === null ? 0 : 1;
 var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -1634,7 +1721,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -1806,16 +1893,23 @@ var LIGHTS_INSET = 76 - EDGE;
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
 var RADIUS_SMALL = 4;
+var CLEAR = "#00000000";
 var INLINE_GAP_TIGHT = 4;
 var TAB_HEIGHT = 28;
-var MENU_ROW_H = 30;
-var MENU_PAD = 5;
-var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).border(1).border_color(t.border).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+var MENU_ROW_H = 28;
+var MENU_PAD = 4;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
+var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
 var CONTEXT_ROW_H = MENU_ROW_H;
 var SEPARATOR_H = 9;
-var MENU_PAD_Y = 12;
+var MENU_PAD_Y = 2 * MENU_PAD + 2;
 var contextMenuHeight = (items) => {
   let height = MENU_PAD_Y;
   for (const item of items) {
@@ -1911,7 +2005,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -1927,6 +2025,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -1938,7 +2037,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -1958,9 +2057,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -2279,8 +2380,9 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -2439,6 +2541,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -2448,8 +2551,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -2563,9 +2668,13 @@ var panelProject = (state = feed.state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-var readPanel = (key = panelProject().key) => projectPanel(viewState.panels.get(), key);
+var hasRepository = (key, member) => hasRepositories(member ?? panelProject().groups.flatMap((group) => group.members).find((each) => memberKeyOf(each) === key) ?? null);
+var readPanel = (key = panelProject().key, member) => projectPanel(viewState.panels.get(), key, () => hasRepository(key, member));
+var setPanel = (next, key = panelProject().key) => {
+  viewState.panels.setIfChanged(replacePanel(viewState.panels.get(), key, next));
+};
 var updatePanel = (patch, key = panelProject().key) => {
-  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
+  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch, () => hasRepository(key)));
 };
 var setPanelMode = (mode) => {
   if (!keepsPanelFocus(mode))
@@ -2579,13 +2688,25 @@ var setPanelMode = (mode) => {
 var showItem = (item, keep = false, key) => {
   if (isInspectorTab(item))
     setShared6(SIGNAL.panelShownAt, String(Date.now()));
-  updatePanel(openItem(readPanel(key), item, keep), key);
+  setPanel(openItem(readPanel(key), item, keep), key);
   if (panelMode(liveLayout()) === "chat")
     setPanelMode("panel");
 };
 var showPanelTab = (tab) => showItem(tab);
-var showPanelFile = (file, keep = false) => showItem(file, keep);
-var closePanelItem = (item) => updatePanel(closeItem(readPanel(), item));
+var clickPanelTab = (tab, visible = true) => {
+  if (isInspectorTab(tab))
+    setShared6(SIGNAL.panelShownAt, String(Date.now()));
+  setPanel(clickTab(readPanel(), tab, visible));
+  if (panelMode(liveLayout()) === "chat")
+    setPanelMode("panel");
+};
+var showPanelFile = (file, keep = false, key) => showItem(file, keep, key);
+var selectPanelFile = (file, key) => {
+  setPanel(selectItem(readPanel(key), file), key);
+  if (panelMode(liveLayout()) === "chat")
+    setPanelMode("panel");
+};
+var closePanelItem = (item) => setPanel(closeItem(readPanel(), item));
 var closeActivePanelTab = () => {
   const panel = findNode(liveLayout(), RIGHT_PANEL);
   if (!panel || panel.hidden)
@@ -2647,6 +2768,12 @@ var VIEW_CHILD = new Map([
   ["hub", "hub-view"],
   ["first", "first-view"]
 ]);
+var showOverviewAttention = () => {
+  setShared7(SIGNAL.hubItem, "section");
+  showPanelTab("overview");
+  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
+    setPanelMode("split");
+};
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu.ts
 var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
@@ -2707,7 +2834,7 @@ var GLYPHS = new Map([["shell", "#4ade80"]]);
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
 var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
@@ -2724,26 +2851,25 @@ var fileBadge = (t, nameOrPath, compact = false) => {
   if (visual.kind === "image") {
     return h_flex2().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child("IMG");
   }
-  return h_flex2().w(compact ? 26 : 28).h(compact ? 18 : 20).flex_none().items_center().justify_center().child(svg3("mods/files/file.svg").size(INLINE_ICON).flex_none().text_color(color));
+  return h_flex2().w(compact ? 26 : 28).h(compact ? 18 : 20).flex_none().items_center().justify_center().child(svg3(icon("file")).size(INLINE_ICON).flex_none().text_color(color));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
 var PULL_ICONS = {
-  open: "mods/vibest-agents/pull-request.svg",
-  draft: "mods/vibest-prs/pull-request-draft.svg",
-  merged: "mods/vibest-prs/git-merge.svg",
-  closed: "mods/vibest-prs/pull-request-closed.svg"
+  open: "pull-request",
+  draft: "pull-request-draft",
+  merged: "git-merge",
+  closed: "pull-request-closed"
 };
 var PANEL_ICONS = {
-  overview: "mods/vibest-panel-tabs/overview.svg",
-  attention: "mods/vibest-sidebar/attention.svg",
+  overview: "overview",
   agents: "layers",
   issues: "circle-check",
   notes: "file-text",
   library: "files",
   files: "folder",
   changes: "git-compare",
-  prs: "mods/vibest-agents/pull-request.svg"
+  prs: "pull-request"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/sidebar-toggle.ts
@@ -2752,6 +2878,15 @@ var BAR_PAD = BAR_TOP - EDGE - CARD_BORDER;
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -2794,6 +2929,7 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -2805,12 +2941,12 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-tabs/index.ts
 var TAB_MAX_WIDTH = 200;
-var tabBody = (t, selected, room) => h_flex3().h(TAB_HEIGHT).max_w(Math.min(room, TAB_MAX_WIDTH)).flex_none().pl(6).pr(2).gap(3).items_center().text_size(BODY).map((el) => cardTab(t, el, selected)).cursor_pointer();
+var tabBody = (t, selected, room) => h_flex3().h(TAB_HEIGHT).max_w(Math.min(room, TAB_MAX_WIDTH)).flex_none().pl(8).pr(2).gap(6).items_center().text_size(BODY).font_medium().map((el) => cardTab(t, el, selected)).cursor_pointer();
 
 class PanelTabs extends View {
   dragged = null;
@@ -2878,17 +3014,19 @@ class PanelTabs extends View {
       return popup;
     return popup.content(div3().id("panel-tab-hint").role("tooltip").px(8).py(4).rounded(4).bg(t.popover).shadow_md().text_size(META).text_color(t.foreground).child(label));
   }
-  tab(t, state, item, on, badge, relativePath) {
+  tab(t, state, item, on, badge, relativePath, panelVisible = true) {
     const builtIn = isPanelTab(item);
     const pull = builtIn ? undefined : item.pull;
-    const title = builtIn ? PANEL_LABELS[item] : pull ? `#${pull.number}` : fileName(item.path);
+    const issue = builtIn ? undefined : item.issue;
+    const title = builtIn ? PANEL_LABELS[item] : pull ? `#${pull.number}` : issue ? `I-${issue.number}` : fileName(item.path);
     const label = badge > 0 ? title + " " + badge : title;
     const id = builtIn ? `panel-tab-${item}` : `panel-file-${item.on ?? ""}:${item.path}`;
-    const name = builtIn ? title : pull ? `Pull request ${title}` : controlName(relativePath ?? title, undefined, item.on);
+    const name = builtIn ? title : pull ? `Pull request ${title}` : issue ? `Issue ${title}` : controlName(relativePath ?? title, undefined, item.on);
     const closable = !builtIn || tabClosable(item, state.open);
     const preview = !builtIn && sameFile(item, state.preview);
     const showsClose = this.hovered === id && this.dragged === null;
-    const tooltip = builtIn ? label : item.path + (preview ? " · Double-click to keep" : "");
+    const tooltip = builtIn ? label : issue ? title : item.path + (preview ? " · Double-click to keep" : "");
+    const close = () => iconButton(t, `${id}-x`, "x", controlName(builtIn ? "Close tab" : "Close file", name), () => closePanelItem(item));
     return tabBody(t, on, this.stripWidth).id(`${id}-body`).on_hover((over, cx) => this.hover(id, over, cx)).when(this.dragged === item, (el) => el.opacity(0.6)).on_mouse_down("left", (_e, cx) => {
       this.delay?.cancel();
       this.tip = false;
@@ -2904,15 +3042,16 @@ class PanelTabs extends View {
     }).when(builtIn, (el) => el.on_mouse_move((_e, cx) => {
       if (builtIn)
         this.dragOver(item, cx);
-    }).on_mouse_up("left", (_e, cx) => this.drop(cx))).child(builtIn ? svg4(icon(PANEL_ICONS[item])).size(INLINE_ICON).flex_none() : pull ? svg4(PULL_ICONS[pull.state]).size(INLINE_ICON).flex_none().text_color(pullColor(t, pull.state)) : fileBadge(t, item.path, true)).child(h_flex3().flex_initial().min_w(0).gap(3).items_center().child(div3().min_w(0).truncate().when(preview, (el) => el.italic()).child(title)).when(badge > 0, (el) => el.child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.dim)))).when(closable, (el) => el.child(h_flex3().w(HIT_BOX).h(HIT_BOX).flex_none().when(showsClose, (slot) => slot.child(iconButton(t, `${id}-x`, "x", controlName(builtIn ? "Close tab" : "Close file", name), () => closePanelItem(item)))))).map((body) => tabItem(id, preview ? name + ", preview" : name, on).flex_none().on_click((event) => builtIn ? showPanelTab(item) : showPanelFile(item, event.click_count === 2)).child(body)).map((tab) => this.hint(t, id, tab, tooltip));
+    }).on_mouse_up("left", (_e, cx) => this.drop(cx))).child(builtIn ? svg4(icon(PANEL_ICONS[item])).size(CHROME_ICON).flex_none() : pull ? svg4(icon(PULL_ICONS[pull.state])).size(CHROME_ICON).flex_none().text_color(pullColor(t, pull.state)) : issue ? svg4(icon(PANEL_ICONS.issues)).size(CHROME_ICON).flex_none() : fileBadge(t, item.path, true)).child(h_flex3().flex_initial().min_w(0).gap(6).items_center().child(div3().min_w(0).truncate().when(preview, (el) => el.italic()).child(title)).when(badge > 0, (el) => el.child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.muted)))).when(closable && on, (el) => el.child(close())).when(!on, (el) => el.pr(8)).when(closable && !on && showsClose, (el) => el.relative().child(div3().absolute().top(2).right(2).rounded(RADIUS).bg(t.background).child(close().bg(t.hover)))).map((body) => tabItem(id, preview ? name + ", preview" : name, on).flex_none().on_click((event) => builtIn ? clickPanelTab(item, panelVisible) : event.click_count === 2 ? showPanelFile(item, true) : selectPanelFile(item)).child(body)).map((tab) => this.hint(t, id, tab, tooltip));
   }
   pinnedTab(t, tab, on, badge) {
     const title = PANEL_LABELS[tab];
     const label = badge > 0 ? `${title} ${badge}` : title;
-    return tabItem(`panel-tab-${tab}`, label, on).flex_none().on_click(() => showPanelTab(tab)).on_mouse_down("right", (_e, cx) => {
+    const tip = badge > 0 ? `${title} · ${badge} waiting for you` : title;
+    return tabItem(`panel-tab-${tab}`, label, on).flex_none().on_click(() => badge > 0 ? showOverviewAttention() : showPanelTab(tab)).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       openPanelTabContextMenu({ kind: "tab", tab });
-    }).child(h_flex3().h(TAB_HEIGHT).min_w(TAB_HEIGHT).justify_center().items_center().map((el) => cardTab(t, el, on)).cursor_pointer().child(svg4(icon(PANEL_ICONS[tab])).size(INLINE_ICON).flex_none()).when(badge > 0, (el) => el.px(INLINE_GAP_TIGHT).gap(3).child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.foreground)))).map((el) => h_flex3().id(`panel-tab-wrap-${tab}`).flex_none().tooltip(title).child(el));
+    }).child(h_flex3().h(TAB_HEIGHT).min_w(TAB_HEIGHT).justify_center().items_center().map((el) => cardTab(t, el, on)).cursor_pointer().child(svg4(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none()).when(badge > 0, (el) => el.px(INLINE_GAP_TIGHT).gap(3).child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.blocked)))).map((el) => h_flex3().id(`panel-tab-wrap-${tab}`).flex_none().tooltip(tip).child(el));
   }
   strip(tabs) {
     return h_flex3().id("panel-tab-space").on_scroll_wheel(() => {
@@ -2932,15 +3071,14 @@ class PanelTabs extends View {
     const chat = mode === "chat";
     const full = chat || mode === "panel";
     const { chosen, member, key } = panelProject();
-    const state = readPanel(key);
+    const state = readPanel(key, member);
     const { files, badges } = state;
     const counts = new Map([
       ["agents", chosen ? groupAgents(chosen.group, chosen.top).length : 0],
       ["issues", badges.issues]
     ]);
-    const github = githubRepositories(member?.project.project.repositories ?? []).length > 0;
     const git = hasRepositories(member);
-    const offered = (tab) => tab === "prs" ? github : tab !== "changes" || git;
+    const offered = (tab) => git || tab !== "changes" && tab !== "prs";
     const open = state.open.filter((tab) => !isPinnedTab(tab) && offered(tab));
     const closed = ALL_TABS.filter((tab) => !isPinnedTab(tab) && !state.open.includes(tab) && offered(tab));
     const { projects } = viewState.hubCounts.get();
@@ -2965,7 +3103,7 @@ class PanelTabs extends View {
     const noSidebar = full && Boolean(findNode(layout, "sidebar")?.hidden);
     const project = chosen ? fullName(chosen.group) : "Chat";
     const fullLabel = full ? "Exit full screen" : "Enter full screen";
-    const tabs = open.map((tab) => this.tab(t, state, tab, !chat && state.active === tab, counts.get(tab) ?? 0));
+    const tabs = open.map((tab) => this.tab(t, state, tab, !chat && state.active === tab, counts.get(tab) ?? 0, undefined, !chat));
     if (full) {
       tabs.unshift(tabItem("panel-chat", controlName("Chat:", project), chat).flex_none().on_click(() => setPanelMode("chat")).child(tabBody(t, chat, this.stripWidth).id("panel-chat-body").on_hover((over, cx) => this.hover("panel-chat", over, cx)).child(svg4(icon("terminal")).size(INLINE_ICON).flex_none()).child(div3().flex_initial().min_w(0).truncate().child(project))).map((tab) => this.hint(t, "panel-chat", tab, project)));
     }
@@ -2973,7 +3111,7 @@ class PanelTabs extends View {
       const path = relativeFilePath(file, member?.project.project.directory) ?? relativeFilePath(file, chosen?.top?.session.directory);
       tabs.push(this.tab(t, state, file, !chat && sameFile(file, visibleDoc(state)), 0, path));
     }
-    return h_flex3().size_full().min_w(0).pl(noSidebar && lightsShown() ? LIGHTS_INSET : EDGE).pr(EDGE).pt(BAR_PAD).gap(PANEL_TAB_GAP).items_center().overflow_hidden().bg(t.background).id("panel-tabs").track_focus(this.handle).on_mouse_down("left", (_e, cx) => {
+    return h_flex3().size_full().min_w(0).pl(noSidebar && lightsShown() ? LIGHTS_INSET : EDGE).pr(EDGE).py(BAR_PAD).gap(PANEL_TAB_GAP).items_center().overflow_hidden().id("panel-tabs").track_focus(this.handle).on_mouse_down("left", (_e, cx) => {
       this.focusPanel();
       cx.notify();
     }).on_mouse_down_out((e) => {
@@ -2993,13 +3131,13 @@ class PanelTabs extends View {
     }).on_mouse_up("left", (_e, cx) => this.drop(cx)).on_hover((hovered, cx) => {
       if (!hovered)
         this.drop(cx);
-    }).when(noSidebar, (el) => el.child(iconButton(t, "panel-sidebar", "mods/vibest-panel-tabs/panel-left.svg", "Show sidebar", () => run5("layout.show", { id: "sidebar" })))).child(this.pinnedTab(t, PINNED_TAB, !chat && state.active === PINNED_TAB, 0)).child(this.pinnedTab(t, "attention", !chat && state.active === "attention", waiting)).child(this.strip(tabs)).when(closed.length > 0, (el) => el.child(iconButton(t, "panel-tab-add", "plus", "Add panel tab", () => openMenu({
+    }).when(noSidebar, (el) => el.child(iconButton(t, "panel-sidebar", "panel-left", "Show sidebar", () => run5("layout.show", { id: "sidebar" })))).child(this.pinnedTab(t, PINNED_TAB, !chat && state.active === PINNED_TAB, waiting)).child(this.strip(tabs)).when(closed.length > 0, (el) => el.child(iconButton(t, "panel-tab-add", "plus", "Add panel tab", () => openMenu({
       mod: "vibest-panel-menu",
       kind: "popup",
       width: 160,
       height: 2 * MENU_PAD + MENU_ROW_H * closed.length,
       props: { tabs: closed }
-    })).tooltip("Add panel tab"))).child(iconButton(t, "panel-full-screen", full ? "mods/vibest-panel-tabs/minimize.svg" : "mods/vibest-panel-tabs/maximize.svg", fullLabel, () => setPanelMode(full ? "split" : "panel")).tooltip(fullLabel)).child(iconButton(t, "panel-right", "panel-right", "Hide panel", () => setPanelMode("hidden")).tooltip("Hide panel"));
+    })).tooltip("Add panel tab"))).child(iconButton(t, "panel-full-screen", full ? "minimize" : "maximize", fullLabel, () => setPanelMode(full ? "split" : "panel")).tooltip(fullLabel)).child(iconButton(t, "panel-right", "panel-right-shown", "Hide panel", () => setPanelMode("hidden")).tooltip("Hide panel"));
   }
 }
 export {

@@ -1376,14 +1376,28 @@ var nameList = (names) => {
 };
 
 // packages/state/src/panel-file.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
 
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
 var ALL_TABS = [
   "overview",
-  "attention",
   "agents",
   "issues",
   "notes",
@@ -1413,9 +1427,10 @@ var closeTab = (open, tab) => {
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
@@ -1589,7 +1604,7 @@ var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.envi
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var shown = (s) => s.address === null ? 0 : 1;
 var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -1635,7 +1650,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -1824,22 +1839,23 @@ var previousProjectTab = (state, projectKey) => {
   }
   return list.entries.find((entry) => entryTabKey(entry) !== list.activeKey) ?? null;
 };
-var lastActiveProjectTab = (state, projectKey) => {
+var lastActiveProjectTab = (state, projectKey, environmentId) => {
   const list = projectTabList(state, projectKey);
+  const fits = (entry) => environmentId === undefined || entry.environmentId === environmentId;
   if (list.entries.length === 0)
     return null;
   const byKey = new Map(list.entries.map((entry) => [entryTabKey(entry), entry]));
   if (list.activeKey !== null) {
     const active = byKey.get(list.activeKey);
-    if (active)
+    if (active && fits(active))
       return active;
   }
   for (const key of list.mru) {
     const match = byKey.get(key);
-    if (match)
+    if (match && fits(match))
       return match;
   }
-  return list.entries[0] ?? null;
+  return list.entries.find(fits) ?? null;
 };
 var projectTabAtIndex = (state, projectKey, oneBasedIndex) => {
   if (oneBasedIndex < 1)
@@ -2062,14 +2078,22 @@ var RADIUS = 8;
 var RADIUS_SMALL = 4;
 var CLEAR = "#00000000";
 var CONTROL_INSET_X = 8;
+var INLINE_GAP = 8;
 var INLINE_GAP_TIGHT = 4;
 var ROW_HEIGHT = 24;
-var MENU_ROW_H = 30;
+var MENU_ROW_H = 28;
+var MENU_PAD = 4;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
 
 // apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
 var CONTEXT_ROW_H = MENU_ROW_H;
 var SEPARATOR_H = 9;
-var MENU_PAD_Y = 12;
+var MENU_PAD_Y = 2 * MENU_PAD + 2;
 var contextMenuHeight = (items) => {
   let height = MENU_PAD_Y;
   for (const item of items) {
@@ -2087,9 +2111,9 @@ var projectContextItems = (input) => {
     {
       kind: "action",
       id: "project-new-session",
-      label: "New session…",
-      icon: "plus",
-      action: { kind: "open-new-menu", projectKey: group.key }
+      label: "Start with a task…",
+      icon: "square-pen",
+      action: { kind: "start-task", projectKey: group.key, environmentId: null }
     }
   ];
   if (primary?.project.project.directory && primary.machine !== undefined) {
@@ -2167,7 +2191,7 @@ var agentRowContextItems = (input) => {
       kind: "action",
       id: "ses-handoff",
       label: "Hand off…",
-      icon: "mods/vibest-start/arrow-up.svg",
+      icon: "arrow-up",
       action: { kind: "handoff-session", session: { environmentId, sessionId } }
     });
     items.push({
@@ -2267,6 +2291,147 @@ var sessionName = (session, label) => {
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
 import { openOverlay, setShared, shared } from "herdr";
 
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var isListTab = (tab) => tab === "issues" || tab === "prs" || tab === "library";
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var listOpen = (state, tab) => state.lists?.open?.[tab] ?? null;
+var listBack = (state, tab) => {
+  if (!state.lists?.open?.[tab])
+    return state;
+  const nextOpen = { ...state.lists.open };
+  delete nextOpen[tab];
+  return { ...state, lists: { open: nextOpen, hidden: state.lists.hidden ?? [] } };
+};
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
+};
+var projectPanel = (panels, key, hasRepository = () => false) => {
+  const saved = panels[key];
+  if (!saved)
+    return hasRepository() ? { ...initial, open: [...initial.open, "prs"] } : initial;
+  return { ...initial, ...saved, active: validActive(saved.active), open: openTabs(saved.open) };
+};
+var replacePanel = (panels, key, next) => ({
+  ...panels,
+  [key]: next
+});
+var patchPanel = (panels, key, patch, hasRepository) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key, hasRepository), ...patch }
+});
+var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
+var isInspectorTab = (item) => isPanelTab(item) && item !== "files" && item !== "changes" && item !== "prs";
+var panelChild = (active) => {
+  if (isInspectorTab(active))
+    return "agents";
+  if (isPanelTab(active))
+    return active;
+  if (active.pull)
+    return "prs";
+  if (active.issue)
+    return "agents";
+  return "files";
+};
+var openItem = (state, item, keep = false) => {
+  if (isPanelTab(item))
+    return {
+      ...state,
+      active: item,
+      open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
+    };
+  const listTab = listTabOf(item);
+  if (listTab !== null) {
+    if (!keep) {
+      const lists = { open: { ...state.lists?.open, [listTab]: item }, hidden: state.lists?.hidden ?? [] };
+      return openItem({ ...state, lists }, listTab, true);
+    }
+    if (sameFile(listOpen(state, listTab), item))
+      state = listBack(state, listTab);
+  }
+  const { files, preview } = state;
+  const existing = files.find((file) => sameFile(file, item));
+  if (existing)
+    return {
+      ...state,
+      active: item,
+      files: item.project || item.issue ? files.map((file) => file === existing ? item : file) : files,
+      preview: keep && sameFile(item, preview) ? null : preview
+    };
+  return {
+    ...state,
+    active: item,
+    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
+    preview: keep ? preview : item
+  };
+};
+var selectItem = (state, item) => {
+  if (isPanelTab(item))
+    return openItem(state, item);
+  const existing = state.files.find((file) => sameFile(file, item));
+  if (existing)
+    return { ...state, active: existing };
+  return openItem(state, item, false);
+};
+var closeItem = (state, item) => {
+  if (isPanelTab(item)) {
+    const cleared = isListTab(item) ? listBack(state, item) : state;
+    const { open, next } = closeTab(cleared.open, item);
+    return { ...cleared, open, active: item === cleared.active && next !== null ? next : cleared.active };
+  }
+  const at = state.files.findIndex((file) => sameFile(file, item));
+  const files = state.files.filter((file) => !sameFile(file, item));
+  const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
+  if (!sameFile(item, visibleDoc(state)))
+    return rest;
+  const next = files[Math.min(at, files.length - 1)];
+  return next ? selectItem(rest, next) : openItem(rest, item.pull ? "prs" : item.issue ? "issues" : item.project ? "library" : "files");
+};
+
 // apps/vibest-herdr-app-layout/src/shared/view-state-slots.ts
 var text = (stored) => String(stored ?? "");
 var json = (stored, empty) => {
@@ -2303,7 +2468,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -2319,6 +2488,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -2330,7 +2500,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -2350,9 +2520,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -2361,67 +2533,6 @@ var openMenu = (spec) => {
   const menu = `${Date.now()}:${Math.random()}`;
   setShared(OPEN_MENU_KEY, menu);
   openOverlay({ ...spec, props: { ...spec.props, menu } });
-};
-
-// packages/state/src/panel-state.ts
-var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
-};
-var patchPanel = (panels, key, patch) => ({
-  ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
-});
-var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
-var isInspectorTab = (item) => isPanelTab(item) && item !== "attention" && item !== "files" && item !== "changes" && item !== "prs";
-var panelChild = (active) => isInspectorTab(active) ? "agents" : isPanelTab(active) ? active : active.pull ? "prs" : "files";
-var openItem = (state, item, keep = false) => {
-  if (isPanelTab(item))
-    return {
-      ...state,
-      active: item,
-      open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
-    };
-  const { files, preview } = state;
-  const existing = files.find((file) => sameFile(file, item));
-  if (existing)
-    return {
-      ...state,
-      active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
-      preview: keep && sameFile(item, preview) ? null : preview
-    };
-  return {
-    ...state,
-    active: item,
-    files: preview && !keep ? files.map((file) => sameFile(file, preview) ? item : file) : [...files, item],
-    preview: keep ? preview : item
-  };
-};
-var closeItem = (state, item) => {
-  if (isPanelTab(item)) {
-    const { open, next } = closeTab(state.open, item);
-    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
-  }
-  const at = state.files.findIndex((file) => sameFile(file, item));
-  const files = state.files.filter((file) => !sameFile(file, item));
-  const rest = { ...state, files, preview: sameFile(item, state.preview) ? null : state.preview };
-  if (!sameFile(item, visibleDoc(state)))
-    return rest;
-  const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -2737,8 +2848,9 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -2812,7 +2924,7 @@ var focusedVibestSession = (groups, sessions, allPanes) => heldSession(groups) ?
 var liveProjectTabs = (input) => {
   const liveSessions = [];
   for (const group of input.groups) {
-    for (const session of group.sessions) {
+    for (const session of [...group.sessions].sort(byCreation)) {
       liveSessions.push({
         projectKey: group.key,
         environmentId: session.session.environmentId,
@@ -2919,15 +3031,17 @@ class VibestdError extends Error {
   reason;
   action;
   actionBy;
-  constructor(tag, message, reason, action, actionBy) {
+  status;
+  constructor(tag, message, reason, action, actionBy, status) {
     super(message);
     this.tag = tag;
     this.reason = reason;
     this.action = action;
     this.actionBy = actionBy;
+    this.status = status;
   }
 }
-var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy);
+var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy, status);
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -3050,6 +3164,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -3059,8 +3174,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -3142,7 +3259,6 @@ var everTalked = async () => ((await call("session.list", { query: { allProjects
 var archiveProject = async (projectId, environmentId, force = false) => {
   await call("project.archive", { params: { projectId }, payload: force ? { force: true } : {}, environmentId });
 };
-var addProject = async (directory) => (await call("project.add", { payload: { directory } }))?.projectId ?? null;
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
   raw = "";
@@ -3236,9 +3352,13 @@ var panelProject = (state = feed.state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-var readPanel = (key = panelProject().key) => projectPanel(viewState.panels.get(), key);
+var hasRepository = (key, member) => hasRepositories(member ?? panelProject().groups.flatMap((group) => group.members).find((each) => memberKeyOf(each) === key) ?? null);
+var readPanel = (key = panelProject().key, member) => projectPanel(viewState.panels.get(), key, () => hasRepository(key, member));
+var setPanel = (next, key = panelProject().key) => {
+  viewState.panels.setIfChanged(replacePanel(viewState.panels.get(), key, next));
+};
 var updatePanel = (patch, key = panelProject().key) => {
-  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
+  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch, () => hasRepository(key)));
 };
 var setPanelMode = (mode) => {
   if (!keepsPanelFocus(mode))
@@ -3249,7 +3369,7 @@ var setPanelMode = (mode) => {
       run(visible ? "layout.show" : "layout.hide", { id });
   }
 };
-var closePanelItem = (item) => updatePanel(closeItem(readPanel(), item));
+var closePanelItem = (item) => setPanel(closeItem(readPanel(), item));
 var closeActivePanelTab = () => {
   const panel = findNode(liveLayout(), RIGHT_PANEL);
   if (!panel || panel.hidden)
@@ -3268,6 +3388,11 @@ var startAmong = (request, places) => ({
   places,
   environmentId: places.some((place) => place.environmentId === request.environmentId) ? request.environmentId : places[0].environmentId
 });
+var projectTargetOn = (group, wanted, environmentId) => {
+  const restored = wanted !== null && wanted.environmentId === environmentId ? group.sessions.find((s) => sameSession(s.session, wanted) && s.address !== null) : undefined;
+  const liveTops = group.tops.filter((s) => s.session.environmentId === environmentId && s.address !== null);
+  return { session: restored ?? mainSession(liveTops), environmentId, fresh: false };
+};
 var followedTop = (group, start) => {
   if (start?.key !== group.key)
     return null;
@@ -3395,8 +3520,10 @@ import { machines, shared as shared8, spaces as spaces3 } from "herdr";
 var vibestIs = ({ note, installed }) => {
   if (note === "")
     return "ready";
-  if (note === MODS_OUTDATED)
-    return "mismatched";
+  if (note === LAYOUT_TOO_OLD)
+    return "layout-old";
+  if (note === VIBEST_TOO_OLD)
+    return "vibest-old";
   if (note !== NOT_CONNECTED)
     return "waiting";
   return installed === null ? "looking" : installed ? "stopped" : "missing";
@@ -3600,9 +3727,12 @@ var tabSessionRef = (tab, groups) => {
 
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
-var SECTION = 13;
+var HERDR_TERMINAL_FONT = "JetBrains Mono";
+var terminalFont = () => String(settings().font ?? "");
+var monoFont = () => terminalFont() || HERDR_TERMINAL_FONT;
 var BODY = 14;
 var META = 12;
+var BODY_LINE = "20px";
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 var statusText = (t, status) => {
@@ -3769,7 +3899,7 @@ var newTop = (group, fresh, environmentId = group.members[0].environmentId, task
     opened: behindPopup ? undefined : Math.random()
   });
 };
-var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
+var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer", agentsOnly = false) => {
   const shown = projectPageKey() === null ? spaces4().find((s) => s.active) : undefined;
   openMenu({
     mod: "vibest-new-menu",
@@ -3781,9 +3911,22 @@ var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
       projectKey: group.key,
       label: fullName(group),
       places: startPlaces(group),
-      environmentId: newWorkMember(group, shown, defaultEnvironmentId).environmentId
+      environmentId: newWorkMember(group, shown, defaultEnvironmentId).environmentId,
+      agentsOnly
     }
   });
+};
+var startProjectTerminal = (cx, group) => {
+  const shown = projectPageKey() === null ? spaces4().find((s) => s.active) : undefined;
+  const member = newWorkMember(group, shown);
+  const place = startPlaces(group).find((each) => each.environmentId === member.environmentId);
+  if (place)
+    requestNewTerminal(cx, group.key, place);
+};
+var startProjectTask = (group, cx) => {
+  const shown = projectPageKey() === null ? spaces4().find((s) => s.active) : undefined;
+  const member = newWorkMember(group, shown);
+  openSessionOrStart(group, { session: null, environmentId: member.environmentId, fresh: true }, cx);
 };
 var pendingLaunch = () => {
   const raw = shared9(PENDING_LAUNCH_KEY);
@@ -3884,6 +4027,7 @@ var openSessionOrStart = (group, { session, environmentId, fresh }, cx) => {
     showSession(session, group);
 };
 var openProject = (group, cx) => openProjectAt(group, lastActiveProjectTab(readProjectTabs(), group.key), cx);
+var openProjectOn = (group, environmentId, cx) => openSessionOrStart(group, projectTargetOn(group, lastActiveProjectTab(readProjectTabs(), group.key, environmentId), environmentId), cx);
 var closeStartTab = (groups, cx) => {
   closeStartPage(groups, startRequest(), {
     setStart,
@@ -4209,17 +4353,13 @@ var processContextAction = (groups, sessions, cx) => {
   if (!action)
     return;
   switch (action.kind) {
-    case "open-new-menu": {
-      const group = groups.find((g) => g.key === action.projectKey);
-      if (group)
-        openProjectNewMenu(group);
-      return;
-    }
     case "start-task": {
       const group = groups.find((g) => g.key === action.projectKey);
       if (group) {
-        const environmentId = action.environmentId ?? group.members[0].environmentId;
-        openSessionOrStart(group, { session: null, environmentId, fresh: true }, cx);
+        if (action.environmentId === null)
+          startProjectTask(group, cx);
+        else
+          openSessionOrStart(group, { session: null, environmentId: action.environmentId, fresh: true }, cx);
       }
       return;
     }
@@ -4315,6 +4455,15 @@ var SWITCHER_CLOSED = "switcher-closed:";
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -4358,7 +4507,6 @@ var THEME_COLORS = [
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
 var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
-var rowText = (t) => `${t.foreground}${isLight(t) ? "ad" : "c7"}`;
 var hoverOnGround = (t) => `${t.foreground}0f`;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
@@ -4371,7 +4519,7 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/first-start.ts
@@ -4394,6 +4542,13 @@ class FirstPopup {
   get covers() {
     return this.talked === false || this.shown !== null;
   }
+  suspend() {
+    if (this.shown === null)
+      return;
+    this.host.close(this.shown);
+    this.shown = null;
+    this.welcomed = false;
+  }
   follow({ vibest, popup, page }) {
     if (vibest === "ready" && !this.asked) {
       this.asked = true;
@@ -4406,7 +4561,8 @@ class FirstPopup {
       this.welcomed = true;
       this.shown = this.host.open();
     }
-    if (this.shown === null || this.talked !== true && vibest !== "mismatched")
+    const tooOld = vibest === "layout-old" || vibest === "vibest-old";
+    if (this.shown === null || this.talked !== true && !tooOld)
       return;
     this.host.close(this.shown);
     this.shown = null;
@@ -4434,6 +4590,9 @@ class FirstStartFollower {
       }
     });
   }
+  suspend() {
+    this.popup.suspend();
+  }
   follow(groups, state) {
     const middle = inTheMiddle();
     if (this.popup.over && middle === "terminal") {
@@ -4459,8 +4618,8 @@ class FirstStartFollower {
 }
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects-view.ts
-import { h_flex as h_flex3, HoverCard, v_flex as v_flex2 } from "gpui-base";
-import { div as div4, svg as svg4 } from "gpui-kit";
+import { h_flex as h_flex4, HoverCard, v_flex as v_flex2 } from "gpui-base";
+import { div as div5, svg as svg4 } from "gpui-kit";
 import { home as home2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
@@ -4513,7 +4672,7 @@ var toolTile = (path, size) => {
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
 var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
@@ -4521,7 +4680,7 @@ var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id,
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
@@ -4532,11 +4691,11 @@ var machineKinds = () => viewState.machineKinds.get();
 var ICONS = {
   server: "server",
   desktop: "monitor",
-  linux: "mods/vibest-sidebar/machine-linux.svg",
-  cloud: "mods/vibest-sidebar/machine-cloud.svg",
-  laptop: "mods/vibest-sidebar/machine-laptop.svg",
-  "mac-mini": "mods/vibest-sidebar/machine-mac-mini.svg",
-  "mac-studio": "mods/vibest-sidebar/machine-mac-studio.svg"
+  linux: "machine-linux",
+  cloud: "machine-cloud",
+  laptop: "machine-laptop",
+  "mac-mini": "machine-mac-mini",
+  "mac-studio": "machine-mac-studio"
 };
 var KIND_LABELS = {
   server: "Server",
@@ -4560,26 +4719,77 @@ var detectedKind = (machine) => {
 };
 var machineIcon = (machine) => kindIcon(chosenKinds()[machine ?? LOCAL] ?? detectedKind(machine));
 
+// apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
+import { h_flex as h_flex3 } from "gpui-base";
+import { div as div4, image as image2 } from "gpui-kit";
+var SIDEBAR_TILE = 18;
+var TILE = SIDEBAR_TILE;
+var LETTERS = 0.46;
+var BADGE = 10;
+var badged = (size, body, badge, ring, name) => div4().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div4().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
+var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div4().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
+var spaceTile = (color, text) => h_flex3().size(TILE).flex_none().items_center().justify_center().rounded(tileRadius(TILE)).bg(`${color}29`).text_size(TILE * LETTERS).font_semibold().text_color(color).child(text);
+
 // apps/vibest-herdr-app-layout/src/shared/sidebar-row.ts
+var isLightBackground = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var SIDEBAR_ROW = 36;
 var SIDEBAR_RADIUS = 10;
-var SIDEBAR_INSET = 6;
+var SIDEBAR_INSET = 0;
 var SIDEBAR_PAD = 9;
 var SIDEBAR_GAP = 4;
-var SIDEBAR_HEADER = 24;
+var SIDEBAR_HEADER = SIDEBAR_ROW;
 var SIDEBAR_CARD_RADIUS = 12;
-var sidebarRow = (t, el, on, hover = t.hover) => el.rounded(SIDEBAR_RADIUS).when(on, (s) => s.bg(t.selected).when(isLight(t), (lit) => lit.shadow_sm())).when(!on, (s) => s.hover((h) => h.bg(hover)));
+var sidebarHover = (t) => isLightBackground(t) ? `${t.background}ab` : t.hover;
+var sidebarGroupFill = (t) => isLightBackground(t) ? "#0000000b" : t.hover;
+var sidebarSelectedFill = (t) => isLightBackground(t) ? t.background : "#ffffff1f";
+var sidebarSelectedInk = (t) => isLightBackground(t) ? "#000000" : t.foreground;
+var sidebarRow = (t, el, on, hover = sidebarHover(t)) => el.rounded(SIDEBAR_RADIUS).when(on, (s) => s.bg(sidebarSelectedFill(t)).when(isLightBackground(t), (lit) => lit.shadow_sm())).when(!on, (s) => s.hover((h) => h.bg(hover)));
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects-view.ts
-var CARD_WIDTH = 280;
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/row-card.ts
 var CARD_DELAY = 500;
 var CARD_STAY = 300;
+var CARD_SWITCH = 350;
+var NO_CARD = { open: null, shown: false, pending: null, clicked: null };
+var rowEntered = (card, id) => {
+  if (card.clicked === id)
+    return card;
+  if (card.open === id)
+    return { ...card, pending: null, clicked: null };
+  if (card.open !== null && card.shown)
+    return { ...card, pending: id, clicked: null };
+  return { open: id, shown: false, pending: null, clicked: null };
+};
+var rowLeft = (card, id) => {
+  if (card.pending === id)
+    return { ...card, pending: null };
+  if (card.open === id && !card.shown)
+    return { ...card, open: null };
+  return card;
+};
+var cardShown = (card, id) => card.open === id ? { ...card, shown: true } : card;
+var cardEntered = (card, id) => card.open === id ? { ...card, shown: true, pending: null } : card;
+var cardSwitch = (card, id) => card.pending === id ? { open: id, shown: false, pending: null, clicked: null } : card;
+var cardExpired = (card, id) => {
+  if (card.open !== id)
+    return card;
+  if (card.pending !== null)
+    return { open: card.pending, shown: false, pending: null, clicked: null };
+  return { ...card, open: null, shown: false };
+};
+var cardClosed = (card) => ({
+  open: null,
+  shown: false,
+  pending: null,
+  clicked: card.open ?? card.clicked
+});
+var sidebarLeft = (card) => ({ ...card, clicked: null });
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects-view.ts
+var CARD_WIDTH = 304;
 var FOLDED_ROWS_MAX = 374;
 var ROW_CARD_WIDTH = 240;
-var SMALL_TILE = 14;
 var PLACE_MAX = 88;
 var LINK_ROW = 44;
-var HARNESS_TILE = 16;
 var FRAME_BORDER = 1;
 var FRAME_LEFT = 16;
 var FRAME_END = 3;
@@ -4591,6 +4801,7 @@ var rowName = (row) => {
     return controlName(row.title, undefined, row.label);
   return harnessTitle(sessionName(row, row.label), row.harness === null ? null : harnessVisual(row.harness, []));
 };
+var placed3 = (glyph) => h_flex4().size(SIDEBAR_TILE).flex_none().items_center().justify_center().child(glyph);
 
 class ProjectsView {
   t;
@@ -4599,7 +4810,7 @@ class ProjectsView {
     this.t = t;
     this.ui = ui;
   }
-  button(id, name, on, onClick, hover = this.t.hover) {
+  button(id, name, on, onClick, hover = sidebarHover(this.t)) {
     return button(id, name).h(SIDEBAR_ROW).px(SIDEBAR_PAD).gap(8).items_center().flex_none().map((el) => sidebarRow(this.t, el, on, hover)).cursor_pointer().on_click((_, cx) => {
       this.ui.closeCard(cx);
       onClick(cx);
@@ -4608,8 +4819,9 @@ class ProjectsView {
   row(id, name, on, onClick, hover) {
     return this.button(id, name, on, onClick, hover).mx(SIDEBAR_INSET).on_hover(this.ui.hover(id));
   }
-  title(text, strong) {
-    return div4().flex_1().min_w(0).truncate().text_size(BODY).text_color(strong ? this.t.foreground : rowText(this.t)).child(text);
+  title(text, on, strong = on) {
+    const ink = on ? sidebarSelectedInk(this.t) : strong || isLight(this.t) ? this.t.foreground : this.t.muted;
+    return div5().flex_1().min_w(0).truncate().text_size(BODY).text_color(ink).child(text);
   }
   mark(g, badge, ring, status) {
     return this.ui.tiles.tile(g, badge, ring, status);
@@ -4619,7 +4831,7 @@ class ProjectsView {
     return v_flex2().w(width).rounded(SIDEBAR_CARD_RADIUS).border(1).border_color(t.border).bg(t.popover).shadow_md();
   }
   withCard(id, trigger, card) {
-    return HoverCard.new(`card-${id}`).anchor("left_center").open_delay(CARD_DELAY).close_delay(CARD_STAY).trigger(trigger).content(this.ui.lastHovered === id ? card() : div4());
+    return HoverCard.new(`card-${id}`).anchor("left_center").open_delay(CARD_DELAY).close_delay(CARD_STAY).trigger(trigger).content(this.ui.lastHovered === id ? card().on_hover(this.ui.hoverCard(id)) : div5());
   }
   program(row) {
     if (row.kind === "terminal")
@@ -4627,11 +4839,11 @@ class ProjectsView {
     return row.harness === null ? [] : [harnessVisual(row.harness, []).label];
   }
   tile(row) {
-    return toolTile(row.kind === "terminal" ? "icons/shell.svg" : harnessVisual(row.harness ?? "", []).icon, HARNESS_TILE);
+    return toolTile(row.kind === "terminal" ? "icons/shell.svg" : harnessVisual(row.harness ?? "", []).icon, SIDEBAR_TILE);
   }
   rowCard(row, pinnedFrom) {
     const t = this.t;
-    return this.surface(ROW_CARD_WIDTH).px(14).py(10).text_size(META).text_color(t.muted).child(div4().text_size(BODY).font_medium().text_color(t.foreground).child(row.title)).when(pinnedFrom !== null, (el) => el.child(h_flex3().gap(6).py(2).items_center().child(this.ui.tiles.tile(pinnedFrom, null, t.popover, undefined, SMALL_TILE)).child(div4().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.projectLabel)))).child(div4().child([...this.program(row), environmentName(row)].join(" · "))).when(row.down !== null, (el) => el.child(div4().child(row.down)));
+    return this.surface(ROW_CARD_WIDTH).px(14).py(10).text_size(META).text_color(t.muted).child(div5().text_size(BODY).font_medium().text_color(t.foreground).child(row.title)).when(pinnedFrom !== null, (el) => el.child(h_flex4().gap(8).py(2).items_center().child(this.ui.tiles.tile(pinnedFrom, null, t.popover, undefined, SIDEBAR_TILE)).child(div5().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(row.projectLabel)))).child(div5().child([...this.program(row), environmentName(row)].join(" · "))).when(row.down !== null, (el) => el.child(div5().child(row.down)));
   }
   filled(el, row, place = null) {
     const label = statusText(this.t, row.status);
@@ -4642,17 +4854,21 @@ class ProjectsView {
         openTerminalRowMenu(row);
       else
         openTopbarTabContextMenu(row, row.controlName);
-    }).child(this.tile(row)).child(this.title(row.title, row.active)).when(place !== null, (line) => line.child(div4().flex_none().max_w(PLACE_MAX).truncate().text_size(META).text_color(this.t.dim).child(place))).when(label !== null, (line) => line.child(label)).when(row.down !== null, (line) => line.opacity(0.6));
+    }).child(this.tile(row)).child(this.title(row.title, row.active)).when(place !== null, (line) => line.child(div5().flex_none().max_w(PLACE_MAX).truncate().text_size(META).text_color(isLight(this.t) ? this.t.muted : this.t.dim).child(place))).when(label !== null, (line) => line.child(label)).when(row.down !== null, (line) => line.opacity(0.6));
   }
   newMenu(g) {
     return (cx) => {
       this.ui.closeCard(cx);
-      openProjectNewMenu(g);
+      openProjectNewMenu(g, undefined, "pointer", true);
     };
   }
-  foldedList(g, rows) {
+  starts(g) {
     const t = this.t;
-    return this.surface(CARD_WIDTH).rounded(SIDEBAR_RADIUS).p(4).gap(SIDEBAR_GAP).child(v_flex2().id("folded-rows").flex_none().gap(SIDEBAR_GAP).max_h(FOLDED_ROWS_MAX).overflow_y_scroll().children(withControlNames(rows, rowName).map((row) => this.filled(this.button(`folded-${row.key}`, row.controlName, row.active, (cx) => this.ui.openRow(row, cx)), row, otherComputer(row))))).child(this.button(`folded-new-${g.key}`, controlName("New session for", projectName(g)), false, this.newMenu(g)).child(svg4(icon("plus")).size(HARNESS_TILE).flex_none().text_color(t.muted)).child(div4().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.muted).child("New session")));
+    const item = (id, name, glyph, word, onClick) => actionPill(t, id, name, h_flex4().gap(INLINE_GAP_TIGHT).items_center().justify_center().child(svg4(icon(glyph)).size(INLINE_ICON).flex_none().text_color(t.muted)).child(div5().child(word)), false, false, onClick).flex_1().min_w(0).px(6);
+    return h_flex4().w_full().px(6).pb(6).gap(INLINE_GAP).child(item(`new-session-${g.key}`, "New agent", "plus", "Agent", this.newMenu(g))).child(item(`new-terminal-${g.key}`, "New terminal", "terminal", "Terminal", (cx) => this.ui.startTerminal(g, cx))).child(item(`start-with-task-${g.key}`, "Start with a task", "square-pen", "Task", (cx) => this.ui.startTask(g, cx)));
+  }
+  foldedList(g, rows) {
+    return this.surface(CARD_WIDTH).rounded(SIDEBAR_RADIUS).child(v_flex2().id("folded-rows").flex_none().p(4).gap(SIDEBAR_GAP).max_h(FOLDED_ROWS_MAX).overflow_y_scroll().children(withControlNames(rows, rowName).map((row) => this.filled(this.button(`folded-${row.key}`, row.controlName, row.active, (cx) => this.ui.openRow(row, cx), this.t.hover), row, otherComputer(row))))).child(this.starts(g));
   }
   card(g, agent) {
     const t = this.t;
@@ -4660,23 +4876,21 @@ class ProjectsView {
     const active = relativeTime(card.lastActive, Date.now());
     const when = active === "now" ? "Active now" : `Active ${active} ago`;
     const tone = t[STATUS_TONE[projectStatus(g.sessions, 0)]];
-    return this.surface(CARD_WIDTH).p(10).gap(8).child(h_flex3().gap(8).items_center().child(this.mark(g, null, t.popover)).child(div4().flex_1().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(fullName(g))).when(card.status !== null, (el) => el.child(div4().flex_none().text_size(META).text_color(tone).child(card.status)))).children(card.places.map((place) => h_flex3().gap(8).items_center().text_size(META).child(svg4(machineIcon(place.iconMachine)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(div4().flex_none().text_color(t.foreground).child(place.machine)).child(div4().flex_1().min_w(0).truncate().text_color(t.dim).child(place.folder)))).when(agent !== null, (el) => el.child(h_flex3().gap(8).items_center().text_size(META).child(this.tile(agent)).child(div4().flex_1().min_w(0).truncate().text_color(t.foreground).child(agent.title)).children(this.program(agent).map((name) => div4().flex_none().text_color(t.dim).child(name))))).when((agent?.down ?? null) !== null, (el) => el.child(div4().text_size(META).text_color(t.muted).child(agent.down))).child(div4().pt(8).border_t(1).border_color(t.border).text_size(META).text_color(t.dim).child([card.agents, ...active === "" ? [] : [when]].join(" · ")));
+    return this.surface(CARD_WIDTH).child(v_flex2().w_full().p(10).gap(8).child(h_flex4().gap(8).items_center().child(this.mark(g, null, t.popover)).child(div5().flex_1().min_w(0).truncate().text_size(BODY).font_medium().text_color(t.foreground).child(fullName(g))).when(card.status !== null, (el) => el.child(div5().flex_none().text_size(META).text_color(tone).child(card.status)))).children(card.places.map((place) => h_flex4().gap(8).items_center().child(placed3(svg4(machineIcon(place.iconMachine)).size(INLINE_ICON).flex_none().text_color(t.muted))).child(div5().flex_none().text_size(BODY).text_color(t.foreground).child(place.machine)).child(div5().flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).child(place.folder)))).when(agent !== null, (el) => el.child(h_flex4().gap(8).items_center().child(placed3(this.tile(agent))).child(div5().flex_1().min_w(0).truncate().text_size(BODY).text_color(t.foreground).child(agent.title)).children(this.program(agent).map((name) => div5().flex_none().text_size(META).text_color(t.muted).child(name))))).when((agent?.down ?? null) !== null, (el) => el.child(div5().text_size(META).text_color(t.muted).child(agent.down))).child(div5().pt(8).border_t(1).border_color(t.border).text_size(META).text_color(t.muted).child([card.agents, ...active === "" ? [] : [when]].join(" · ")))).child(this.starts(g));
   }
-  frame(framed, afterFrame, row) {
+  frame(framed, row) {
     const t = this.t;
     if (!framed)
       return row;
-    return v_flex2().flex_none().mx(SIDEBAR_INSET).when(!afterFrame, (el) => el.mt(FRAME_SPACE)).rounded_t(SIDEBAR_RADIUS).border_t(FRAME_BORDER).border_l(FRAME_BORDER).border_r(FRAME_BORDER).border_color(t.border).bg(t.hover).child(row);
+    return v_flex2().flex_none().mx(SIDEBAR_INSET).rounded_t(SIDEBAR_RADIUS).border_t(FRAME_BORDER).border_l(FRAME_BORDER).border_r(FRAME_BORDER).border_color(t.border).bg(sidebarGroupFill(t)).child(row);
   }
-  project(line, afterFrame) {
+  project(line) {
     const t = this.t;
     const ui = this.ui;
     const { group: g, index, fold, framed, active: on } = line;
     const id = `group-${g.key}`;
-    const hovered = ui.hovered === id;
     const label = statusText(t, line.status);
-    const title = this.title(fullName(g), true);
-    const empty = fold === null && line.loneAgent === null;
+    const title = this.title(fullName(g), on, true);
     const down = line.loneAgent?.down ?? null;
     const open = (cx) => {
       if (fold !== null)
@@ -4686,41 +4900,41 @@ class ProjectsView {
       else
         openProject(g, cx);
     };
-    const row = this.row(id, line.controlName, on, open, framed ? hoverOnGround(t) : t.hover).when(down !== null, (el) => el.opacity(0.6)).when(framed, (el) => el.mx(-FRAME_BORDER).mt(-FRAME_BORDER)).on_mouse_down("right", (_e, cx) => {
+    const row = this.row(id, line.controlName, on, open, !isLight(t) && framed ? hoverOnGround(t) : sidebarHover(t)).when(down !== null, (el) => el.opacity(0.6)).when(framed, (el) => el.mx(-FRAME_BORDER).mt(-FRAME_BORDER)).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       ui.closeCard(cx);
       openProjectContextMenu(g, line.loneAgent);
-    }).child(this.mark(g, null, on ? t.selected : t.chrome)).child(fold === null ? title : h_flex3().flex_1().min_w(0).gap(INLINE_GAP_TIGHT).items_center().child(title.flex_initial()).child(chevron(fold === "open").text_color(t.muted)));
-    const withCard = (trigger) => this.frame(framed, afterFrame, this.withCard(id, trigger, () => line.folded.length > 0 ? this.foldedList(g, line.folded) : this.card(g, line.loneAgent)));
+    }).child(this.mark(g, null, on ? sidebarSelectedFill(t) : t.chrome)).child(fold === null ? title : h_flex4().flex_1().min_w(0).gap(INLINE_GAP_TIGHT).items_center().child(title.flex_initial()).child(chevron(fold === "open").text_color(t.muted)));
+    const withCard = (trigger) => this.frame(framed, this.withCard(id, trigger, () => line.folded.length > 0 ? this.foldedList(g, line.folded) : this.card(g, line.loneAgent)));
     if (ui.hints && index < 9) {
-      return withCard(row.child(div4().flex_none().text_size(META).text_color(t.dim).child(`⌃${index + 1}`)));
+      return withCard(row.child(div5().flex_none().text_size(META).text_color(t.dim).child(`⌃${index + 1}`)));
     }
-    return withCard(row.when(hovered || empty, (el) => el.child(iconButton(t, `new-${g.key}`, "plus", controlName("New session in", projectName(g)), this.newMenu(g)))).when(label !== null, (el) => el.child(label)));
+    return withCard(row.when(label !== null, (el) => el.child(label)));
   }
   line(row, pinnedFrom) {
     const id = `row-${row.key}`;
     const framed = pinnedFrom === null;
-    const hover = framed ? hoverOnGround(this.t) : this.t.hover;
+    const hover = !isLight(this.t) && framed ? hoverOnGround(this.t) : sidebarHover(this.t);
     const line = this.row(id, row.controlName, row.active, (cx) => this.ui.openRow(row, cx), hover);
-    return this.withCard(id, this.filled(line.when(framed, (el) => el.mx(0)), row), () => this.rowCard(row, pinnedFrom));
+    return this.withCard(id, this.filled(line.when(framed, (el) => el.mx(0).pr(SIDEBAR_PAD - FRAME_END)), row), () => this.rowCard(row, pinnedFrom));
   }
   member(row, last) {
     const t = this.t;
-    return v_flex2().flex_none().mx(SIDEBAR_INSET).mt(-SIDEBAR_GAP).pt(SIDEBAR_GAP).pl(FRAME_LEFT - FRAME_BORDER).pr(FRAME_END - FRAME_BORDER).border_l(FRAME_BORDER).border_r(FRAME_BORDER).border_color(t.border).bg(t.hover).when(last, (el) => el.pb(FRAME_END - FRAME_BORDER).mb(FRAME_SPACE).border_b(FRAME_BORDER).rounded_b(SIDEBAR_RADIUS)).child(this.line(row, null));
+    return v_flex2().flex_none().mx(SIDEBAR_INSET).mt(-SIDEBAR_GAP).pt(SIDEBAR_GAP).pl(FRAME_LEFT - FRAME_BORDER).pr(FRAME_END - FRAME_BORDER).border_l(FRAME_BORDER).border_r(FRAME_BORDER).border_color(t.border).bg(sidebarGroupFill(t)).when(last, (el) => el.pb(FRAME_END - FRAME_BORDER).mb(FRAME_SPACE).border_b(FRAME_BORDER).rounded_b(SIDEBAR_RADIUS)).child(this.line(row, null));
   }
   hubRow(page, label, on, count, loud) {
     const t = this.t;
-    return this.row(`hub-${page}`, label, on, () => showHub(page)).child(svg4(`mods/vibest-sidebar/${page}.svg`).size(CHROME_ICON).flex_none().text_color(on ? t.foreground : t.muted)).child(this.title(label, true)).when(count > 0, (el) => el.child(div4().flex_none().text_size(META).text_color(loud ? t.foreground : t.dim).when(loud, (s) => s.font_medium()).child(String(count))));
+    return this.row(`hub-${page}`, label, on, () => showHub(page)).child(placed3(svg4(icon(page)).size(CHROME_ICON).flex_none().text_color(on ? sidebarSelectedInk(t) : t.muted))).child(this.title(label, on, true)).when(count > 0, (el) => el.child(div5().flex_none().text_size(META).text_color(loud ? t.foreground : t.dim).when(loud, (s) => s.font_medium()).child(String(count))));
   }
   link(row) {
     const t = this.t;
-    return h_flex3().id(`machine-link-${row.environmentId}`).h(LINK_ROW).mx(SIDEBAR_INSET).px(SIDEBAR_PAD).gap(8).items_center().flex_none().text_size(META).tooltip(row.login !== null ? `${row.name} needs a login: run ${row.login}` : `${row.name} · ${row.why === "" ? row.note : row.why}`).child(svg4(machineIcon(row.environmentId)).size(INLINE_ICON).flex_none().text_color(t.dim)).child(v_flex2().flex_1().min_w(0).child(div4().truncate().text_color(t.muted).child(row.name)).child(div4().truncate().text_color(t.dim).child(row.note))).when(row.login !== null, (el) => el.child(actionPill(t, `machine-login-copy-${row.environmentId}`, controlName("Copy login for", row.name), this.ui.copiedLogin === row.login ? "Copied" : "Copy login", false, false, (cx) => this.ui.copyLogin(row.login, cx)))).when(row.upgrade !== null, (el) => el.child(iconButton(t, `machine-upgrade-${row.environmentId}`, "mods/vibest-sidebar/upgrade.svg", controlName("Upgrade vibest on", row.upgrade.target), () => this.ui.upgrade(row.upgrade.argv)).tooltip(`Upgrade vibest on ${row.upgrade.target}`)));
+    return h_flex4().id(`machine-link-${row.environmentId}`).h(LINK_ROW).mx(SIDEBAR_INSET).px(SIDEBAR_PAD).gap(8).items_center().flex_none().text_size(META).tooltip(row.login !== null ? `${row.name} needs a login: run ${row.login}` : `${row.name} · ${row.why === "" ? row.note : row.why}`).child(placed3(svg4(machineIcon(row.environmentId)).size(INLINE_ICON).flex_none().text_color(t.dim))).child(v_flex2().flex_1().min_w(0).child(div5().truncate().text_size(BODY).text_color(t.muted).child(row.name)).child(div5().truncate().text_size(META).text_color(t.muted).child(row.note))).when(row.login !== null, (el) => el.child(actionPill(t, `machine-login-copy-${row.environmentId}`, controlName("Copy login for", row.name), this.ui.copiedLogin === row.login ? "Copied" : "Copy login", false, false, (cx) => this.ui.copyLogin(row.login, cx)))).when(row.upgrade !== null, (el) => el.child(iconButton(t, `machine-upgrade-${row.environmentId}`, "mods/vibest-sidebar/upgrade.svg", controlName("Upgrade vibest on", row.upgrade.target), () => this.ui.upgrade(row.upgrade.argv)).tooltip(`Upgrade vibest on ${row.upgrade.target}`)));
   }
   heading(text) {
-    return h_flex3().h(SIDEBAR_HEADER).mx(SIDEBAR_INSET).pl(SIDEBAR_PAD).pr(5).flex_none().items_center().text_size(META).text_color(this.t.dim).gap(8).child(div4().flex_none().text_size(SECTION).text_color(this.t.muted).child(text));
+    return h_flex4().h(SIDEBAR_HEADER).mx(SIDEBAR_INSET).pl(SIDEBAR_PAD).pr(5).flex_none().items_center().text_size(META).text_color(this.t.muted).gap(8).child(div5().flex_none().text_size(META).font_medium().text_color(this.t.muted).child(text));
   }
   addRow() {
-    return this.row("project-add", "Add project", false, () => this.ui.addProject()).child(svg4(icon("plus")).size(CHROME_ICON).flex_none().text_color(this.t.muted)).child(div4().text_size(BODY).text_color(this.t.muted).child("Add project"));
+    return this.row("project-add", "Add project", false, () => this.ui.addProject()).child(placed3(svg4(icon("plus")).size(CHROME_ICON).flex_none().text_color(this.t.muted))).child(div5().text_size(BODY).text_color(this.t.muted).child("Add project"));
   }
   note(note, leadsToPage) {
     const words = leadsToPage ? button("project-note", note).cursor_pointer().hover((s) => s.text_color(this.t.foreground)).on_click(() => this.ui.showPage()).child(oneLine(note)) : readableLine("project-note", note);
@@ -4731,7 +4945,7 @@ class ProjectsView {
     const groups = new Map(projects.flatMap((row) => row.kind === "project" ? [[row.group.key, row.group]] : []));
     const rows = named.map((row, at) => {
       if (row.kind === "project")
-        return this.project(row, at > pinned.length && (named[at - 1]?.kind ?? "project") !== "project");
+        return this.project(row);
       if (at < pinned.length)
         return this.line(row, groups.get(row.projectKey) ?? null);
       return this.member(row, (named[at + 1]?.kind ?? "project") === "project");
@@ -4854,7 +5068,7 @@ var projectRows = (input, group, index) => {
   }
   const pinned = rows.filter((row) => row.pinned);
   const own = rows.filter((row) => !row.pinned);
-  const open = input.openProjects.includes(group.key);
+  const open = !input.foldedProjects.includes(group.key);
   const below = open ? own : own.filter((row) => row.active);
   const hidden = open ? [] : own.filter((row) => !row.active);
   return {
@@ -4879,7 +5093,7 @@ var sidebarRows = (input) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects.ts
-import { checking as checking3, focused as focused2, notify as notify3, openOverlay as openOverlay6, pickFolder, run as run5, spaces as spaces6, terminals as terminals3 } from "herdr";
+import { checking as checking3, focused as focused2, notify as notify3, openOverlay as openOverlay6, run as run5, setShared as setShared10, shared as shared12, spaces as spaces6, terminals as terminals3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/away-line.ts
 var offlineLine = (environments, computer) => computer.status === "needs_login" ? environmentNote(environments, computer) : `${computer.name} is disconnected.`;
@@ -4943,18 +5157,6 @@ var FAVICONS = [
 
 // apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 import { appHome as appHome2, exec as exec2 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
-import { h_flex as h_flex4 } from "gpui-base";
-import { div as div5, image as image2 } from "gpui-kit";
-var TILE = 18;
-var LETTERS = 0.46;
-var BADGE = 10;
-var badged = (size, body, badge, ring, name) => div5().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div5().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
-var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div5().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
-var spaceTile = (color, text) => h_flex4().size(TILE).flex_none().items_center().justify_center().rounded(tileRadius(TILE)).bg(`${color}29`).text_size(TILE * LETTERS).font_semibold().text_color(color).child(text);
-
-// apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 var ICONS2 = "cache/vibest-icons";
 var COPY_FIRST = 'to=$1; shift; for f in "$@"; do [ -f "$f" ] || continue; ext=${f##*.}; mkdir -p "${to%/*}"; cmp -s "$f" "$to.$ext" || cp "$f" "$to.$ext"; printf %s "$ext"; exit 0; done';
 var favicon = async (directory) => {
@@ -4997,18 +5199,16 @@ class ProjectTiles {
   }
 }
 
-// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/row-card.ts
-var NO_CARD = { open: null, clicked: null };
-var rowEntered = (card, id) => card.clicked === id ? card : { open: id, clicked: null };
-var cardClosed = (card) => ({ open: null, clicked: card.open ?? card.clicked });
-var sidebarLeft = (card) => ({ open: card.open, clicked: null });
-
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/projects.ts
 var HINT_MS = 2000;
 
 class Projects {
   hovered;
+  cardOver;
   card;
+  shownToken;
+  switchToken;
+  expireToken;
   hints;
   ctrlAt;
   selected;
@@ -5016,32 +5216,30 @@ class Projects {
   cx;
   tiles;
   pendingArchiveKey = null;
-  addedProjectId = null;
+  addedProject = null;
   copiedLogin = null;
   init(cx) {
     this.hovered = null;
+    this.cardOver = null;
     this.card = NO_CARD;
+    this.shownToken = 0;
+    this.switchToken = 0;
+    this.expireToken = 0;
     this.hints = false;
     this.ctrlAt = null;
     this.tiles = new ProjectTiles(cx);
     this.pendingArchiveKey = null;
-    this.addedProjectId = null;
+    this.addedProject = null;
     this.copiedLogin = null;
     this.feed = new SharedVibestState;
     this.cx = cx;
   }
   addProject() {
-    this.cx.spawn(async (task) => {
-      const directory = await pickFolder({ prompt: "Add project" });
-      if (directory === null)
-        return;
-      const projectId = await addProject(directory).catch(() => null);
-      if (projectId === null) {
-        notify3({ title: "Couldn't add the project", level: "error" });
-        return;
-      }
-      this.addedProjectId = projectId;
-      task.notify();
+    openOverlay6({
+      mod: "vibest-add-project",
+      kind: "dialog",
+      width: 640,
+      height: 656
     });
   }
   showPage() {
@@ -5062,8 +5260,8 @@ class Projects {
       run5("tab.new", { space, name, argv: [...argv] });
   }
   fold(projectKey, folded) {
-    const others = viewState.openProjects.get().filter((key) => key !== projectKey);
-    viewState.openProjects.set(folded ? others : [...others, projectKey]);
+    const others = viewState.foldedProjects.get().filter((key) => key !== projectKey);
+    viewState.foldedProjects.set(folded ? [...others, projectKey] : others);
   }
   openRow(row, cx) {
     if (row.kind === "terminal")
@@ -5076,14 +5274,33 @@ class Projects {
     if (note)
       notify3({ title: note, level: "warning" });
   }
+  startTerminal(group, cx) {
+    this.closeCard(cx);
+    startProjectTerminal(this.cx, group);
+  }
+  startTask(group, cx) {
+    this.closeCard(cx);
+    startProjectTask(group, cx);
+  }
   followAdded(groups) {
-    if (this.addedProjectId === null)
+    const raw = shared12(SIGNAL.addedProject);
+    if (raw) {
+      setShared10(SIGNAL.addedProject, null);
+      try {
+        const parsed = JSON.parse(String(raw));
+        if (parsed.environmentId && parsed.projectId) {
+          this.addedProject = { environmentId: parsed.environmentId, projectId: parsed.projectId };
+        }
+      } catch {}
+    }
+    if (this.addedProject === null)
       return;
-    const group = groups.find((g) => g.members.some((m) => m.environmentId === this.feed.state.localEnvironmentId && m.project.project.projectId === this.addedProjectId));
+    const { environmentId, projectId } = this.addedProject;
+    const group = groups.find((g) => g.members.some((m) => m.environmentId === environmentId && m.project.project.projectId === projectId));
     if (!group)
       return;
-    this.addedProjectId = null;
-    openProject(group, this.cx);
+    this.addedProject = null;
+    openProjectOn(group, environmentId, this.cx);
   }
   archiveGroup(group, force = false) {
     this.cx.spawn(async (task) => {
@@ -5162,13 +5379,73 @@ class Projects {
         selectTabIndex(index, groups, state.sessions, cx);
     }
   }
+  scheduleShown(id, delay = CARD_DELAY) {
+    const token = ++this.shownToken;
+    this.cx.timer.after(delay, (later) => {
+      if (this.shownToken !== token || this.card.open !== id)
+        return;
+      if (this.hovered !== id && this.cardOver !== id)
+        return;
+      this.card = cardShown(this.card, id);
+      later.notify();
+    });
+  }
+  scheduleSwitch(id) {
+    const token = ++this.switchToken;
+    this.cx.timer.after(CARD_SWITCH, (later) => {
+      if (this.switchToken !== token || this.card.pending !== id || this.hovered !== id)
+        return;
+      this.card = cardSwitch(this.card, id);
+      this.scheduleShown(id, CARD_DELAY - CARD_SWITCH);
+      later.notify();
+    });
+  }
+  scheduleExpire(id) {
+    const token = ++this.expireToken;
+    this.cx.timer.after(CARD_STAY, (later) => {
+      if (this.expireToken !== token || this.card.open !== id)
+        return;
+      if (this.hovered === id || this.cardOver === id)
+        return;
+      const promoted = this.card.pending;
+      this.card = cardExpired(this.card, id);
+      if (promoted !== null)
+        this.scheduleShown(promoted, CARD_DELAY - CARD_STAY);
+      later.notify();
+    });
+  }
   hover(id) {
     return (on, cx) => {
       if (on) {
         this.hovered = id;
+        const prevOpen = this.card.open;
         this.card = rowEntered(this.card, id);
-      } else if (this.hovered === id)
-        this.hovered = null;
+        if (this.card.open === id && prevOpen !== id)
+          this.scheduleShown(id);
+        else if (this.card.pending === id)
+          this.scheduleSwitch(id);
+      } else {
+        if (this.hovered === id)
+          this.hovered = null;
+        const wasShown = this.card.open === id && this.card.shown;
+        this.card = rowLeft(this.card, id);
+        if (wasShown && this.cardOver !== id)
+          this.scheduleExpire(id);
+      }
+      cx.notify();
+    };
+  }
+  hoverCard(id) {
+    return (on, cx) => {
+      if (on) {
+        this.cardOver = id;
+        this.card = cardEntered(this.card, id);
+      } else {
+        if (this.cardOver === id)
+          this.cardOver = null;
+        if (this.card.open === id && this.hovered !== id)
+          this.scheduleExpire(id);
+      }
       cx.notify();
     };
   }
@@ -5176,6 +5453,7 @@ class Projects {
     return this.card.open;
   }
   closeCard(cx) {
+    this.cardOver = null;
     this.card = cardClosed(this.card);
     cx.notify();
   }
@@ -5224,7 +5502,7 @@ class Projects {
         pendingEnvironments: pendingEnvironments(state, this.feed.harnesses),
         downEnvironments: downEnvironments(state)
       }),
-      openProjects: viewState.openProjects.get(),
+      foldedProjects: viewState.foldedProjects.get(),
       terminals: checking3() ? [] : openTerminals(groups),
       pinnedTerminals: pinnedTerminals(terminals3()),
       selected: this.selected
@@ -5257,8 +5535,8 @@ var sidebarRevealIndex = (rowCount, linkCount, activeRow, spaceActiveAt) => {
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/sidebar.ts
 var BOTTOM = 16;
-var HUB_TOP = 8;
-var LIST_TOP = 8;
+var HUB_TOP = 9;
+var LIST_TOP = 5;
 var PINNED_TOP = 13;
 var PINNED_MAX = "45%";
 var openPlace = (key, groups, cx) => {
@@ -5297,7 +5575,7 @@ class SidebarView {
   render(hubRows, list, spaceList, scroll, onResize, watchCtrl, hover) {
     const t = this.t;
     const lists = v_flex3().id("sidebar-lists").flex_1().min_h(0).gap(SIDEBAR_GAP).pt(LIST_TOP).overflow_y_scroll().track_scroll(scroll.lists).on_size_change((size, cx) => onResize(size.height, cx)).on_mouse_up("left", (_e, cx) => spaceList.clearPress(cx)).on_window_mouse_move((e, cx) => watchCtrl(e.modifiers.control, cx)).children(list.projects).child(spaceList.header).children(spaceList.items).child(div6().flex_none().h(BOTTOM));
-    return v_flex3().id("sidebar").on_hover(hover).size_full().min_h(0).bg(t.chrome).gap(SIDEBAR_GAP).child(v_flex3().flex_none().pt(HUB_TOP).gap(SIDEBAR_GAP).children(hubRows)).when(list.pinned.length > 0, (el) => el.child(v_flex3().id("sidebar-pinned").flex_none().max_h(PINNED_MAX).mt(PINNED_TOP).gap(SIDEBAR_GAP).overflow_y_scroll().track_scroll(scroll.pinned).children(list.pinned))).child(lists);
+    return v_flex3().id("sidebar").on_hover(hover).size_full().min_h(0).bg(t.chrome).gap(SIDEBAR_GAP).child(v_flex3().flex_none().pt(HUB_TOP).gap(SIDEBAR_GAP).children(hubRows)).when(list.pinned.length > 0, (el) => el.child(v_flex3().id("sidebar-pinned").flex_none().max_h(PINNED_MAX).mt(PINNED_TOP).pb(4).gap(SIDEBAR_GAP).overflow_y_scroll().track_scroll(scroll.pinned).children(list.pinned))).child(lists);
   }
 }
 
@@ -5334,8 +5612,8 @@ import {
   exec as exec3,
   hc as hc2,
   theme as theme2,
-  shared as shared12,
-  setShared as setShared10,
+  shared as shared13,
+  setShared as setShared11,
   watchFolder,
   window as window4,
   layout as layout2
@@ -5692,7 +5970,7 @@ class Spaces {
       const layout = machines2().find((k) => k.name === m)?.layout;
       return layout === "loading" || !layout && this.machines.some((k) => k.name === m && k.state === "connected") || spaces8().some((s) => (s.machine ?? null) === m && !this.shown.has(s.id));
     };
-    const loadingRow = (m) => h_flex5().id(`machine-loading-${m ?? "local"}`).h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).items_center().when(collapsed, (el) => el.justify_center()).text_size(META).text_color(t.dim).child(collapsed ? "…" : "Loading…");
+    const loadingRow = (m) => h_flex5().id(`machine-loading-${m ?? "local"}`).h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).items_center().when(collapsed, (el) => el.justify_center()).text_size(BODY).text_color(t.muted).child(collapsed ? "…" : "Loading…");
     if (!remote.length) {
       const local = rows.filter((r) => !r.w.machine);
       if (loading(null) && !local.length)
@@ -5710,12 +5988,12 @@ class Spaces {
       const rebuilt = this.rebuilt(machine) || !!repair;
       const login = machine?.state === "needs_login" ? `hc machine login ${m}` : null;
       const folded = this.folded.has(m);
-      const icon = svg5(machineIcon(m)).size(INLINE_ICON).flex_none();
+      const glyph = svg5(machineIcon(m)).size(INLINE_ICON).flex_none();
       const badge = div7().absolute().right(-3).bottom(-2).size(6).rounded_full().border_1().border_color(t.chrome).bg(t.dim);
       const bar = button(`machine-${m ?? "local"}`, "Machine", m ?? "This computer").on_mouse_down("right", (_e, cx) => {
         this.pickingIcon = this.pickingIcon === m ? undefined : m;
         cx.notify();
-      }).h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).gap(8).items_center().text_size(META).text_color(t.dim).when(collapsed, (el) => el.mt(4).w(RAIL_CELL).justify_center().rounded(RADIUS).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer")).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
+      }).h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).gap(8).items_center().text_size(META).font_medium().text_color(t.muted).when(collapsed, (el) => el.mt(4).w(RAIL_CELL).justify_center().rounded(RADIUS).tooltip(login ? `${m} needs a login: run ${login}. Click for Copy.` : m ? `${m} · ${connected ? "connected" : (machine?.state ?? "asleep").replace(/_/g, " ")}` : "This computer")).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
         if (collapsed && login) {
           run6("app.settings", { section: "machines" });
           return;
@@ -5726,14 +6004,14 @@ class Spaces {
       }).when(machine?.keeps_running_after_logout === false, (el) => el.child(button(`machine-logout-${m}`, "Fix logout for", m).flex_none().text_color(t.blocked).tooltip("Agents stop when you disconnect. Click for the fix.").on_click((_e, cx) => {
         cx.stop_propagation();
         openOverlay7({ mod: "machine-add", kind: "dialog", width: 560 });
-      }).child("⚠"))).when(!collapsed, (el) => el.child(icon)).when(collapsed, (el) => el.child(div7().relative().flex_none().child(icon).when(Boolean(m) && !connected, (el) => el.child(badge)))).when(!collapsed, (el) => el.child(div7().flex_1().truncate().child(m ?? "This computer")).when(!connected && !rebuilt && !login, (el) => el.child(div7().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " ")))).when(rebuilt, (el) => el.child(h_flex5().flex_none().gap(4).items_center().child(div7().max_w(128).truncate().child(repair?.error || "rebuilt ·")).child(button(`machine-connect-${m}`, "Connect to", m).text_color(repair?.error ? t.blocked : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.").cursor_pointer().on_click((_e, cx) => {
+      }).child("⚠"))).when(!collapsed, (el) => el.child(glyph)).when(collapsed, (el) => el.child(div7().relative().flex_none().child(glyph).when(Boolean(m) && !connected, (el) => el.child(badge)))).when(!collapsed, (el) => el.child(div7().flex_1().truncate().child(m ?? "This computer")).when(!connected && !rebuilt && !login, (el) => el.child(div7().flex_none().child((machine?.state ?? "asleep").replace(/_/g, " ")))).when(rebuilt, (el) => el.child(h_flex5().flex_none().gap(4).items_center().child(div7().max_w(128).truncate().child(repair?.error || "rebuilt ·")).child(button(`machine-connect-${m}`, "Connect to", m).text_color(repair?.error ? t.blocked : t.muted).hover((s) => s.text_color(t.foreground)).tooltip(repair?.error || "This machine was rebuilt or replaced. Click to connect to the new one.").cursor_pointer().on_click((_e, cx) => {
         cx.stop_propagation();
         this.reconnect(machine, cx);
       }).child(repair?.busy ? "Connecting…" : "Connect")))).when(connected, (el) => el.child(button(`machine-add-${m ?? "local"}`, "New space on", m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click((_e, cx) => {
         cx.stop_propagation();
         showTabs();
         run6("space.new", { machine: m ?? "" });
-      }).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)))).child(svg5(`mods/workspace-chrome/chevron-${folded ? "right" : "down"}.svg`).size(INLINE_ICON).flex_none()));
+      }).child(svg5(icon("plus")).size(CHROME_ICON)))).child(svg5(icon(folded ? "chevron-right" : "chevron-down")).size(INLINE_ICON).flex_none()));
       const chosen = chosenKinds()[m ?? "local"];
       const picker = () => h_flex5().h(SIDEBAR_ROW).flex_none().px(SIDEBAR_PAD).gap(4).items_center().text_size(META).text_color(t.dim).children(Object.keys(KIND_LABELS).map((kind) => button(`machine-icon-${m ?? "local"}-${kind}`, `${KIND_LABELS[kind]} icon for`, m ?? "This computer").flex_none().size(HIT_BOX).flex().items_center().justify_center().rounded(RADIUS).when(kind === (chosen ?? detectedKind(m)), (el) => el.bg(t.raised).text_color(t.foreground)).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(KIND_LABELS[kind]).cursor_pointer().on_click((_e, cx) => {
         chooseKind(m, kind);
@@ -5743,14 +6021,14 @@ class Spaces {
         cx.notify();
       }).child("Auto")));
       const head = !collapsed && this.pickingIcon === m ? v_flex4().flex_none().child(bar).child(picker()) : bar;
-      const empty = button(`machine-new-${m ?? "local"}`, "Create first space on", m ?? "This computer").h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).gap(8).items_center().rounded(SIDEBAR_RADIUS).text_size(META).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run6("space.new", { machine: m ?? "" }))).when(collapsed, (el) => el.w(RAIL_CELL).rounded(RADIUS).justify_center().tooltip(`New space on ${m ?? "this computer"}`).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON))).when(!collapsed, (el) => el.child(svg5("mods/workspace-chrome/plus.svg").size(INLINE_ICON)).child("New space there"));
+      const empty = button(`machine-new-${m ?? "local"}`, "Create first space on", m ?? "This computer").h(SIDEBAR_ROW).flex_none().px(collapsed ? 0 : SIDEBAR_PAD).gap(8).items_center().rounded(SIDEBAR_RADIUS).text_size(BODY).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run6("space.new", { machine: m ?? "" }))).when(collapsed, (el) => el.w(RAIL_CELL).rounded(RADIUS).justify_center().tooltip(`New space on ${m ?? "this computer"}`).child(svg5(icon("plus")).size(CHROME_ICON))).when(!collapsed, (el) => el.child(svg5(icon("plus")).size(INLINE_ICON)).child("New space there"));
       if (!collapsed && rebuilt) {
         before += 1;
         return [head];
       }
       const cell = collapsed ? railCell : (el) => el;
       const guidance = !collapsed && login ? [
-        v_flex4().px(8).pb(8).gap(4).flex_none().child(div7().text_size(META).text_color(t.blocked).child("needs a login: run")).child(h_flex5().gap(4).items_center().child(div7().flex_1().min_w(0).truncate().tooltip(login).text_size(META).text_color(t.muted).child(login)).child(button(`machine-login-copy-${m}`, "Copy machine login for", m).flex_none().px(4).py(4).rounded(RADIUS_SMALL).text_size(META).text_color(t.foreground).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
+        v_flex4().px(8).pb(8).gap(4).flex_none().child(div7().text_size(META).text_color(t.blocked).child("needs a login: run")).child(h_flex5().gap(4).items_center().child(div7().flex_1().min_w(0).truncate().tooltip(login).font_family(monoFont()).text_size(BODY).text_color(t.muted).child(login)).child(button(`machine-login-copy-${m}`, "Copy machine login for", m).flex_none().px(4).py(4).rounded(RADIUS_SMALL).text_size(BODY).font_medium().text_color(t.foreground).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => {
           cx.stop_propagation();
           cx.write_to_clipboard(login);
           this.copiedLogin = login;
@@ -5780,7 +6058,7 @@ class Spaces {
   row({ w, i, g, tree }, t) {
     const on = w.active && inSpaces();
     const fromIndex = this.pressed === null ? -1 : spaces8().findIndex((s) => s.id === this.pressed);
-    const colors = shared12("space.colors") ?? {};
+    const colors = shared13("space.colors") ?? {};
     const color = colors[w.id] ?? "ansi6";
     const fill = color.startsWith("#") ? color : MARK2[color] ?? t[color];
     return button(`space-${w.id}`, "Space", w.name, w.machine).flex_col().items_stretch().relative().px(SIDEBAR_PAD).h(SIDEBAR_ROW).flex_none().justify_center().map((el) => sidebarRow(t, el, on)).cursor_pointer().when(this.pressed === w.id && this.over !== w.id, (el) => el.opacity(0.5)).when(this.pressed !== null && this.over === w.id && this.pressed !== w.id, (el) => el.child(div7().absolute().left(0).right(0).h(2).bg(t.accent).when(fromIndex < i, (line) => line.bottom(0)).when(fromIndex > i, (line) => line.top(0)))).on_mouse_down("left", () => {
@@ -5797,7 +6075,7 @@ class Spaces {
           run6("space.move", { id: from, index: index + 1 });
       }
       cx.notify();
-    }).on_mouse_down("right", () => this.menu(w)).on_click(() => selectSpace(w.id)).child(h_flex5().gap(8).items_center().when(Boolean(tree), (el) => el.pl(16).child(svg5("mods/workspace-chrome/branch.svg").size(INLINE_ICON).flex_none().text_color(t.dim))).when(!tree, (el) => el.child(spaceTile(fill, HAS_LETTER.test(w.name) ? projectMark(w.name).text : chosenText(w.name)))).child(div7().flex_initial().min_w(SIDE_MIN).truncate().text_size(BODY).text_color(t.foreground).child(w.name)).child(g ? this.gitTail(g, tree, w.name, t) : div7().flex_1())).map((row) => v_flex4().id(`space-drag-${w.id}`).flex_none().on_mouse_move((_e, cx) => {
+    }).on_mouse_down("right", () => this.menu(w)).on_click(() => selectSpace(w.id)).child(h_flex5().gap(8).items_center().when(Boolean(tree), (el) => el.pl(16).child(svg5(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.dim))).when(!tree, (el) => el.child(spaceTile(fill, HAS_LETTER.test(w.name) ? projectMark(w.name).text : chosenText(w.name)))).child(div7().flex_initial().min_w(SIDE_MIN).truncate().text_size(BODY).text_color(on ? sidebarSelectedInk(t) : t.foreground).child(w.name)).child(g ? this.gitTail(g, tree, w.name, t) : div7().flex_1())).map((row) => v_flex4().id(`space-drag-${w.id}`).flex_none().on_mouse_move((_e, cx) => {
       const source = spaces8().find((s) => s.id === this.pressed);
       const over = source && (source.machine ?? null) === (w.machine ?? null) ? w.id : null;
       if (this.pressed !== null && this.over !== over) {
@@ -5807,7 +6085,7 @@ class Spaces {
     }).child(row));
   }
   compact({ w, i }, t) {
-    return railCell(button(`space-${w.id}`, "Space", w.name, w.machine).relative().w(RAIL_CELL).h(SIDEBAR_ROW).rounded(RADIUS).justify_center().items_center().border(1).border_color(w.active && inSpaces() ? t.border : CLEAR).when(w.active && inSpaces(), (el) => el.bg(t.selected).shadow_xs()).when(!w.active || !inSpaces(), (el) => el.hover((s) => s.bg(t.hover))).cursor_pointer().on_click(() => selectSpace(w.id)).child(div7().text_color(w.active && inSpaces() ? t.foreground : t.muted).child(String(i + 1))).child(div7().absolute().right(4).text_color(tone(t, w.status)).child(glyph(w.status))));
+    return railCell(button(`space-${w.id}`, "Space", w.name, w.machine).relative().w(RAIL_CELL).h(SIDEBAR_ROW).rounded(RADIUS).justify_center().items_center().border(1).border_color(w.active && inSpaces() ? t.border : CLEAR).when(w.active && inSpaces(), (el) => el.bg(sidebarSelectedFill(t)).when(isLight(t), (lit) => lit.shadow_sm())).when(!w.active || !inSpaces(), (el) => el.hover((s) => s.bg(sidebarHover(t)))).cursor_pointer().on_click(() => selectSpace(w.id)).child(div7().text_color(w.active && inSpaces() ? sidebarSelectedInk(t) : t.muted).child(String(i + 1))).child(div7().absolute().right(4).text_color(tone(t, w.status)).child(glyph(w.status))));
   }
   render() {
     const t = theme2();
@@ -5815,8 +6093,8 @@ class Spaces {
     const palette = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
     const sp = spaces8();
     const ids = new Set(sp.map((p) => p.id));
-    const kept = Object.fromEntries(Object.entries(shared12("space.colors") ?? {}).filter(([id]) => ids.has(id)));
-    let changed = Object.keys(kept).length !== Object.keys(shared12("space.colors") ?? {}).length;
+    const kept = Object.fromEntries(Object.entries(shared13("space.colors") ?? {}).filter(([id]) => ids.has(id)));
+    let changed = Object.keys(kept).length !== Object.keys(shared13("space.colors") ?? {}).length;
     for (const p of sp) {
       if (kept[p.id] || p.name === "~")
         continue;
@@ -5825,9 +6103,9 @@ class Spaces {
       changed = true;
     }
     if (changed)
-      setShared10("space.colors", kept);
+      setShared11("space.colors", kept);
     const list = this.grouped(t, collapsed);
-    const header = h_flex5().h(SIDEBAR_HEADER).mt(12).mx(SIDEBAR_INSET).pl(SIDEBAR_PAD).pr(5).items_center().justify_between().text_size(META).text_color(t.dim).when(collapsed, (el) => el.pl(0).pr(0).justify_center()).when(!collapsed, (el) => el.child(div7().text_size(SECTION).text_color(t.muted).child("Spaces"))).child(button("space-new", "New space").size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run6("space.new"))).child(svg5("mods/workspace-chrome/plus.svg").size(CHROME_ICON)));
+    const header = h_flex5().h(SIDEBAR_HEADER).mt(12).mx(SIDEBAR_INSET).pl(SIDEBAR_PAD).pr(5).items_center().justify_between().text_size(META).text_color(t.muted).when(collapsed, (el) => el.pl(0).pr(0).justify_center()).when(!collapsed, (el) => el.child(div7().text_size(META).font_medium().text_color(t.muted).child("Spaces"))).child(button("space-new", "New space").size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_click(() => (showTabs(), run6("space.new"))).child(svg5(icon("plus")).size(CHROME_ICON)));
     return {
       header,
       items: list.map((el) => collapsed ? el : el.mx(SIDEBAR_INSET)),
@@ -5840,11 +6118,192 @@ class Spaces {
   }
 }
 
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/vibest-update.ts
+import { closeOverlay as closeOverlay2, openOverlay as openOverlay8 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/layout-version.ts
+var LAYOUT_VERSION = "0.0.12";
+
+// packages/schema/src/semver.ts
+var SEMVER = /(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/;
+var NUMERIC = /^\d+$/;
+var compareIdentifiers = (left, right) => {
+  const leftNumeric = NUMERIC.test(left);
+  const rightNumeric = NUMERIC.test(right);
+  if (leftNumeric && rightNumeric)
+    return Number(left) - Number(right);
+  if (leftNumeric !== rightNumeric)
+    return leftNumeric ? -1 : 1;
+  return left < right ? -1 : left > right ? 1 : 0;
+};
+var comparePrerelease = (left, right) => {
+  if (left === right)
+    return 0;
+  if (left === undefined)
+    return 1;
+  if (right === undefined)
+    return -1;
+  const a = left.split(".");
+  const b = right.split(".");
+  for (let i = 0;i < Math.min(a.length, b.length); i++) {
+    const order = compareIdentifiers(a[i], b[i]);
+    if (order !== 0)
+      return order;
+  }
+  return a.length - b.length;
+};
+var compareVersions = (left, right) => {
+  const a = SEMVER.exec(left);
+  const b = SEMVER.exec(right);
+  if (a === null || b === null)
+    return 0;
+  for (const part of [1, 2, 3]) {
+    const order = Number(a[part]) - Number(b[part]);
+    if (order !== 0)
+      return order;
+  }
+  return comparePrerelease(a[4], b[4]);
+};
+var isOutdated = (installed, min) => installed !== undefined && min !== undefined && compareVersions(installed, min) < 0;
+
+// apps/vibest-herdr-app-layout/src/shared/vibest-shell.ts
+var LOGIN_SHELL = [
+  'log=$(mktemp "${TMPDIR:-/tmp}/vibest-layout.XXXXXX") || exit 1',
+  `trap 'rm -f "$log"' EXIT`,
+  'if [ -n "$1" ]; then export VIBEST_HOME="$1"; fi',
+  'PATH="$PATH:$HOME/.local/bin" "${SHELL:-/bin/sh}" -l -i -c "$2" </dev/null >/dev/null 2>"$log"',
+  "code=$?",
+  'cat "$log" >&2',
+  'exit "$code"'
+].join(`
+`);
+
+// apps/vibest-herdr-app-layout/src/shared/vibest-update.ts
+var isCurrentVibest = (note, vibestdVersion, layoutVersion) => {
+  if (note !== "")
+    return false;
+  if (layoutVersion === undefined || layoutVersion === "")
+    return true;
+  return vibestdVersion !== "" && !isOutdated(vibestdVersion, layoutVersion);
+};
+var vibestUpdateOffer = (note, vibestdVersion, layoutVersion, putOff) => {
+  if (note === VIBEST_TOO_OLD)
+    return { shown: true, canWait: false };
+  const connectedOlder = note === "" && isOutdated(vibestdVersion || undefined, layoutVersion);
+  if (connectedOlder && !putOff)
+    return { shown: true, canWait: true };
+  return { shown: false, canWait: false };
+};
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/vibest-update-controller.ts
+class VibestUpdateController {
+  host;
+  shown = null;
+  openedFor = null;
+  constructor(host) {
+    this.host = host;
+    this.host.store.write({ token: this.host.token, open: false, phase: "idle", putOff: false });
+  }
+  status() {
+    const saved = this.host.store.read();
+    if (saved?.token === this.host.token)
+      return saved;
+    return { token: this.host.token, open: false, phase: "idle", putOff: false };
+  }
+  closeShown(putOff) {
+    this.host.store.write({ token: this.host.token, open: false, phase: "idle", putOff });
+    if (this.shown !== null) {
+      this.host.close(this.shown);
+      this.shown = null;
+    }
+  }
+  get active() {
+    return this.status().open;
+  }
+  openNow(note, vibestdVersion) {
+    const offer = vibestUpdateOffer(note, vibestdVersion, this.host.layoutVersion, false);
+    if (!offer.shown)
+      return;
+    const current = this.status();
+    if (this.shown !== null)
+      this.host.close(this.shown);
+    this.host.store.write({ token: this.host.token, open: true, phase: "idle", putOff: current.putOff });
+    this.shown = this.host.open();
+    this.openedFor = offer.canWait ? "older" : "refused";
+  }
+  follow(note, vibestdVersion) {
+    const status = this.status();
+    const current = isCurrentVibest(note, vibestdVersion, this.host.layoutVersion);
+    if (status.open && status.phase !== "idle") {
+      if (status.phase !== "running" && current) {
+        this.closeShown(status.putOff);
+        this.openedFor = null;
+      }
+      return;
+    }
+    if (!status.open && this.shown !== null)
+      this.shown = null;
+    const offer = vibestUpdateOffer(note, vibestdVersion, this.host.layoutVersion, status.putOff);
+    if (offer.shown) {
+      const reason = offer.canWait ? "older" : "refused";
+      if (this.openedFor !== reason) {
+        if (!status.open) {
+          this.host.store.write({ token: this.host.token, open: true, phase: "idle", putOff: status.putOff });
+          this.shown = this.host.open();
+        }
+        this.openedFor = reason;
+      }
+      return;
+    }
+    if (this.shown !== null || status.open)
+      this.closeShown(status.putOff);
+    if (!status.putOff)
+      this.openedFor = null;
+  }
+}
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/vibest-update.ts
+var UPDATE_DIALOG_WIDTH = 420;
+var openVibestUpdateDialog = (token) => openOverlay8({
+  mod: "vibest-update",
+  kind: "dialog",
+  modal: true,
+  width: UPDATE_DIALOG_WIDTH,
+  props: token === undefined ? {} : { token }
+});
+
+class VibestUpdateFollower {
+  launchToken = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  controller;
+  constructor() {
+    this.controller = new VibestUpdateController({
+      token: this.launchToken,
+      layoutVersion: LAYOUT_VERSION,
+      store: {
+        read: () => viewState.vibestUpdate.get(),
+        write: (status) => viewState.vibestUpdate.set(status)
+      },
+      open: () => openVibestUpdateDialog(this.launchToken),
+      close: closeOverlay2
+    });
+  }
+  get active() {
+    return this.controller.active;
+  }
+  openNow(note, vibestdVersion) {
+    this.controller.openNow(note, vibestdVersion);
+  }
+  follow(note, vibestdVersion) {
+    this.controller.follow(note, vibestdVersion);
+  }
+}
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-sidebar/index.ts
 class Sidebar extends View {
   projects;
   spaces;
   firstStart;
+  vibestUpdate;
   scroll;
   revealedKey;
   listHeight;
@@ -5865,6 +6324,7 @@ class Sidebar extends View {
       this.spaces.init(undefined, cx);
       return;
     }
+    this.vibestUpdate = new VibestUpdateFollower;
     cx.spawn(async (task) => {
       for (;; )
         this.command(await nextCommand(), task);
@@ -5885,6 +6345,10 @@ class Sidebar extends View {
       openPlace(name.slice(SWITCHER_CLOSED.length), projectGroups2(this.projects.feed.state), cx);
       return;
     }
+    if (name === "open-update") {
+      this.vibestUpdate.openNow(this.projects.feed.state.note, viewState.vibestdVersion.get());
+      return;
+    }
     this.projects.command(name, cx);
   }
   render() {
@@ -5898,7 +6362,11 @@ class Sidebar extends View {
       followSpace();
       if (!checking4()) {
         this.projects.followAdded(groups);
-        this.firstStart.follow(groups, state);
+        this.vibestUpdate.follow(state.note, viewState.vibestdVersion.get());
+        if (this.vibestUpdate.active)
+          this.firstStart.suspend();
+        else
+          this.firstStart.follow(groups, state);
       }
       return div8();
     }

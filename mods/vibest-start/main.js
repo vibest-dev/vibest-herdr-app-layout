@@ -1297,9 +1297,10 @@ var import_cronstrue = __toESM(require_cronstrue(), 1);
 // packages/state/src/vibest-model.ts
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var runningInHc = (s) => s.session.terminal?.runtime === "hc";
@@ -1423,9 +1424,8 @@ var distinct = (groups) => {
     return { ...g, name, label, machine: far ? machine : null };
   });
 };
-var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.environmentId.localeCompare(b.session.environmentId);
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -1471,7 +1471,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -1510,8 +1510,8 @@ var earlierConversations = (listed, running, environmentId) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-start/index.ts
-import { h_flex as h_flex4, Textarea, TextareaState, v_flex as v_flex3 } from "gpui-base";
-import { div as div7, svg as svg4, View } from "gpui-kit";
+import { h_flex as h_flex4, Textarea, TextareaState, v_flex as v_flex4 } from "gpui-base";
+import { div as div8, svg as svg4, View } from "gpui-kit";
 import { checking as checking3, home as home2, knownAgents, props } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
@@ -1553,16 +1553,24 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+var MENU_ITEM_RADIUS = 6;
+var CARD_RADIUS = 10;
 var CLEAR = "#00000000";
-var CARD_INSET_X = 12;
+var CARD_INSET_X = 8;
 var CARD_INSET_Y = 6;
 var CONTROL_INSET_X = 8;
 var SECTION_GAP = 8;
 var INLINE_GAP = 8;
 var INLINE_GAP_TIGHT = 4;
 var ROW_HEIGHT = 24;
-var MENU_ROW_H = 30;
-var MENU_PAD = 5;
+var MENU_ROW_H = 28;
+var MENU_PAD = 4;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
@@ -1606,19 +1614,21 @@ var toolTile = (path, size) => {
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var CHROME_ICON = 16;
 var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
 var HARNESS_TILE = 20;
 var harnessRowIcon = (path, enabled) => toolTile(path, HARNESS_TILE).when(!enabled, (el) => el.opacity(0.45));
 
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
-var TITLE = 18;
+var TITLE = 16;
 var BODY = 14;
 var META = 12;
+var BODY_LINE = "20px";
+var META_LINE = "16px";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
 var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(META).text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
@@ -1668,6 +1678,98 @@ var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group,
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
 import { setShared, shared } from "herdr";
+
+// packages/state/src/panel-file.ts
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
+
+// packages/state/src/panel-tabs.ts
+var PINNED_TAB = "overview";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
+var ALL_TABS = [
+  "overview",
+  "agents",
+  "issues",
+  "notes",
+  "library",
+  "files",
+  "changes",
+  "prs"
+];
+var DEFAULT_OPEN = ["overview", "agents", "issues"];
+var pinnedFirst = (open) => [
+  PINNED_TAB,
+  ...open.filter((tab) => !isPinnedTab(tab))
+];
+var openTabs = (saved) => {
+  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
+  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
+};
+
+// packages/state/src/panel-state.ts
+var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var initial = {
+  badges: { agents: 0, issues: 0 },
+  open: openTabs([]),
+  files: [],
+  preview: null,
+  active: "overview",
+  issuesView: "board",
+  flipped: [],
+  filesTreeOpen: true,
+  mdSource: false
+};
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
+};
 
 // packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
@@ -1803,7 +1905,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -1819,6 +1925,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -1830,7 +1937,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -1850,9 +1957,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -1891,8 +2000,9 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -1903,11 +2013,11 @@ var machineKinds = () => viewState.machineKinds.get();
 var ICONS = {
   server: "server",
   desktop: "monitor",
-  linux: "mods/vibest-sidebar/machine-linux.svg",
-  cloud: "mods/vibest-sidebar/machine-cloud.svg",
-  laptop: "mods/vibest-sidebar/machine-laptop.svg",
-  "mac-mini": "mods/vibest-sidebar/machine-mac-mini.svg",
-  "mac-studio": "mods/vibest-sidebar/machine-mac-studio.svg"
+  linux: "machine-linux",
+  cloud: "machine-cloud",
+  laptop: "machine-laptop",
+  "mac-mini": "machine-mac-mini",
+  "mac-studio": "machine-mac-studio"
 };
 var chosenKinds = () => viewState.machineIcons.get();
 var kindIcon = (kind) => icon(ICONS[kind]);
@@ -1923,12 +2033,35 @@ import { div as div4 } from "gpui-kit";
 var HINT_MAX = 128;
 var POPOVER_MAX_H = 420;
 var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size(BODY);
-var menuRow = (t, id, name, active, enabled, subject) => button(id, name, subject).role("menu_item").disabled(!enabled).h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(RADIUS).items_center().flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.border)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.border)));
+var menuBox = (t, el) => menuSurface(t, el).rounded(CARD_RADIUS).border(1).border_color(t.border).shadow_md();
+var menuItem = (el) => el.h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(MENU_ITEM_RADIUS).items_center();
+var menuRow = (t, id, name, active, enabled, subject) => menuItem(button(id, name, subject)).role("menu_item").disabled(!enabled).flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.hover)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)));
 var menuLabel = (text) => div4().flex_1().min_w(0).truncate().child(text);
-var menuHint = (t, text) => div4().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.dim).child(text);
-var describedMenuRow = (t, row, label, description) => row.v_flex().items_stretch().h_auto().py(INLINE_GAP_TIGHT).gap(0).child(div4().child(label)).child(div4().whitespace_normal().text_size(META).text_color(t.dim).child(description));
-var selectButton = (t, id, name, open, content) => button(id, name).h(ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).flex_none().items_center().rounded(RADIUS).text_size(META).text_color(open ? t.foreground : t.muted).when(open, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().children(content).child(chevron(open));
-var menuPopover = (t, id, open, onOpenChange, trigger, width, items) => Popover.new(id).anchor("top_left").open(open).on_open_change(onOpenChange).trigger(trigger).when(open, (el) => el.content(menuSurface(t, v_flex2().id(`${id}-menu`).w(width).max_h(POPOVER_MAX_H).overflow_y_scroll().rounded(RADIUS).border(1).border_color(t.border).shadow_md()).children(items)));
+var menuHint = (t, text) => div4().flex_none().max_w(HINT_MAX).truncate().text_size(META).text_color(t.muted).child(text);
+var describedMenuRow = (t, row, label, description) => row.v_flex().items_stretch().h_auto().py(INLINE_GAP_TIGHT).gap(0).child(div4().child(label)).child(div4().whitespace_normal().text_size(META).line_height(META_LINE).text_color(t.muted).child(description));
+var selectButton = (t, id, name, open, content) => button(id, name).h(ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).flex_none().items_center().rounded(RADIUS).text_size(BODY).font_medium().text_color(open ? t.foreground : t.muted).when(open, (el) => el.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().children(content).child(chevron(open));
+var menuPopover = (t, id, open, onOpenChange, trigger, width, items) => Popover.new(id).anchor("top_left").open(open).on_open_change(onOpenChange).trigger(trigger).when(open, (el) => el.content(menuBox(t, v_flex2().id(`${id}-menu`).w(width).max_h(POPOVER_MAX_H).overflow_y_scroll()).children(items)));
+
+// apps/vibest-herdr-app-layout/src/shared/no-agent-notice.ts
+import { TextView, v_flex as v_flex3 } from "gpui-base";
+import { div as div5 } from "gpui-kit";
+import { window } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/no-agent.ts
+var NO_AGENT_INSTALL_LINKS = "Install [Claude Code](https://code.claude.com/docs/en/quickstart), [Pi](https://pi.dev), [Grok Build](https://docs.grok.com/build/overview), [Antigravity](https://antigravity.google/docs/cli) or [OpenCode](https://opencode.ai/docs).";
+var noAgentTitleFor = (isMac) => isMac ? "No coding agent found on this Mac" : "No coding agent found on this computer";
+var missingHere = (state, harnesses, environmentId) => {
+  if (environmentId === null || state.localEnvironmentId !== environmentId)
+    return false;
+  const view = harnessView(state, harnesses, environmentId);
+  return !view.loading && !view.failed && view.harnesses.length > 0 && view.harnesses.every((harness) => harness.availability === "missing");
+};
+
+// apps/vibest-herdr-app-layout/src/shared/no-agent-notice.ts
+var noAgentTitle = () => noAgentTitleFor(window()?.platform === "macos");
+var noAgentLinks = (t, id) => div5().w_full().text_size(BODY).text_color(t.muted).child(TextView.markdown(id, NO_AGENT_INSTALL_LINKS).raw_html(false).selectable(true).on_link_click((url, cx) => cx.open_url(url)));
+var noAgentNotice = (t, id) => v_flex3().id(id).w_full().gap(INLINE_GAP_TIGHT).child(div5().w_full().text_size(BODY).font_medium().text_color(t.foreground).child(noAgentTitle())).child(noAgentLinks(t, `${id}-links`));
+var noAgentCenterNotice = (t, id) => v_flex3().id(id).max_w(420).mt(8).gap(INLINE_GAP_TIGHT).items_center().child(div5().text_size(BODY).font_medium().text_color(t.foreground).child(noAgentTitle())).child(noAgentLinks(t, `${id}-links`));
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared2, shared as shared2, spaces } from "herdr";
@@ -2001,12 +2134,13 @@ import { appHome, exec } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/mark-tile.ts
 import { h_flex as h_flex3 } from "gpui-base";
-import { div as div5, image as image2 } from "gpui-kit";
-var TILE = 18;
+import { div as div6, image as image2 } from "gpui-kit";
+var SIDEBAR_TILE = 18;
+var TILE = SIDEBAR_TILE;
 var LETTERS = 0.46;
 var BADGE = 10;
-var badged = (size, body, badge, ring, name) => div5().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div5().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
-var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div5().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
+var badged = (size, body, badge, ring, name) => div6().relative().size(size).flex_none().child(body).when(badge !== null, (el) => el.child(div6().absolute().right(-3).bottom(-3).size(BADGE).rounded_full().bg(badge).border(2).border_color(ring).when(name !== undefined, (dot) => dot.id("status").role("label").accessibility_label(name))));
+var appTile = (mark, picture, badge, ring, name, size = TILE) => badged(size, picture === null ? tile(size, mark.color, div6().text_size(size * LETTERS).font_semibold().text_color("#ffffff").child(mark.text)) : tile(size, "#ffffff", image2(picture).size(size - 2).rounded(tileRadius(size) - 1)), badge, ring, name);
 
 // apps/vibest-herdr-app-layout/src/shared/project-tile.ts
 var ICONS2 = "cache/vibest-icons";
@@ -2053,7 +2187,7 @@ class ProjectTiles {
 
 // apps/vibest-herdr-app-layout/src/shared/row-list.ts
 import { Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
-import { div as div6 } from "gpui-kit";
+import { div as div7 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/row-selection.ts
 class RowSelection {
@@ -2142,9 +2276,9 @@ class RowList {
     if (fresh)
       this.scroll.scroll_to_item(0);
     const selected = marked || this.focused ? selection.row : undefined;
-    return div6().id(`${id}-rows`).role("list_box").accessibility_label(label).track_focus(this.handle).tab_index(0).on_key_down((e, cx) => this.onKeyDown(e, activate, cx)).on_mouse_down("left", (e) => {
+    return div7().id(`${id}-rows`).role("list_box").accessibility_label(label).track_focus(this.handle).tab_index(0).on_key_down((e, cx) => this.onKeyDown(e, activate, cx)).on_mouse_down("left", (e) => {
       this.clicks = e.click_count;
-    }).relative().flex_1().min_h(0).child(v_virtual_list(id, rows.length, height, (index) => selection.keyOf(rows[index]), ({ start, end }) => rows.slice(start, end).map((row) => draw(row).map((el) => !selection.takes(row) ? el : isOpen?.(row) ? el.bg(t.border) : el.when(row === selected, (on) => on.bg(t.hover)).hover((s) => s.bg(t.hover))).role("list_box_option").aria_selected(row === selected).when(row === selected, (el) => el.aria_active_descendant()))).size_full().track_scroll(this.scroll).on_item_click((key, cx) => {
+    }).relative().flex_1().min_h(0).child(v_virtual_list(id, rows.length, height, (index) => selection.keyOf(rows[index]), ({ start, end }) => rows.slice(start, end).map((row) => draw(row).map((el) => !selection.takes(row) ? el : isOpen?.(row) ? el.bg(t.selected) : el.when(row === selected, (on) => on.bg(t.hover)).hover((s) => s.bg(t.hover))).role("list_box_option").aria_selected(row === selected).when(row === selected, (el) => el.aria_active_descendant()))).size_full().track_scroll(this.scroll).on_item_click((key, cx) => {
       const row = selection.pick(key);
       if (row === undefined)
         return;
@@ -2160,43 +2294,6 @@ class RowList {
     }))).child(Scrollbar.vertical(id).absolute().inset_0());
   }
 }
-
-// packages/state/src/panel-tabs.ts
-var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
-var ALL_TABS = [
-  "overview",
-  "attention",
-  "agents",
-  "issues",
-  "notes",
-  "library",
-  "files",
-  "changes",
-  "prs"
-];
-var DEFAULT_OPEN = ["overview", "agents", "issues"];
-var pinnedFirst = (open) => [
-  PINNED_TAB,
-  ...open.filter((tab) => !isPinnedTab(tab))
-];
-var openTabs = (saved) => {
-  const open = saved.flatMap((name, at) => ALL_TABS.filter((tab) => tab === name && saved.indexOf(name) === at));
-  return open.length > 0 ? pinnedFirst(open) : DEFAULT_OPEN;
-};
-
-// packages/state/src/panel-state.ts
-var initial = {
-  badges: { agents: 0, issues: 0 },
-  open: openTabs([]),
-  files: [],
-  preview: null,
-  active: "overview",
-  issuesView: "board",
-  flipped: [],
-  filesTreeOpen: true,
-  mdSource: false
-};
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 import {
@@ -2271,7 +2368,7 @@ var findNode = (node, id) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/live-layout.ts
-import { layout, window } from "herdr";
+import { layout, window as window2 } from "herdr";
 var liveLayout = () => {
   const raw = layout();
   if (!raw)
@@ -2364,15 +2461,17 @@ class VibestdError extends Error {
   reason;
   action;
   actionBy;
-  constructor(tag, message, reason, action, actionBy) {
+  status;
+  constructor(tag, message, reason, action, actionBy, status) {
     super(message);
     this.tag = tag;
     this.reason = reason;
     this.action = action;
     this.actionBy = actionBy;
+    this.status = status;
   }
 }
-var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy);
+var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy, status);
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -2495,6 +2594,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -2504,8 +2604,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -2589,14 +2691,19 @@ var everyPage = async (page, cursor) => {
   return [...current?.data ?? [], ...rest];
 };
 var LIMIT = "500";
+var projectStoppedSessions = (projectId, environmentId) => everyPage((cursor) => call("session.list", {
+  query: { stopped: "true", archived: "false", limit: LIMIT, cursor },
+  projectId,
+  environmentId
+}));
 var projectEarlier = async (projectId, environmentId) => {
-  const sessions = (stopped) => everyPage((cursor) => call("session.list", {
-    query: { stopped, archived: "false", limit: LIMIT, cursor },
+  const running = () => everyPage((cursor) => call("session.list", {
+    query: { archived: "false", limit: LIMIT, cursor },
     projectId,
     environmentId
   }));
-  const [all, running] = await Promise.all([sessions("true"), sessions()]);
-  return earlierConversations(all, running, environmentId);
+  const [all, live] = await Promise.all([projectStoppedSessions(projectId, environmentId), running()]);
+  return earlierConversations(all, live, environmentId);
 };
 var sessionTerminals = () => new Map(terminals().flatMap((t) => t.labels?.["vibest.session"] ? [[t.labels["vibest.session"], t.address]] : []));
 class SharedVibestState {
@@ -2663,7 +2770,7 @@ var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run as run2, setShared as setShared6, shared as shared8, window as window2 } from "herdr";
+import { run as run2, setShared as setShared6, shared as shared8, window as window3 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
@@ -2711,6 +2818,15 @@ var resumeTop = async (request, sessionId) => {
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -2753,6 +2869,7 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -2764,7 +2881,7 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-start/roles.ts
@@ -2937,7 +3054,7 @@ class Start extends View {
   }
   earlierRows(t) {
     const now = Date.now();
-    return v_flex3().gap(INLINE_GAP_TIGHT).child(div7().px(CONTROL_INSET_X).text_size(META).text_color(t.muted).child("Earlier")).child(v_flex3().h(this.earlier.length * ROW_HEIGHT).child(this.earlierList.view(t, {
+    return v_flex4().gap(INLINE_GAP_TIGHT).child(div8().px(CONTROL_INSET_X).text_size(META).font_medium().text_color(t.muted).child("Earlier")).child(v_flex4().h(this.earlier.length * ROW_HEIGHT).child(this.earlierList.view(t, {
       id: "start-earlier",
       label: "Earlier conversations",
       rows: this.earlier,
@@ -2949,7 +3066,7 @@ class Start extends View {
   earlierRow(t, session, now) {
     const title = session.title === session.sessionId ? "Untitled session" : session.title;
     const name = controlName("Open", title);
-    return h_flex4().id(`earlier-${session.sessionId}`).accessibility_label(name).w_full().h(ROW_HEIGHT).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().child(readableLine(`earlier-title-${session.sessionId}`, title, name).flex_1().text_size(BODY).text_color(t.foreground)).child(div7().flex_none().text_size(META).text_color(t.dim).child(`${harnessVisual(session.harness, this.known).label} · ${ago(lastSpoke(session), now)}`));
+    return h_flex4().id(`earlier-${session.sessionId}`).accessibility_label(name).w_full().h(ROW_HEIGHT).flex_none().px(CONTROL_INSET_X).gap(INLINE_GAP).items_center().rounded(RADIUS).cursor_pointer().child(readableLine(`earlier-title-${session.sessionId}`, title, name).flex_1().text_size(BODY).text_color(t.foreground).tooltip(title)).child(div8().flex_none().text_size(META).text_color(t.muted).child(`${harnessVisual(session.harness, this.known).label} · ${ago(lastSpoke(session), now)}`));
   }
   picker(t, menu, trigger, items, width = MENU_WIDTH) {
     return menuPopover(t, `start-${menu}-picker`, this.menu === menu, (next, cx) => {
@@ -2959,7 +3076,7 @@ class Start extends View {
   }
   harnessPicker(t, harnesses, chosen, local) {
     const visual = chosen === null ? null : harnessVisual(chosen.id, this.known);
-    const trigger = selectButton(t, "start-harness", controlName("Choose coding agent", visual?.label), this.menu === "harness", visual === null ? [div7().child("No coding agent")] : [toolTile(visual.icon, CHROME_ICON), div7().child(visual.label)]);
+    const trigger = selectButton(t, "start-harness", controlName("Choose coding agent", visual?.label), this.menu === "harness", visual === null ? [div8().child("No coding agent")] : [toolTile(visual.icon, CHROME_ICON), div8().child(visual.label)]);
     const items = harnesses.map((harness) => {
       const look = harnessVisual(harness.id, this.known);
       const fix = local ? harnessFixLabel(harness) : undefined;
@@ -2970,33 +3087,37 @@ class Start extends View {
   }
   rolePicker(t, chosen) {
     const trigger = selectButton(t, "start-role", controlName("Choose role", chosen.agentId), this.menu === "role", [
-      div7().child(chosen.agentId)
+      div8().child(chosen.agentId)
     ]);
     const items = this.roles.map(({ agentId, description }) => describedMenuRow(t, menuRow(t, `start-role-${agentId}`, controlName("Select", agentId), agentId === chosen.agentId, true), agentId, description).on_click((_e, cx) => this.pickRole(agentId, cx)));
     return this.picker(t, "role", trigger, items, ROLE_MENU_WIDTH);
   }
   placePicker(t, places, place) {
     const icon = (each) => svg4(machineIcon(each.machine === undefined ? each.environmentId : each.machine)).size(INLINE_ICON).flex_none();
-    const trigger = selectButton(t, "start-place", controlName("Choose environment", environmentName(place)), this.menu === "place", [icon(place), div7().child(environmentName(place))]);
+    const trigger = selectButton(t, "start-place", controlName("Choose environment", environmentName(place)), this.menu === "place", [icon(place), div8().child(environmentName(place))]);
     const items = places.map((each) => menuRow(t, `start-place-${each.environmentId}`, controlName("Use environment", environmentName(each)), each.environmentId === place.environmentId, true).on_click((_e, cx) => this.pickPlace(each.environmentId, cx)).child(icon(each)).child(menuLabel(environmentName(each))));
     return this.picker(t, "place", trigger, items);
   }
-  status(loading, place) {
+  status(loading, place, harnesses, chosen, isMissingHere) {
     if (this.starting !== null)
       return `Starting ${harnessVisual(this.starting, this.known).label}…`;
     if (loading && place !== null)
       return "Looking for coding agents…";
+    if (chosen === null && harnesses.length > 0 && !isMissingHere) {
+      const programs = harnesses.map((harness) => harnessVisual(harness.id, this.known).label).join(", ");
+      return `Install one of these programs and sign in to it: ${programs}.`;
+    }
     return "";
   }
   sendButton(t, enabled) {
-    return actionPill(t, "start-send", "Send", svg4("mods/vibest-start/arrow-up.svg").size(SEND_ICON), true, !enabled, (cx) => this.send(cx)).w(ROW_HEIGHT).px(0);
+    return actionPill(t, "start-send", "Send", svg4(icon("arrow-up")).size(SEND_ICON), true, !enabled, (cx) => this.send(cx)).w(ROW_HEIGHT).px(0);
   }
   waiting(t, since) {
     if (this.heldSince !== since) {
       this.heldSince = since;
       this.cx.timer.after(SAY_STARTING_MS, (later) => later.notify());
     }
-    return v_flex3().size_full().items_center().justify_center().bg(t.background).when(Date.now() - since >= SAY_STARTING_MS, (el) => el.child(div7().text_size(META).text_color(t.muted).child("Starting…")));
+    return v_flex4().size_full().items_center().justify_center().bg(t.background).when(Date.now() - since >= SAY_STARTING_MS, (el) => el.child(div8().text_size(BODY).text_color(t.muted).child("Starting…")));
   }
   render() {
     const t = themeColors();
@@ -3005,7 +3126,8 @@ class Start extends View {
     if (this.home) {
       const key = projectHomeKey();
       const group = groups.find((g) => g.key === key);
-      return v_flex3().size_full().items_center().justify_center().gap(8).child(div7().text_size(TITLE).font_semibold().text_color(t.foreground).child(group ? fullName(group) : "")).child(div7().text_size(META).text_color(t.muted).child("No conversation is running."));
+      const noAgent = !checking3() && missingHere(this.feed.state, this.feed.harnesses, this.feed.state.localEnvironmentId);
+      return v_flex4().size_full().items_center().justify_center().gap(8).child(div8().text_size(TITLE).font_semibold().text_color(t.foreground).child(group ? fullName(group) : "")).child(div8().text_size(BODY).text_color(t.muted).child("No conversation is running")).child(div8().text_size(BODY).text_color(t.muted).child("Point at the project in the sidebar, then choose Agent or Terminal.")).when(noAgent, (el) => el.child(noAgentCenterNotice(t, "home-no-agent")));
     }
     const held = heldConversation();
     if (held)
@@ -3042,11 +3164,12 @@ class Start extends View {
     const away = place !== null && place.label !== null && isDisconnected(this.feed.state, place.environmentId);
     const failed = away ? `${place.label} is disconnected.` : "Couldn't load your coding agents";
     const note = this.note || (listed?.failed ? failed : "");
-    const status = this.status(listed?.loading === true, place);
+    const isMissingHere = place !== null && missingHere(this.feed.state, this.feed.harnesses, place.environmentId);
+    const status = this.status(listed?.loading === true, place, harnesses, chosen, isMissingHere);
     const machine = place === null ? null : otherComputer(place);
     const where = place === null ? "" : machine === null ? shortPath(place.directory, home2()) : place.directory;
-    const toolbar = h_flex4().gap(INLINE_GAP_TIGHT).items_center().when(harnesses.length > 0, (el) => el.child(this.harnessPicker(t, harnesses, chosen, place?.environmentId === this.feed.state.localEnvironmentId))).when(harnesses.length > 0 && role !== null, (el) => el.child(this.rolePicker(t, role))).when(place !== null && (request?.places.length ?? 0) > 1, (el) => el.child(this.placePicker(t, request.places, place)));
-    return v_flex3().size_full().px(16).items_center().justify_center().bg(t.background).child(v_flex3().w_full().max_w(WIDTH).gap(SECTION_GAP).child(h_flex4().pb(4).gap(INLINE_GAP).items_center().when(group !== undefined, (el) => el.child(this.tiles.tile(group, null, t.background))).child(div7().flex_none().text_size(TITLE).font_semibold().text_color(t.foreground).child(request?.label ?? "")).when(machine !== null, (el) => el.child(div7().flex_none().text_size(META).text_color(t.muted).child(machine))).when(where !== "", (el) => el.child(div7().flex_1().min_w(0).truncate().text_size(META).text_color(t.dim).child(where)))).child(h_flex4().px(CARD_INSET_X).py(CARD_INSET_Y).gap(INLINE_GAP).items_end().rounded(RADIUS).border(1).border_color(t.border).bg(t.background).text_size(BODY).when(!checking3(), (el) => el.child(Textarea.new(this.input).flex_1().min_w(0).border_0().bg(CLEAR).text_size(BODY).text_color(t.foreground))).when(!checking3(), (el) => el.child(this.sendButton(t, chosen !== null && this.starting === null)))).child(toolbar).when(note !== "" || status !== "", (el) => el.child(div7().text_size(META).text_color(note === "" ? t.dim : t.blocked).child(note || status))).when(!checking3() && this.earlier.length > 0, (el) => el.child(this.earlierRows(t))));
+    const toolbar = h_flex4().ml(-CONTROL_INSET_X).flex_wrap().gap(INLINE_GAP).items_center().when(harnesses.length > 0, (el) => el.child(this.harnessPicker(t, harnesses, chosen, place?.environmentId === this.feed.state.localEnvironmentId))).when(harnesses.length > 0 && role !== null, (el) => el.child(this.rolePicker(t, role))).when(place !== null && (request?.places.length ?? 0) > 1, (el) => el.child(this.placePicker(t, request.places, place)));
+    return v_flex4().size_full().px(16).items_center().justify_center().bg(t.background).child(v_flex4().w_full().max_w(WIDTH).gap(SECTION_GAP).child(h_flex4().pb(4).gap(INLINE_GAP).items_center().when(group !== undefined, (el) => el.child(this.tiles.tile(group, null, t.background))).child(div8().flex_none().text_size(TITLE).font_semibold().text_color(t.foreground).child(request?.label ?? "")).when(machine !== null, (el) => el.child(div8().flex_none().text_size(META).text_color(t.muted).child(machine))).when(where !== "", (el) => el.child(div8().id("start-where").flex_1().min_w(0).truncate().text_size(META).text_color(t.muted).tooltip(place.directory).child(where)))).child(h_flex4().px(CARD_INSET_X).py(CARD_INSET_Y).gap(INLINE_GAP).items_end().rounded(RADIUS).border(1).border_color(t.border).bg(t.background).text_size(BODY).when(!checking3(), (el) => el.child(Textarea.new(this.input).flex_1().min_w(0).border_0().bg(CLEAR).text_size(BODY).text_color(t.foreground))).when(!checking3(), (el) => el.child(this.sendButton(t, chosen !== null && this.starting === null)))).child(toolbar).when(note !== "" || status !== "", (el) => el.child(div8().id("start-says").text_size(BODY).text_color(note === "" ? t.muted : t.blocked).child(note || status))).when(note === "" && status === "" && isMissingHere, (el) => el.child(noAgentNotice(t, "start-says"))).when(!checking3() && this.earlier.length > 0, (el) => el.child(this.earlierRows(t))));
   }
 }
 export {

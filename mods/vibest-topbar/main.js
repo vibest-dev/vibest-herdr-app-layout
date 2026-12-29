@@ -1295,11 +1295,16 @@ var require_cronstrue = __commonJS(function(exports, module) {
 var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
 var sameSession = (a, b) => a.environmentId === b.environmentId && a.sessionId === b.sessionId;
 var NOT_CONNECTED = "Not connected to vibest";
-var MODS_OUTDATED = "This layout doesn't match your Vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
 var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, MODS_OUTDATED, REFUSED]);
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
 var cannotWatch = (note) => CANNOT_WATCH.has(note);
-var refusalNote = (tag) => tag === "ProtocolRejected" ? MODS_OUTDATED : REFUSED;
+var refusalNote = (tag, protocol, own, generation = null) => {
+  if (tag !== "ProtocolRejected" || generation !== null || !Number.isFinite(protocol) || protocol <= 0 || protocol === own)
+    return REFUSED;
+  return protocol < own ? VIBEST_TOO_OLD : LAYOUT_TOO_OLD;
+};
 var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
 var failureOf = ({ execution }) => execution?.outcome === "failed" || execution?.outcome === "not_started" ? execution.summary : null;
 var shownStatus = ({ session, status, away }) => {
@@ -1503,22 +1508,23 @@ var previousProjectTab = (state, projectKey) => {
   }
   return list.entries.find((entry) => entryTabKey(entry) !== list.activeKey) ?? null;
 };
-var lastActiveProjectTab = (state, projectKey) => {
+var lastActiveProjectTab = (state, projectKey, environmentId) => {
   const list = projectTabList(state, projectKey);
+  const fits = (entry) => environmentId === undefined || entry.environmentId === environmentId;
   if (list.entries.length === 0)
     return null;
   const byKey = new Map(list.entries.map((entry) => [entryTabKey(entry), entry]));
   if (list.activeKey !== null) {
     const active = byKey.get(list.activeKey);
-    if (active)
+    if (active && fits(active))
       return active;
   }
   for (const key of list.mru) {
     const match = byKey.get(key);
-    if (match)
+    if (match && fits(match))
       return match;
   }
-  return list.entries[0] ?? null;
+  return list.entries.find(fits) ?? null;
 };
 var projectTabAtIndex = (state, projectKey, oneBasedIndex) => {
   if (oneBasedIndex < 1)
@@ -1686,7 +1692,13 @@ var fixOf = (status) => {
 };
 var harnessOf = (info) => {
   const fix = fixOf(info.status);
-  return { id: info.harnessId, availability: info.status.type, ...fix !== undefined && { fix } };
+  const { switchModel } = info;
+  return {
+    id: info.harnessId,
+    availability: info.status.type,
+    ...fix !== undefined && { fix },
+    ...switchModel != null && { switchModel }
+  };
 };
 var upsert = (harnesses, next) => harnesses.some((h) => h.id === next.id) ? harnesses.map((h) => h.id === next.id ? next : h) : [...harnesses, next];
 var withoutHarnessList = (state, environmentId) => ({
@@ -1737,7 +1749,7 @@ var turnReplyOf = (event) => {
 };
 
 // packages/state/src/watch-state.ts
-var RECONNECTING = "Reconnecting to vibest…";
+var RECONNECTING = "Reconnecting…";
 var RECENT_ISSUES = 100;
 var RECENT_REPLIES = 200;
 var emptyState = (note) => ({
@@ -1758,6 +1770,7 @@ var project = (p, environmentId, now) => ({
 });
 var branchOf = (git) => (git?.type === "known" ? git.branch : "").split(`
 `).map((line) => line.split("=").at(-1) ?? "").filter((branch) => branch !== "").join(", ");
+var publishedOf = (git) => git?.type === "known" ? git.saved && git.pushed : undefined;
 var UNOBSERVED = {
   status: "unknown",
   branch: ""
@@ -1768,12 +1781,14 @@ var session = (s, localEnvironmentId, before) => ({
   parent: s.parentSessionId,
   address: null,
   status: before?.status ?? UNOBSERVED.status,
-  branch: before?.branch ?? UNOBSERVED.branch
+  branch: before?.branch ?? UNOBSERVED.branch,
+  published: before?.published
 });
 var observed = (s, status) => ({
   ...s,
   status: status.status,
-  branch: branchOf(status.git)
+  branch: branchOf(status.git),
+  published: publishedOf(status.git)
 });
 var matching = (ref) => (s) => sameSession(s.session, ref);
 var sameProject = (projectId, where) => (p) => p.project.projectId === projectId && p.environmentId === where;
@@ -1924,15 +1939,17 @@ var applyEvent = (state, event, now) => dispatch(state, event.type, event, now);
 class ListOrder {
   held = new Map;
   count = 0;
+  begin(environmentId) {
+    this.count += 1;
+    this.held.set(environmentId, { id: this.count, events: [], shown: false });
+    return { environmentId, id: this.count };
+  }
   arrive(event) {
     const where = event.environmentId;
     if (!where)
       throw new Error("Missing event source environment ID");
-    if (event.type === "server.connected") {
-      this.count += 1;
-      this.held.set(where, { id: this.count, events: [], shown: false });
-      return { apply: [], read: { environmentId: where, id: this.count } };
-    }
+    if (event.type === "server.connected")
+      return { apply: [], read: this.begin(where) };
     if (event.type === "environment.removed" || event.type === "environment.updated") {
       if (event.type === "environment.removed")
         this.held.delete(event.data.environmentId);
@@ -2046,7 +2063,7 @@ var sessionOrder = (a, b) => Number(b.local) - Number(a.local) || a.session.envi
 var recent = (a, b) => (b.session.activeAt ?? 0) - (a.session.activeAt ?? 0);
 var shown = (s) => s.address === null ? 0 : 1;
 var mainSession = (sessions) => sessions.filter((s) => s.parent === null).sort((a, b) => shown(b) - shown(a) || sessionOrder(a, b) || recent(a, b))[0] ?? null;
-var steady = (a, b) => sessionOrder(a, b) || a.session.title.localeCompare(b.session.title) || a.session.sessionId.localeCompare(b.session.sessionId);
+var byCreation = (a, b) => a.session.createdAt - b.session.createdAt || a.session.sessionId.localeCompare(b.session.sessionId);
 var withRemoteHelpers = (state) => {
   const groupOf = new Map(state.projects.map((p) => [`${p.environmentId}:${p.project.projectId}`, groupKey(p)]));
   const groupOfSession = ({ session }) => groupOf.get(`${session.environmentId}:${session.projectId}`);
@@ -2092,7 +2109,7 @@ var projectGroups = (state) => {
       name,
       machine: null,
       members: sorted,
-      tops: sessions.filter((s) => !startedByListed(s)).sort(steady),
+      tops: sessions.filter((s) => !startedByListed(s)).sort(byCreation),
       sessions: sessions.sort(recent)
     };
   }));
@@ -2112,6 +2129,7 @@ var activeProjectMember = (group, selectedSession, fallbackEnvironmentId) => {
   }
   return group.members[0] ?? null;
 };
+var hasRepositories = (member) => member === null || member.project.project.repositories.length > 0;
 
 // apps/vibest-herdr-app-layout/src/shared/hc-tabs.ts
 var leadingInHc = (state) => {
@@ -2177,14 +2195,28 @@ var lightsShown = () => {
 };
 
 // packages/state/src/panel-file.ts
-var sameFile = (a, b) => a !== null && b !== null && a.path === b.path && a.on === b.on;
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
 
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
-var isPinnedTab = (tab) => tab === PINNED_TAB || tab === "attention";
+var isPinnedTab = (tab) => tab === PINNED_TAB;
 var ALL_TABS = [
   "overview",
-  "attention",
   "agents",
   "issues",
   "notes",
@@ -2212,6 +2244,7 @@ var closeTab = (open, tab) => {
 
 // packages/state/src/panel-state.ts
 var isPanelTab = (item) => ALL_TABS.some((tab) => tab === item);
+var isListTab = (tab) => tab === "issues" || tab === "prs" || tab === "library";
 var initial = {
   badges: { agents: 0, issues: 0 },
   open: openTabs([]),
@@ -2223,13 +2256,64 @@ var initial = {
   filesTreeOpen: true,
   mdSource: false
 };
-var projectPanel = (panels, key) => {
-  const saved = panels[key];
-  return saved ? { ...initial, ...saved, open: openTabs(saved.open) } : initial;
+var listOpen = (state, tab) => state.lists?.open?.[tab] ?? null;
+var listBack = (state, tab) => {
+  if (!state.lists?.open?.[tab])
+    return state;
+  const nextOpen = { ...state.lists.open };
+  delete nextOpen[tab];
+  return { ...state, lists: { open: nextOpen, hidden: state.lists.hidden ?? [] } };
 };
-var patchPanel = (panels, key, patch) => ({
+var validActive = (item) => isPanelTab(item) || Object(item) === item ? item : "overview";
+var restoreListPreview = (state) => {
+  const preview = state.preview;
+  const tab = preview ? listTabOf(preview) : null;
+  if (!preview || tab === null)
+    return state;
+  const wasActive = !isPanelTab(state.active) && sameFile(state.active, preview);
+  const files = state.files.filter((file) => !sameFile(file, preview));
+  const open = isPinnedTab(tab) || state.open.includes(tab) ? state.open : [...state.open, tab];
+  const existing = state.lists?.open?.[tab];
+  const nextOpen = existing ? state.lists?.open ?? {} : { ...state.lists?.open, [tab]: preview };
+  return {
+    ...state,
+    open,
+    files,
+    preview: null,
+    active: wasActive ? tab : state.active,
+    lists: { open: nextOpen, hidden: state.lists?.hidden ?? [] }
+  };
+};
+var normalizePanels = (panels) => {
+  let changed = false;
+  const entries = [];
+  for (const [key, saved] of Object.entries(panels)) {
+    const base = {
+      ...initial,
+      ...saved,
+      active: validActive(saved.active),
+      open: openTabs(saved.open)
+    };
+    const next = restoreListPreview(base);
+    if (next !== base)
+      changed = true;
+    entries.push([key, next]);
+  }
+  return changed ? Object.fromEntries(entries) : panels;
+};
+var projectPanel = (panels, key, hasRepository = () => false) => {
+  const saved = panels[key];
+  if (!saved)
+    return hasRepository() ? { ...initial, open: [...initial.open, "prs"] } : initial;
+  return { ...initial, ...saved, active: validActive(saved.active), open: openTabs(saved.open) };
+};
+var replacePanel = (panels, key, next) => ({
   ...panels,
-  [key]: { ...projectPanel(panels, key), ...patch }
+  [key]: next
+});
+var patchPanel = (panels, key, patch, hasRepository) => ({
+  ...panels,
+  [key]: { ...projectPanel(panels, key, hasRepository), ...patch }
 });
 var visibleDoc = (state) => isPanelTab(state.active) ? null : state.active;
 var openItem = (state, item, keep = false) => {
@@ -2239,13 +2323,22 @@ var openItem = (state, item, keep = false) => {
       active: item,
       open: isPinnedTab(item) || state.open.includes(item) ? state.open : [...state.open, item]
     };
+  const listTab = listTabOf(item);
+  if (listTab !== null) {
+    if (!keep) {
+      const lists = { open: { ...state.lists?.open, [listTab]: item }, hidden: state.lists?.hidden ?? [] };
+      return openItem({ ...state, lists }, listTab, true);
+    }
+    if (sameFile(listOpen(state, listTab), item))
+      state = listBack(state, listTab);
+  }
   const { files, preview } = state;
   const existing = files.find((file) => sameFile(file, item));
   if (existing)
     return {
       ...state,
       active: item,
-      files: item.project ? files.map((file) => file === existing ? item : file) : files,
+      files: item.project || item.issue ? files.map((file) => file === existing ? item : file) : files,
       preview: keep && sameFile(item, preview) ? null : preview
     };
   return {
@@ -2255,10 +2348,19 @@ var openItem = (state, item, keep = false) => {
     preview: keep ? preview : item
   };
 };
+var selectItem = (state, item) => {
+  if (isPanelTab(item))
+    return openItem(state, item);
+  const existing = state.files.find((file) => sameFile(file, item));
+  if (existing)
+    return { ...state, active: existing };
+  return openItem(state, item, false);
+};
 var closeItem = (state, item) => {
   if (isPanelTab(item)) {
-    const { open, next } = closeTab(state.open, item);
-    return { ...state, open, active: item === state.active && next !== null ? next : state.active };
+    const cleared = isListTab(item) ? listBack(state, item) : state;
+    const { open, next } = closeTab(cleared.open, item);
+    return { ...cleared, open, active: item === cleared.active && next !== null ? next : cleared.active };
   }
   const at = state.files.findIndex((file) => sameFile(file, item));
   const files = state.files.filter((file) => !sameFile(file, item));
@@ -2266,7 +2368,7 @@ var closeItem = (state, item) => {
   if (!sameFile(item, visibleDoc(state)))
     return rest;
   const next = files[Math.min(at, files.length - 1)];
-  return openItem(rest, next ?? (item.pull ? "prs" : item.project ? "library" : "files"));
+  return next ? selectItem(rest, next) : openItem(rest, item.pull ? "prs" : item.issue ? "issues" : item.project ? "library" : "files");
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
@@ -2327,7 +2429,11 @@ var VIEW = {
     parse: (stored) => parseProjectTabs(text(stored)),
     serialize: serializeProjectTabs
   },
-  panels: jsonSlot("vibest.environment.panels", {}),
+  panels: {
+    key: "vibest.environment.panels",
+    parse: (stored) => normalizePanels(json(stored, {})),
+    serialize: (value) => JSON.stringify(value)
+  },
   projectMarks: jsonSlot("vibest.project-marks", noMarks),
   machineKinds: jsonSlot("vibest.environment.machine-kinds", noKinds),
   machineIcons: jsonSlot("vibest.machine-icons", noKinds),
@@ -2343,6 +2449,7 @@ var VIEW = {
     parse: text,
     serialize: (value) => value
   },
+  vibestUpdate: jsonSlot("vibest.update.state", null),
   foldedMachines: {
     key: "machines.folded",
     parse: (stored) => {
@@ -2354,7 +2461,7 @@ var VIEW = {
     },
     serialize: (value) => JSON.stringify(value)
   },
-  openProjects: listSlot("vibest.open-projects"),
+  foldedProjects: listSlot("vibest.folded-projects"),
   recentProjects: listSlot("vibest.recent"),
   recentPlaces: listSlot("vibest.recent-places")
 };
@@ -2374,9 +2481,11 @@ var SIGNAL = {
   hubPage: "vibest.hub-page",
   hubItem: "vibest.hub-item",
   panelIssue: "vibest.environment.panel-issue",
+  changesTarget: "vibest.environment.changes-target",
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
-  shownTab: "vibest.environment.shown-tab"
+  shownTab: "vibest.environment.shown-tab",
+  addedProject: "vibest.environment.added-project"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
@@ -2768,8 +2877,9 @@ var viewState = {
   attention: kept(VIEW.attention),
   hub: kept(VIEW.hub),
   vibestdVersion: kept(VIEW.vibestdVersion),
+  vibestUpdate: kept(VIEW.vibestUpdate),
   foldedMachines: kept(VIEW.foldedMachines),
-  openProjects: kept(VIEW.openProjects),
+  foldedProjects: kept(VIEW.foldedProjects),
   recentProjects: kept(VIEW.recentProjects),
   recentPlaces: kept(VIEW.recentPlaces)
 };
@@ -2856,7 +2966,7 @@ var sameSync = (a, b) => a.pendingUntil === b.pendingUntil && a.observedFullKey 
 var liveProjectTabs = (input) => {
   const liveSessions = [];
   for (const group of input.groups) {
-    for (const session of group.sessions) {
+    for (const session of [...group.sessions].sort(byCreation)) {
       liveSessions.push({
         projectKey: group.key,
         environmentId: session.session.environmentId,
@@ -2991,15 +3101,106 @@ class VibestdError extends Error {
   reason;
   action;
   actionBy;
-  constructor(tag, message, reason, action, actionBy) {
+  status;
+  constructor(tag, message, reason, action, actionBy, status) {
     super(message);
     this.tag = tag;
     this.reason = reason;
     this.action = action;
     this.actionBy = actionBy;
+    this.status = status;
   }
 }
-var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy);
+var refusalFrom = (status, body) => new VibestdError(body?._tag ?? "", body?.message ?? `vibestd answered ${status}`, body?.reason, body?.action, body?.actionBy, status);
+
+// apps/vibest-herdr-app-layout/src/shared/sse.ts
+import { Buffer as Buffer2 } from "buffer";
+var HEAD_END2 = [13, 10, 13, 10];
+var BLOCK_END = [10, 10];
+var find = (bytes, needle) => {
+  const [first = -1] = needle;
+  for (let i = bytes.indexOf(first);i >= 0 && i + needle.length <= bytes.length; i = bytes.indexOf(first, i + 1)) {
+    if (needle.every((b, j) => bytes[i + j] === b))
+      return i;
+  }
+  return -1;
+};
+var text2 = (bytes) => Buffer2.from(bytes.slice()).toString("utf8");
+var blockOf = (text) => {
+  let event = "message";
+  const data = [];
+  for (const line of text.replaceAll("\r", "").split(`
+`)) {
+    if (line.startsWith("event:"))
+      event = line.slice(6).trim();
+    else if (line.startsWith("data:"))
+      data.push(line.slice(5).trimStart());
+  }
+  return data.length === 0 ? null : { event, body: data.join(`
+`) };
+};
+var frame = ({ event, body }) => {
+  if (event === "message")
+    return { result: [JSON.parse(body)] };
+  const error = (() => {
+    try {
+      return JSON.parse(body);
+    } catch {
+      return { message: body };
+    }
+  })();
+  return { error: { ...error, _tag: error?._tag ?? event } };
+};
+
+class SseResponse {
+  status = 0;
+  pending = new Uint8Array(0);
+  blocks(bytes) {
+    const joined = new Uint8Array(this.pending.length + bytes.length);
+    joined.set(this.pending);
+    joined.set(bytes, this.pending.length);
+    this.pending = joined;
+    if (this.status === 0) {
+      const end = find(this.pending, HEAD_END2);
+      if (end < 0)
+        return [];
+      this.status = Number(text2(this.pending.subarray(0, end)).split(" ")[1]) || -1;
+      this.pending = this.pending.subarray(end + HEAD_END2.length);
+    }
+    if (this.status !== 200)
+      return [];
+    const found = [];
+    for (let end = find(this.pending, BLOCK_END);end >= 0; end = find(this.pending, BLOCK_END)) {
+      const next = blockOf(text2(this.pending.subarray(0, end)));
+      this.pending = this.pending.subarray(end + BLOCK_END.length);
+      if (next)
+        found.push(next);
+    }
+    return found;
+  }
+  push(bytes) {
+    return this.blocks(bytes).map(frame);
+  }
+  messages(bytes) {
+    return this.blocks(bytes).flatMap((block) => block.event === "message" ? [block.body] : []);
+  }
+  errorText() {
+    return text2(this.pending);
+  }
+  refusal() {
+    try {
+      const { _tag, version, protocol, generation } = JSON.parse(text2(this.pending));
+      return {
+        tag: String(_tag ?? ""),
+        version: String(version ?? ""),
+        protocol: Number(protocol ?? 0),
+        generation: generation === undefined || generation === null ? null : Number(generation)
+      };
+    } catch {
+      return { tag: "", version: "", protocol: 0, generation: null };
+    }
+  }
+}
 
 // packages/schema/src/headers.ts
 var PROTOCOL_HEADER = "vibest-protocol";
@@ -3122,6 +3323,7 @@ var ROUTES = routes({
   "experimental.session.permission.list": ["GET", "/api/experimental/session/:sessionId/permission"],
   "experimental.session.permission.reply": ["POST", "/api/experimental/session/:sessionId/permission/:requestId/reply"],
   "experimental.usage.list": ["GET", "/api/experimental/usage"],
+  "fs.directory.list": ["GET", "/api/fs/directory"],
   "harness.list": ["GET", "/api/harness"],
   "harness.models": ["GET", "/api/harness/:harness/model"],
   "issue.create": ["POST", "/api/issue"],
@@ -3131,8 +3333,10 @@ var ROUTES = routes({
   "environment.list": ["GET", "/api/environment"],
   "project.add": ["POST", "/api/project/location"],
   "project.archive": ["POST", "/api/project/:projectId/archive"],
+  "project.clone": ["POST", "/api/project/clone"],
   "project.current": ["GET", "/api/project/current"],
   "project.list": ["GET", "/api/project"],
+  "project.suggestion.list": ["GET", "/api/project/suggestion"],
   "server.ping": ["GET", "/api/server/ping"],
   "session.archive": ["POST", "/api/session/:sessionId/archive"],
   "session.get": ["GET", "/api/session/:sessionId"],
@@ -3168,87 +3372,6 @@ var requestFor = (auth, id, ...[request]) => {
 
 // packages/schema/src/version.ts
 var PROTOCOL = 75;
-
-// apps/vibest-herdr-app-layout/src/shared/sse.ts
-import { Buffer as Buffer2 } from "buffer";
-var HEAD_END2 = [13, 10, 13, 10];
-var BLOCK_END = [10, 10];
-var find = (bytes, needle) => {
-  const [first = -1] = needle;
-  for (let i = bytes.indexOf(first);i >= 0 && i + needle.length <= bytes.length; i = bytes.indexOf(first, i + 1)) {
-    if (needle.every((b, j) => bytes[i + j] === b))
-      return i;
-  }
-  return -1;
-};
-var text2 = (bytes) => Buffer2.from(bytes.slice()).toString("utf8");
-var blockOf = (text) => {
-  let event = "message";
-  const data = [];
-  for (const line of text.replaceAll("\r", "").split(`
-`)) {
-    if (line.startsWith("event:"))
-      event = line.slice(6).trim();
-    else if (line.startsWith("data:"))
-      data.push(line.slice(5).trimStart());
-  }
-  return data.length === 0 ? null : { event, body: data.join(`
-`) };
-};
-var frame = ({ event, body }) => {
-  if (event === "message")
-    return { result: [JSON.parse(body)] };
-  const error = (() => {
-    try {
-      return JSON.parse(body);
-    } catch {
-      return { message: body };
-    }
-  })();
-  return { error: { ...error, _tag: error?._tag ?? event } };
-};
-
-class SseResponse {
-  status = 0;
-  pending = new Uint8Array(0);
-  blocks(bytes) {
-    const joined = new Uint8Array(this.pending.length + bytes.length);
-    joined.set(this.pending);
-    joined.set(bytes, this.pending.length);
-    this.pending = joined;
-    if (this.status === 0) {
-      const end = find(this.pending, HEAD_END2);
-      if (end < 0)
-        return [];
-      this.status = Number(text2(this.pending.subarray(0, end)).split(" ")[1]) || -1;
-      this.pending = this.pending.subarray(end + HEAD_END2.length);
-    }
-    if (this.status !== 200)
-      return [];
-    const found = [];
-    for (let end = find(this.pending, BLOCK_END);end >= 0; end = find(this.pending, BLOCK_END)) {
-      const next = blockOf(text2(this.pending.subarray(0, end)));
-      this.pending = this.pending.subarray(end + BLOCK_END.length);
-      if (next)
-        found.push(next);
-    }
-    return found;
-  }
-  push(bytes) {
-    return this.blocks(bytes).map(frame);
-  }
-  messages(bytes) {
-    return this.blocks(bytes).flatMap((block) => block.event === "message" ? [block.body] : []);
-  }
-  refusal() {
-    try {
-      const { _tag, version } = JSON.parse(text2(this.pending));
-      return { tag: String(_tag ?? ""), version: String(version ?? "") };
-    } catch {
-      return { tag: "", version: "" };
-    }
-  }
-}
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
 var RETRY_MS = 3000;
@@ -3407,9 +3530,9 @@ class VibestFeed {
         if (bytes === null) {
           if (sse.status === 200)
             return this.set({ ...this.state, note: RECONNECTING });
-          const { tag, version } = sse.refusal();
+          const { tag, version, protocol, generation } = sse.refusal();
           this.host.write(VIEW.vibestdVersion.key, version);
-          return this.set({ ...this.state, note: refusalNote(tag) });
+          return this.set({ ...this.state, note: refusalNote(tag, protocol, PROTOCOL, generation) });
         }
         const frames = sse.push(bytes);
         if (!initialized && sse.status === 200) {
@@ -3625,9 +3748,13 @@ var panelProject = (state = feed.state) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-var readPanel = (key = panelProject().key) => projectPanel(viewState.panels.get(), key);
+var hasRepository = (key, member) => hasRepositories(member ?? panelProject().groups.flatMap((group) => group.members).find((each) => memberKeyOf(each) === key) ?? null);
+var readPanel = (key = panelProject().key, member) => projectPanel(viewState.panels.get(), key, () => hasRepository(key, member));
+var setPanel = (next, key = panelProject().key) => {
+  viewState.panels.setIfChanged(replacePanel(viewState.panels.get(), key, next));
+};
 var updatePanel = (patch, key = panelProject().key) => {
-  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch));
+  viewState.panels.setIfChanged(patchPanel(viewState.panels.get(), key, patch, () => hasRepository(key)));
 };
 var setPanelMode = (mode) => {
   if (!keepsPanelFocus(mode))
@@ -3639,7 +3766,7 @@ var setPanelMode = (mode) => {
   }
 };
 var togglePanel = () => setPanelMode(toggledPanelMode(panelMode(liveLayout())));
-var closePanelItem = (item) => updatePanel(closeItem(readPanel(), item));
+var closePanelItem = (item) => setPanel(closeItem(readPanel(), item));
 var closeActivePanelTab = () => {
   const panel = findNode(liveLayout(), RIGHT_PANEL);
   if (!panel || panel.hidden)
@@ -3803,8 +3930,10 @@ import { machines, shared as shared7, spaces as spaces3 } from "herdr";
 var vibestIs = ({ note, installed }) => {
   if (note === "")
     return "ready";
-  if (note === MODS_OUTDATED)
-    return "mismatched";
+  if (note === LAYOUT_TOO_OLD)
+    return "layout-old";
+  if (note === VIBEST_TOO_OLD)
+    return "vibest-old";
   if (note !== NOT_CONNECTED)
     return "waiting";
   return installed === null ? "looking" : installed ? "stopped" : "missing";
@@ -4000,7 +4129,7 @@ var newTop = (group, fresh, environmentId = group.members[0].environmentId, task
     opened: behindPopup ? undefined : Math.random()
   });
 };
-var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
+var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer", agentsOnly = false) => {
   const shown = projectPageKey() === null ? spaces4().find((s) => s.active) : undefined;
   openMenu({
     mod: "vibest-new-menu",
@@ -4012,7 +4141,8 @@ var openProjectNewMenu = (group, defaultEnvironmentId, at = "pointer") => {
       projectKey: group.key,
       label: fullName(group),
       places: startPlaces(group),
-      environmentId: newWorkMember(group, shown, defaultEnvironmentId).environmentId
+      environmentId: newWorkMember(group, shown, defaultEnvironmentId).environmentId,
+      agentsOnly
     }
   });
 };
@@ -4171,7 +4301,14 @@ var LIGHTS_INSET = 76 - EDGE;
 
 // apps/vibest-herdr-app-layout/src/shared/tokens.ts
 var RADIUS = 8;
+var CLEAR = "#00000000";
 var INLINE_GAP = 8;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
 
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
@@ -4215,7 +4352,7 @@ var toolTile = (path, size) => {
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var HIT_BOX = 24;
 var CHROME_ICON = 16;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/workspace-chrome/${name}.svg`;
+var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
 var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
@@ -4223,12 +4360,21 @@ var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id,
 
 // apps/vibest-herdr-app-layout/src/shared/sidebar-toggle.ts
 var BAR_PAD = BAR_TOP - EDGE - CARD_BORDER;
-var SHOW_SIDEBAR_ICON = "mods/vibest-topbar/panel-left-open.svg";
+var SHOW_SIDEBAR_ICON = "panel-left";
 var barInset = (sidebarHidden) => lightsShown() && sidebarHidden ? LIGHTS_INSET - CARD_BORDER : 0;
 var showSidebarButton = (t, id) => iconButton(t, id, SHOW_SIDEBAR_ICON, "Show sidebar", () => run3("layout.toggle", { id: "sidebar" }));
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var chosenColor = (background, selected, isLight) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return isLight ? "#0000000f" : "#ffffff14";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
   "background",
   "surface",
@@ -4271,6 +4417,7 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -4282,7 +4429,7 @@ var themeColors = () => {
     colors[key] ??= colors["foreground"] ?? "#808080";
   if (!isTheme(colors))
     throw new Error("unreachable: every theme color was filled");
-  return colors;
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-topbar/topbar-state.ts
@@ -4328,11 +4475,11 @@ import { div as div3 } from "gpui-kit";
 import { run as run4 } from "herdr";
 var HARNESS_TILE = 18;
 var DRAG_MIN_W = 24;
-var panelButton = (t, on) => iconButton(t, "panel-right", "panel-right", on ? "Hide panel" : "Show panel", () => run4(on ? "layout.hide" : "layout.show", { id: RIGHT_PANEL }), {
+var panelButton = (t, on) => iconButton(t, "panel-right", on ? "panel-right-shown" : "panel-right", on ? "Hide panel" : "Show panel", () => run4(on ? "layout.hide" : "layout.show", { id: RIGHT_PANEL }), {
   on
 });
 var titleElement = (t, title, onClose) => h_flex2().id("project-title").flex_initial().min_w(0).px(8).gap(INLINE_GAP).items_center().tooltip(title.controlName).when(title.harness !== null, (el) => el.child(toolTile(title.harness.icon, HARNESS_TILE))).child(readableLine("project-title-text", title.text, title.controlName).font_medium().text_color(t.foreground)).when(title.machine !== null, (el) => el.child(div3().flex_none().text_color(t.muted).child(title.machine))).when(title.closable, (el) => el.child(iconButton(t, "project-title-close", "x", `Close ${title.controlName}`, onClose)));
-var topbarView = (t, state, win, closeStart) => h_flex2().size_full().min_w(0).pl(win.inset > 0 ? win.inset : EDGE).pr(EDGE).pt(win.pad).gap(4).items_center().bg(t.background).text_size(BODY).when(state.sidebarHidden, (el) => el.child(showSidebarButton(t, "toggle-sidebar"))).when(state.title !== null, (el) => el.child(titleElement(t, state.title, closeStart))).child(div3().flex_1().min_w(DRAG_MIN_W).h_full()).child(h_flex2().flex_none().gap(4).items_center().when(state.shownPanel === null, (el) => el.child(panelButton(t, false))).when(win.buttons, (el) => el.child(iconButton(t, "minimize", "minus", "Minimize window", () => run4("window.minimize"))).child(iconButton(t, "maximize", "square", "Maximize window", () => run4("window.maximize"))).child(iconButton(t, "close-window", "x", "Close window", () => run4("window.close")))));
+var topbarView = (t, state, win, closeStart) => h_flex2().size_full().min_w(0).pl(win.inset > 0 ? win.inset : EDGE).pr(EDGE).py(win.pad).gap(4).items_center().text_size(BODY).when(state.sidebarHidden, (el) => el.child(showSidebarButton(t, "toggle-sidebar"))).when(state.title !== null, (el) => el.child(titleElement(t, state.title, closeStart))).child(div3().flex_1().min_w(DRAG_MIN_W).h_full()).child(h_flex2().flex_none().gap(4).items_center().when(state.shownPanel === null, (el) => el.child(panelButton(t, false))).when(win.buttons, (el) => el.child(iconButton(t, "minimize", "minus", "Minimize window", () => run4("window.minimize"))).child(iconButton(t, "maximize", "square", "Maximize window", () => run4("window.maximize"))).child(iconButton(t, "close-window", "x", "Close window", () => run4("window.close")))));
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-topbar/index.ts
 class Topbar extends View {
