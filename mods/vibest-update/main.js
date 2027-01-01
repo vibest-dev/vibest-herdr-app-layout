@@ -1296,17 +1296,31 @@ import { View } from "gpui-kit";
 import { checking, closeOverlay, exec, props } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/layout-version.ts
-var LAYOUT_VERSION = "0.0.12";
+var LAYOUT_VERSION = "0.0.13";
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
 
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var NOT_CONNECTED = "Not connected to vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
+var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
+var runningInHc = (s) => s.session.terminal?.runtime === "hc";
+
 // apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
-var chosenColor = (background, selected, isLight) => {
+var DIALOG_FOOTER_BG_LIGHT = "#00000007";
+var DIALOG_FOOTER_BG_DARK = "#ffffff07";
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
+var chosenColor = (background, selected, light) => {
   if (selected.toLowerCase() !== background.toLowerCase())
     return selected;
-  return isLight ? "#0000000f" : "#ffffff14";
+  return light ? "#0000000f" : "#ffffff14";
 };
+var dialogFooterBg = (t) => isLight(t) ? DIALOG_FOOTER_BG_LIGHT : DIALOG_FOOTER_BG_DARK;
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
@@ -1351,7 +1365,6 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
-var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -1387,16 +1400,6 @@ var vibestShellArgv = (line, vibestHomeDir = "") => [
   "/bin/sh",
   ["-c", LOGIN_SHELL, "vibest-shell", vibestHomeDir, line]
 ];
-// packages/state/src/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var NOT_CONNECTED = "Not connected to vibest";
-var LAYOUT_TOO_OLD = "This layout is too old";
-var VIBEST_TOO_OLD = "Vibest is too old";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
-var starterOf = ({ session, parent, parentEnvironmentId }) => parent === null ? null : { environmentId: parentEnvironmentId ?? session.environmentId, sessionId: parent };
-var runningInHc = (s) => s.session.terminal?.runtime === "hc";
-
 // packages/state/src/project-groups.ts
 var physicalKey = (p) => `environment:${p.environmentId}:${p.project.directory}`;
 var groupKey = (p) => {
@@ -1463,6 +1466,16 @@ var leadingInHc = (state) => {
   };
 };
 
+// packages/schema/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
 // packages/state/src/automations.ts
 var import_cronstrue = __toESM(require_cronstrue(), 1);
 var UNITS = new Map([
@@ -1475,35 +1488,7 @@ var UNITS = new Map([
 var STATUS_TEXT = new Map([
   ["active", "Active"],
   ["paused", "Paused"],
-  ["done", "Done"]
-]);
-
-// packages/state/src/panel-file.ts
-var listTabOf = (file) => {
-  if (file.issue)
-    return "issues";
-  if (file.pull)
-    return "prs";
-  if (file.project)
-    return "library";
-  return null;
-};
-var sameFile = (a, b) => {
-  if (a === null || b === null)
-    return false;
-  if (a.issue || b.issue)
-    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
-  return a.path === b.path && a.on === b.on;
-};
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
+  ["done", "Finished"]
 ]);
 
 // packages/schema/src/headers.ts
@@ -1653,6 +1638,24 @@ var ROUTES = routes({
   "worktree.list": ["GET", "/api/worktree"]
 });
 
+// packages/state/src/panel-file.ts
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
+
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
 var isPinnedTab = (tab) => tab === PINNED_TAB;
@@ -1771,6 +1774,10 @@ var orderTopsFirst = (entries) => [
   ...entries.filter(isTopLevelSession),
   ...entries.filter((entry) => !isTopLevelSession(entry))
 ];
+var withOptionalName = (entry, name) => {
+  const clean = name?.trim() ?? "";
+  return clean === "" ? entry : { ...entry, name: clean };
+};
 var normalizeList = (raw, max) => {
   if (!raw || !Array.isArray(raw.entries))
     return null;
@@ -1780,14 +1787,14 @@ var normalizeList = (raw, max) => {
     if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
       continue;
     }
-    const entry = {
+    const entry = withOptionalName({
       kind: "session",
       environmentId: String(item.environmentId),
       sessionId: String(item.sessionId),
       title: String(item.title ?? ""),
       topLevel: item.topLevel,
       running: item.running
-    };
+    }, item.name === undefined ? undefined : String(item.name));
     const key = entryTabKey(entry);
     if (seen.has(key))
       continue;
@@ -2223,11 +2230,11 @@ var viewState = {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-update/view.ts
-import { h_flex as h_flex3, v_flex as v_flex2 } from "gpui-base";
-import { div as div4, svg as svg4 } from "gpui-kit";
+import { h_flex as h_flex5, v_flex as v_flex2 } from "gpui-base";
+import { div as div5, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-import { h_flex as h_flex2, v_flex } from "gpui-base";
+import { h_flex as h_flex3, v_flex } from "gpui-base";
 import { div as div3, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
@@ -2245,6 +2252,7 @@ var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+import { h_flex as h_flex2 } from "gpui-base";
 import { svg as svg2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/metrics.ts
@@ -2263,10 +2271,17 @@ var RADIUS = 8;
 var CARD_RADIUS = 10;
 var CLEAR = "#00000000";
 var CARD_INSET_X = 8;
-var CONTROL_INSET_X = 8;
+var BUTTON_SM_PAD_X = 10;
 var SECTION_GAP = 8;
 var INLINE_GAP = 8;
-var ROW_HEIGHT = 24;
+var BUTTON_SM_HEIGHT = 28;
+var BUTTON_HEIGHT = 32;
+var DIALOG_PAD = 24;
+var DIALOG_FOOTER_PAD_X = DIALOG_PAD;
+var DIALOG_FOOTER_PAD_Y = 16;
+var DIALOG_FOOTER_GAP = INLINE_GAP;
+var DIALOG_FOOTER_RADIUS = RADIUS - 1;
+var DISABLED_OPACITY = 0.64;
 var PANE_GAP = 6;
 var PANE_DIVIDER = 2;
 var PANE_SPLIT = {
@@ -2278,29 +2293,80 @@ var raisedSurface = (t, el) => el.rounded(CARD_RADIUS).border(1).border_color(t.
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
 import { div as div2, image, svg } from "gpui-kit";
-var FILLS = new Map([
-  ["claude", "#d97757"],
-  ["codex", "#000000"],
-  ["grok", "#000000"],
-  ["pi", "#000000"],
-  ["opencode", "#000000"],
-  ["antigravity", "#3186ff"],
-  ["gemini", "#4893fc"],
-  ["amp", "#f34e3f"],
-  ["goose", "#000000"],
-  ["kimi", "#1783ff"],
-  ["copilot", "#000000"],
-  ["cursor", "#000000"],
-  ["kiro", "#9046ff"],
-  ["qoder", "#000000"],
-  ["crush", "#ff388b"],
-  ["shell", "#1f1f1f"]
+
+// apps/vibest-herdr-app-layout/src/shared/icons.ts
+var FILE_NAMES = new Map([
+  [".zshrc", "bash"],
+  [".zprofile", "bash"],
+  [".zshenv", "bash"],
+  [".bashrc", "bash"],
+  [".bash_profile", "bash"],
+  [".profile", "bash"],
+  ["dockerfile", "docker"]
 ]);
-var GLYPHS = new Map([["shell", "#4ade80"]]);
+var FILE_EXTENSIONS = new Map([
+  ["png", "picture"],
+  ["jpg", "picture"],
+  ["jpeg", "picture"],
+  ["gif", "picture"],
+  ["webp", "picture"],
+  ["svg", "picture"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ["mdx", "markdown"],
+  ["html", "html"],
+  ["htm", "html"],
+  ["css", "css"],
+  ["scss", "css"],
+  ["sass", "css"],
+  ["less", "css"],
+  ["ts", "typescript"],
+  ["tsx", "typescript"],
+  ["mts", "typescript"],
+  ["cts", "typescript"],
+  ["js", "javascript"],
+  ["jsx", "javascript"],
+  ["mjs", "javascript"],
+  ["cjs", "javascript"],
+  ["json", "json"],
+  ["jsonc", "json"],
+  ["json5", "json"],
+  ["py", "python"],
+  ["pyi", "python"],
+  ["rs", "rust"],
+  ["go", "go"],
+  ["swift", "swift"],
+  ["sh", "bash"],
+  ["zsh", "bash"],
+  ["bash", "bash"],
+  ["fish", "bash"],
+  ["rb", "ruby"],
+  ["zig", "zig"],
+  ["java", "java"],
+  ["kt", "kotlin"],
+  ["kts", "kotlin"],
+  ["dart", "dart"],
+  ["php", "php"],
+  ["lua", "lua"],
+  ["pl", "perl"],
+  ["pm", "perl"],
+  ["scala", "scala"],
+  ["jl", "julia"],
+  ["ml", "ocaml"],
+  ["mli", "ocaml"],
+  ["ex", "elixir"],
+  ["exs", "elixir"],
+  ["erl", "erlang"],
+  ["hrl", "erlang"],
+  ["hs", "haskell"],
+  ["r", "r"],
+  ["nix", "nix"],
+  ["astro", "astro"]
+]);
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
 var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
+var icon = (name) => `mods/vibest-sidebar/${name}.svg`;
 
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
@@ -2312,33 +2378,39 @@ var BODY = 14;
 var BODY_LINE = "20px";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
+var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(BUTTON_SM_HEIGHT).px(BUTTON_SM_PAD_X).items_center().justify_center().rounded(CARD_RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
+  cx.stop_propagation();
+  onClick(cx);
+})).child(label);
+
+// apps/vibest-herdr-app-layout/src/shared/dialog-footer.ts
+import { h_flex as h_flex4 } from "gpui-base";
+import { div as div4 } from "gpui-kit";
+var dialogFooter = (t, { leading = [], trailing }) => h_flex4().flex_none().w_full().px(DIALOG_FOOTER_PAD_X).py(DIALOG_FOOTER_PAD_Y).gap(DIALOG_FOOTER_GAP).items_center().border_t(1).border_color(t.border).bg(dialogFooterBg(t)).rounded_b(DIALOG_FOOTER_RADIUS).when(leading.length === 0, (el) => el.justify_end().children(trailing)).when(leading.length > 0, (el) => el.children(leading).child(div4().flex_1().min_w(0)).children(trailing));
+var dialogButton = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(BUTTON_HEIGHT).px(12).gap(INLINE_GAP).items_center().justify_center().rounded(CARD_RADIUS).flex_none().text_size(BODY).line_height(BODY_LINE).font_medium().when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground)).when(!primary, (el) => el.text_color(t.muted)).when(disabled, (el) => el.opacity(DISABLED_OPACITY)).when(!disabled, (el) => el.cursor_pointer().when(primary, (s) => s.hover((h) => h.opacity(0.9))).when(!primary, (s) => s.hover((h) => h.bg(t.hover).text_color(t.foreground))).on_click((_e, cx) => {
   cx.stop_propagation();
   onClick(cx);
 })).child(label);
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-update/view.ts
-var DIALOG_INSET = 20;
-var DIALOG_GAP = 16;
-var BUTTON_HEIGHT = 32;
-var BUTTON_PAD_X = 14;
 var SPINNER_MS = 900;
-var dialogButton = (t, id, name, primary, disabled, content, onClick) => actionPill(t, id, name, content, primary, disabled, (cx) => {
-  cx.stop_propagation();
-  onClick(cx);
-}).h(BUTTON_HEIGHT).px(BUTTON_PAD_X).gap(INLINE_GAP).border_color(CLEAR).when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground).when(disabled, (s) => s.opacity(0.64))).when(!primary, (el) => el.bg(CLEAR));
 var updateDialogView = (t, shown) => {
   const { handle, title, canWait, running, failure, copied, onUpdate, onLater, onCopy } = shown;
-  const updateLabel = running ? h_flex3().items_center().gap(INLINE_GAP).child(svg4(icon("refresh-cw")).size(INLINE_ICON).flex_none().text_color(t.solid_foreground).spin(SPINNER_MS)).child("Updating…") : "Update";
-  return v_flex2().id("vibest-update-dialog").track_focus(handle).w_full().p(DIALOG_INSET).gap(DIALOG_GAP).bg(t.popover).text_size(BODY).text_color(t.foreground).on_key_down((e, cx) => {
+  const updateLabel = running ? h_flex5().items_center().gap(INLINE_GAP).child(svg4(icon("refresh-cw")).size(INLINE_ICON).flex_none().text_color(t.solid_foreground).spin(SPINNER_MS)).child("Updating…") : "Update";
+  return v_flex2().id("vibest-update-dialog").track_focus(handle).w_full().min_h(0).text_size(BODY).text_color(t.foreground).on_key_down((e, cx) => {
     if (e.keystroke !== "enter" || running)
       return;
     cx.stop_propagation();
     onUpdate(cx);
-  }).child(v_flex2().w_full().gap(SECTION_GAP).child(div4().w_full().min_w(0).whitespace_normal().text_size(TITLE).font_semibold().text_color(t.foreground).child(title)).when(failure !== null, (el) => el.child(div4().id("update-failure").w_full().min_w(0).whitespace_normal().text_size(BODY).text_color(t.muted).child(updateFailureText(failure))).child(h_flex3().w_full().items_center().gap(INLINE_GAP).child(raisedSurface(t, div4().flex_1().min_w(0).px(CARD_INSET_X).py(6)).font_family(monoFont()).text_size(BODY).text_color(t.foreground).child(UPGRADE_COMMAND)).child(actionPill(t, "update-copy-upgrade", "Copy command", copied ? "Copied" : "Copy", false, false, (cx) => {
+  }).child(v_flex2().id("vibest-update-body").w_full().min_h(0).overflow_y_scroll().p(DIALOG_PAD).gap(SECTION_GAP).child(div5().w_full().min_w(0).whitespace_normal().text_size(TITLE).font_semibold().text_color(t.foreground).child(title)).when(failure !== null, (el) => el.child(div5().id("update-failure").w_full().min_w(0).whitespace_normal().text_size(BODY).text_color(t.muted).child(updateFailureText(failure))).child(h_flex5().w_full().items_center().gap(INLINE_GAP).child(raisedSurface(t, div5().flex_1().min_w(0).px(CARD_INSET_X).py(6)).font_family(monoFont()).text_size(BODY).text_color(t.foreground).child(UPGRADE_COMMAND)).child(actionPill(t, "update-copy-upgrade", "Copy command", copied ? "Copied" : "Copy", false, false, (cx) => {
     cx.stop_propagation();
     onCopy(cx);
-  }))))).child(h_flex3().w_full().justify_end().gap(INLINE_GAP).when(canWait && !running, (el) => el.child(dialogButton(t, "update-vibest-later", "Later", false, false, "Later", onLater))).child(dialogButton(t, "update-vibest", running ? "Updating…" : "Update", true, running, updateLabel, onUpdate)));
+  }))))).child(dialogFooter(t, {
+    trailing: [
+      ...canWait && !running ? [dialogButton(t, "update-vibest-later", "Later", "Later", false, false, onLater)] : [],
+      dialogButton(t, "update-vibest", running ? "Updating…" : "Update", updateLabel, true, running, onUpdate)
+    ]
+  }));
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-update/index.ts

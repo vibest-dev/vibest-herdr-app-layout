@@ -1338,6 +1338,15 @@ var environmentPlace = (state, environmentId) => {
 
 // packages/state/src/start.ts
 var shortPath = (directory, home) => home !== "" && (directory === home || directory.startsWith(`${home}/`)) ? `~${directory.slice(home.length)}` : directory;
+var nextMenuHover = (ids, current, direction) => {
+  if (ids.length === 0)
+    return null;
+  const index = current === null ? -1 : ids.indexOf(current);
+  if (index === -1)
+    return direction === "down" ? ids[0] ?? null : ids.at(-1) ?? null;
+  const next = (index + (direction === "down" ? 1 : ids.length - 1)) % ids.length;
+  return ids[next] ?? null;
+};
 
 // packages/state/src/project-card.ts
 var folderEnd = (folder) => {
@@ -2226,16 +2235,12 @@ class ChooserState {
     this.say = null;
     return { key, fetch };
   }
-  showsNear(text) {
-    const kind = this.kind(text);
-    if (kind === "pick")
-      return this.cache()?.suggestions.kind !== "unsupported";
-    return kind === "url";
-  }
   nearRows(text, projects, parents) {
     const home = this.home();
     const kind = this.kind(text);
     if (kind === "pick") {
+      if (projects.size === 0)
+        return [];
       const suggestions = this.cache()?.suggestions;
       if (suggestions?.kind !== "loaded")
         return [];
@@ -2452,8 +2457,8 @@ class ChooserState {
   }
   list(text, projects, parents) {
     const kind = this.kind(text);
-    const showsNear = this.showsNear(text);
-    const near = showsNear ? this.nearRows(text, projects, parents) : [];
+    const near = this.nearRows(text, projects, parents);
+    const showsNear = kind === "url" || near.length > 0;
     const tree = kind === "find" ? [] : this.treeLines(projects);
     const matches = kind === "find" ? this.findRows(text, projects) : [];
     const listed = { kind, showsNear, near, tree, matches, action: null };
@@ -2464,7 +2469,7 @@ class ChooserState {
 }
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-add-project/index.ts
-import { InputState, ScrollHandle } from "gpui-base";
+import { InputState, ScrollHandle as ScrollHandle2 } from "gpui-base";
 import { View } from "gpui-kit";
 import { checking as checking3, closeOverlay, home as home2, props, setShared as setShared8, window as window3 } from "herdr";
 
@@ -2507,7 +2512,7 @@ var sessionTabKey = (ref) => `session:${sessionKey(ref)}`;
 var entryTabKey = (entry) => sessionTabKey(entry);
 var isClosableEntry = (entry) => !(entry.topLevel && entry.running);
 var projectTabList = (state, projectKey) => state.byProject[projectKey] ?? EMPTY_PROJECT_TAB_LIST;
-var sameEntry = (a, b) => sameSession(a, b) && a.title === b.title && a.topLevel === b.topLevel && a.running === b.running;
+var sameEntry = (a, b) => sameSession(a, b) && a.title === b.title && (a.name ?? "") === (b.name ?? "") && a.topLevel === b.topLevel && a.running === b.running;
 var sameList = (a, b) => {
   if (a.activeKey !== b.activeKey || a.entries.length !== b.entries.length || a.mru.length !== b.mru.length) {
     return false;
@@ -2579,14 +2584,18 @@ var orderTopsFirst = (entries) => [
   ...entries.filter(isTopLevelSession),
   ...entries.filter((entry) => !isTopLevelSession(entry))
 ];
-var mergeEntry = (prev, next) => ({
+var withOptionalName = (entry, name) => {
+  const clean = name?.trim() ?? "";
+  return clean === "" ? entry : { ...entry, name: clean };
+};
+var mergeEntry = (prev, next) => withOptionalName({
   kind: "session",
   environmentId: prev.environmentId,
   sessionId: prev.sessionId,
   title: next.title || prev.title,
   topLevel: next.topLevel,
   running: next.running
-});
+}, next.name ?? prev.name);
 var withProjectList = (state, projectKey, list) => {
   if (list.entries.length === 0) {
     const { [projectKey]: _removed, ...rest } = state.byProject;
@@ -2633,14 +2642,14 @@ var normalizeList = (raw, max) => {
     if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
       continue;
     }
-    const entry = {
+    const entry = withOptionalName({
       kind: "session",
       environmentId: String(item.environmentId),
       sessionId: String(item.sessionId),
       title: String(item.title ?? ""),
       topLevel: item.topLevel,
       running: item.running
-    };
+    }, item.name === undefined ? undefined : String(item.name));
     const key = entryTabKey(entry);
     if (seen.has(key))
       continue;
@@ -2766,6 +2775,15 @@ var lastSelection = (groups, recent, tabs) => {
   const { activeKey } = projectTabList(tabs, group.key);
   return { group, top: group.tops.find((s) => sessionTabKey(s.session) === activeKey) ?? mainSession(group.tops) };
 };
+// packages/schema/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
 
 // packages/state/src/automations.ts
 var import_cronstrue = __toESM(require_cronstrue(), 1);
@@ -2779,8 +2797,9 @@ var UNITS = new Map([
 var STATUS_TEXT = new Map([
   ["active", "Active"],
   ["paused", "Paused"],
-  ["done", "Done"]
+  ["done", "Finished"]
 ]);
+
 // packages/state/src/turn-replies.ts
 var TURN_ENDED = new Set([
   "session.execution.completed",
@@ -2809,16 +2828,6 @@ var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
-]);
 
 // apps/vibest-herdr-app-layout/src/shared/hub-data.ts
 var HUB_PAGES = ["attention", "automation"];
@@ -3032,7 +3041,9 @@ var SIGNAL = {
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
   shownTab: "vibest.environment.shown-tab",
-  addedProject: "vibest.environment.added-project"
+  addedProject: "vibest.environment.added-project",
+  refreshProjects: "vibest.environment.refresh-projects",
+  renameSession: "vibest.rename-session"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/view-state.ts
@@ -3709,7 +3720,15 @@ var panelProject = (state = feed.state) => {
 };
 
 // packages/state/src/project-mark.ts
-var COLORS = ["#22a99a", "#e3814f", "#5b8def", "#8b7cf6", "#3fae6a", "#d9649a"];
+var PROJECT_COLORS = [
+  { name: "Teal", color: "#22a99a" },
+  { name: "Orange", color: "#e3814f" },
+  { name: "Blue", color: "#5b8def" },
+  { name: "Violet", color: "#8b7cf6" },
+  { name: "Green", color: "#3fae6a" },
+  { name: "Pink", color: "#d9649a" }
+];
+var COLORS = PROJECT_COLORS.map((entry) => entry.color);
 var WORD = /[\p{L}\p{N}]+/gu;
 var ONE_GLYPH = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}]/u;
 var monogram = (name) => {
@@ -3769,26 +3788,239 @@ import { div as div2, image as image2 } from "gpui-kit";
 // apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
 import { h_flex } from "gpui-base";
 import { div, image, svg } from "gpui-kit";
-var RADIUS_RATIO = 0.28;
-var FILLS = new Map([
-  ["claude", "#d97757"],
-  ["codex", "#000000"],
-  ["grok", "#000000"],
-  ["pi", "#000000"],
-  ["opencode", "#000000"],
-  ["antigravity", "#3186ff"],
-  ["gemini", "#4893fc"],
-  ["amp", "#f34e3f"],
-  ["goose", "#000000"],
-  ["kimi", "#1783ff"],
-  ["copilot", "#000000"],
-  ["cursor", "#000000"],
-  ["kiro", "#9046ff"],
-  ["qoder", "#000000"],
-  ["crush", "#ff388b"],
-  ["shell", "#1f1f1f"]
+
+// apps/vibest-herdr-app-layout/src/shared/icons.ts
+var THINGS = {
+  vibest: { label: "Vibest", mark: "marks/vibest.svg", tile: "#000000", ink: "#ffffff", full: true },
+  issue: { label: "Issue", mark: "marks/issue.svg", tile: "#2563eb", ink: "#ffffff" },
+  attention: { label: "Attention", mark: "marks/attention.svg", tile: "#ea580c", ink: "#ffffff" },
+  automation: { label: "Automation", mark: "marks/automation.svg", tile: "#4f46e5", ink: "#ffffff" },
+  notes: { label: "Notes", mark: "marks/notes.svg", tile: "#b7791f", ink: "#ffffff" },
+  memory: { label: "Memory", mark: "marks/memory.svg", tile: "#db2777", ink: "#ffffff" },
+  artifact: { label: "Artifact", mark: "marks/artifact.svg", tile: "#0d9488", ink: "#ffffff" },
+  changes: { label: "Changes", mark: "marks/changes.svg", tile: "#16a34a", ink: "#ffffff" },
+  page: { label: "Page", mark: "marks/page.svg", tile: "#0284c7", ink: "#ffffff" },
+  picture: { label: "Picture", mark: "marks/picture.svg", tile: "#9333ea", ink: "#ffffff" },
+  folder: { label: "Folder", mark: "marks/folder.svg", tile: "#64748b", ink: "#ffffff" },
+  file: { label: "File", mark: "marks/file.svg", tile: "#64748b", ink: "#ffffff" },
+  machine: { label: "Computer", mark: "marks/machine.svg", tile: "#334155", ink: "#ffffff" },
+  chat: { label: "Session", mark: "marks/chat.svg", tile: "#0f766e", ink: "#ffffff" },
+  terminal: { label: "Terminal", mark: "marks/terminal.svg", tile: "#1f1f1f", ink: "#ffffff" },
+  claude: {
+    label: "Claude Code",
+    mark: "marks/claude.svg",
+    tile: "#d97757",
+    ink: "#ffffff",
+    commands: ["claude-code", "claude-code/cli.js"]
+  },
+  codex: { label: "Codex", mark: "marks/codex.svg", tile: "#000000", ink: "#ffffff" },
+  grok: { label: "Grok Build", mark: "marks/grok.svg", tile: "#000000", ink: "#ffffff", commands: ["grok-build"] },
+  pi: { label: "Pi", mark: "marks/pi.svg", tile: "#000000", ink: "#ffffff", commands: ["pi-coding-agent/dist/cli.js"] },
+  opencode: { label: "OpenCode", mark: "marks/opencode.svg", tile: "#000000", ink: "#ffffff" },
+  antigravity: {
+    label: "Antigravity",
+    mark: "marks/antigravity.svg",
+    tile: "#3186ff",
+    ink: "#ffffff",
+    commands: ["agy"]
+  },
+  gemini: { label: "Gemini CLI", mark: "marks/gemini.svg", tile: "#4893fc", ink: "#ffffff" },
+  amp: { label: "Amp", mark: "marks/amp.svg", tile: "#f34e3f", ink: "#ffffff" },
+  goose: { label: "Goose", mark: "marks/goose.svg", tile: "#000000", ink: "#ffffff" },
+  kimi: {
+    label: "Kimi",
+    mark: "marks/kimi.svg",
+    tile: "#1783ff",
+    ink: "#ffffff",
+    commands: ["kimi-code", "kimicodecli"]
+  },
+  copilot: {
+    label: "Copilot",
+    mark: "marks/copilot.svg",
+    tile: "#000000",
+    ink: "#ffffff",
+    commands: ["github-copilot"]
+  },
+  cursor: {
+    label: "Cursor",
+    mark: "marks/cursor.svg",
+    tile: "#000000",
+    ink: "#ffffff",
+    commands: ["agent", "cursor-agent"]
+  },
+  kiro: { label: "Kiro", mark: "marks/kiro.svg", tile: "#9046ff", ink: "#ffffff", commands: ["kiro-cli"] },
+  qoder: { label: "Qoder", mark: "marks/qoder.svg", tile: "#000000", ink: "#ffffff", commands: ["qodercli"] },
+  crush: { label: "Crush", mark: "marks/crush.svg", tile: "#ff388b", ink: "#ffffff" },
+  shell: {
+    label: "Shell",
+    mark: "marks/shell.svg",
+    tile: "#1f1f1f",
+    ink: "#4ade80",
+    commands: [
+      "zsh",
+      "bash",
+      "fish",
+      "sh",
+      "dash",
+      "nu",
+      "pwsh",
+      "powershell",
+      "cmd",
+      "elvish",
+      "xonsh",
+      "tcsh",
+      "csh",
+      "ksh",
+      "ion"
+    ]
+  },
+  agent: { label: "Agent", mark: "marks/agent.svg", tile: "#64748b", ink: "#ffffff" },
+  markdown: { label: "Markdown", mark: "marks/markdown.svg", tile: "#000000", ink: "#ffffff" },
+  html: { label: "HTML", mark: "marks/html.svg", tile: "#e34f26", ink: "#ffffff" },
+  css: { label: "CSS", mark: "marks/css.svg", tile: "#ffffff", ink: "#663399", full: true },
+  typescript: { label: "TypeScript", mark: "programs/tsc.svg", tile: "#ffffff", ink: "#3178c6", full: true },
+  javascript: { label: "JavaScript", mark: "marks/javascript.svg", tile: "#000000", ink: "#f7df1e", full: true },
+  json: { label: "JSON", mark: "marks/json.svg", tile: "#000000", ink: "#ffffff" },
+  python: { label: "Python", mark: "programs/python.svg", tile: "#3776ab", ink: "#ffffff" },
+  rust: { label: "Rust", mark: "programs/cargo.svg", tile: "#000000", ink: "#ffffff" },
+  go: { label: "Go", mark: "programs/go.svg", tile: "#00add8", ink: "#ffffff" },
+  swift: { label: "Swift", mark: "programs/swift.svg", tile: "#f05138", ink: "#ffffff" },
+  bash: { label: "Shell script", mark: "marks/bash.svg", tile: "#293137", ink: "#ffffff" },
+  docker: { label: "Docker", mark: "programs/docker.svg", tile: "#2496ed", ink: "#ffffff" },
+  ruby: { label: "Ruby", mark: "programs/ruby.svg", tile: "#cc342d", ink: "#ffffff" },
+  zig: { label: "Zig", mark: "programs/zig.svg", tile: "#f7a41d", ink: "#ffffff" },
+  java: { label: "Java", mark: "programs/java.svg", tile: "#1c1d21", ink: "#ffffff" },
+  kotlin: { label: "Kotlin", mark: "programs/kotlin.svg", tile: "#7f52ff", ink: "#ffffff" },
+  dart: { label: "Dart", mark: "programs/dart.svg", tile: "#0175c2", ink: "#ffffff" },
+  php: { label: "PHP", mark: "programs/php.svg", tile: "#777bb4", ink: "#ffffff" },
+  lua: { label: "Lua", mark: "programs/lua.svg", tile: "#1c1d21", ink: "#ffffff" },
+  perl: { label: "Perl", mark: "programs/perl.svg", tile: "#0073a1", ink: "#ffffff" },
+  scala: { label: "Scala", mark: "programs/scala.svg", tile: "#dc322f", ink: "#ffffff" },
+  julia: { label: "Julia", mark: "programs/julia.svg", tile: "#9558b2", ink: "#ffffff" },
+  ocaml: { label: "OCaml", mark: "programs/ocaml.svg", tile: "#ec6813", ink: "#ffffff" },
+  elixir: { label: "Elixir", mark: "programs/iex.svg", tile: "#4b275f", ink: "#ffffff" },
+  erlang: { label: "Erlang", mark: "programs/erl.svg", tile: "#a90533", ink: "#ffffff" },
+  haskell: { label: "Haskell", mark: "programs/ghci.svg", tile: "#5d4f85", ink: "#ffffff" },
+  r: { label: "R", mark: "programs/r.svg", tile: "#276dc3", ink: "#ffffff" },
+  nix: { label: "Nix", mark: "programs/nix.svg", tile: "#5277c3", ink: "#ffffff" },
+  astro: { label: "Astro", mark: "programs/astro.svg", tile: "#bc52ee", ink: "#ffffff" },
+  "pull-request-open": { label: "Pull request", mark: "marks/pull-request-open.svg", tile: "#1f883d", ink: "#ffffff" },
+  "pull-request-draft": {
+    label: "Draft pull request",
+    mark: "marks/pull-request-draft.svg",
+    tile: "#59636e",
+    ink: "#ffffff"
+  },
+  "pull-request-merged": {
+    label: "Merged pull request",
+    mark: "marks/pull-request-merged.svg",
+    tile: "#8250df",
+    ink: "#ffffff"
+  },
+  "pull-request-closed": {
+    label: "Closed pull request",
+    mark: "marks/pull-request-closed.svg",
+    tile: "#cf222e",
+    ink: "#ffffff"
+  },
+  "github-issue-open": { label: "GitHub issue", mark: "marks/github-issue-open.svg", tile: "#1f883d", ink: "#ffffff" },
+  "github-issue-closed": {
+    label: "Closed GitHub issue",
+    mark: "marks/github-issue-closed.svg",
+    tile: "#8250df",
+    ink: "#ffffff"
+  }
+};
+var HARNESSES2 = [
+  "claude",
+  "codex",
+  "grok",
+  "pi",
+  "opencode",
+  "antigravity",
+  "gemini",
+  "amp",
+  "goose",
+  "kimi",
+  "copilot",
+  "cursor",
+  "kiro",
+  "qoder",
+  "crush",
+  "shell"
+];
+var FILE_NAMES = new Map([
+  [".zshrc", "bash"],
+  [".zprofile", "bash"],
+  [".zshenv", "bash"],
+  [".bashrc", "bash"],
+  [".bash_profile", "bash"],
+  [".profile", "bash"],
+  ["dockerfile", "docker"]
 ]);
-var GLYPHS = new Map([["shell", "#4ade80"]]);
+var FILE_EXTENSIONS = new Map([
+  ["png", "picture"],
+  ["jpg", "picture"],
+  ["jpeg", "picture"],
+  ["gif", "picture"],
+  ["webp", "picture"],
+  ["svg", "picture"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ["mdx", "markdown"],
+  ["html", "html"],
+  ["htm", "html"],
+  ["css", "css"],
+  ["scss", "css"],
+  ["sass", "css"],
+  ["less", "css"],
+  ["ts", "typescript"],
+  ["tsx", "typescript"],
+  ["mts", "typescript"],
+  ["cts", "typescript"],
+  ["js", "javascript"],
+  ["jsx", "javascript"],
+  ["mjs", "javascript"],
+  ["cjs", "javascript"],
+  ["json", "json"],
+  ["jsonc", "json"],
+  ["json5", "json"],
+  ["py", "python"],
+  ["pyi", "python"],
+  ["rs", "rust"],
+  ["go", "go"],
+  ["swift", "swift"],
+  ["sh", "bash"],
+  ["zsh", "bash"],
+  ["bash", "bash"],
+  ["fish", "bash"],
+  ["rb", "ruby"],
+  ["zig", "zig"],
+  ["java", "java"],
+  ["kt", "kotlin"],
+  ["kts", "kotlin"],
+  ["dart", "dart"],
+  ["php", "php"],
+  ["lua", "lua"],
+  ["pl", "perl"],
+  ["pm", "perl"],
+  ["scala", "scala"],
+  ["jl", "julia"],
+  ["ml", "ocaml"],
+  ["mli", "ocaml"],
+  ["ex", "elixir"],
+  ["exs", "elixir"],
+  ["erl", "erlang"],
+  ["hrl", "erlang"],
+  ["hs", "haskell"],
+  ["r", "r"],
+  ["nix", "nix"],
+  ["astro", "astro"]
+]);
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+var RADIUS_RATIO = 0.28;
+var TILE_SM = 18;
 var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
 var tile = (size, fill, content) => {
   const radius = tileRadius(size);
@@ -3941,19 +4173,13 @@ var setPanelMode = (mode) => {
 };
 
 // apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
-var STATIC_HARNESS_ICONS = new Map([
-  ["agy", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["antigravity", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["claude", { icon: "icons/claude.svg", tint: false, label: "Claude Code" }],
-  ["codex", { icon: "icons/codex.svg", tint: true, label: "Codex" }],
-  ["grok", { icon: "icons/grok.svg", tint: true, label: "Grok" }],
-  ["pi", { icon: "icons/pi.svg", tint: true, label: "Pi" }],
-  ["opencode", { icon: "icons/opencode.svg", tint: true, label: "OpenCode" }],
-  ["gemini", { icon: "icons/gemini.svg", tint: false, label: "Gemini" }],
-  ["amp", { icon: "icons/amp.svg", tint: false, label: "Amp" }],
-  ["goose", { icon: "icons/goose.svg", tint: true, label: "Goose" }],
-  ["kimi", { icon: "icons/kimi.svg", tint: true, label: "Kimi" }]
-]);
+var HARNESS_INDEX = new Map;
+for (const id of HARNESSES2) {
+  const entry = THINGS[id];
+  HARNESS_INDEX.set(id.toLowerCase(), id);
+  for (const command of entry.commands ?? [])
+    HARNESS_INDEX.set(command.toLowerCase(), id);
+}
 
 // apps/vibest-herdr-app-layout/src/shared/project-space.ts
 var moveCommand = (space, terminal) => !isProjectSpace(space.id) && space.tabs.length === 1 && space.tabs[0]?.panes === 1 ? ["tab.new", { space: space.id, folder: space.folder, focus: false }] : ["terminal.park", { terminal }];
@@ -3965,6 +4191,125 @@ var TITLE = 16;
 var BODY = 14;
 var META = 12;
 var BODY_LINE = "20px";
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
+import { theme } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
+var DESTRUCTIVE_LIGHT = "#c10007";
+var DESTRUCTIVE_DARK = "#ff6467";
+var PRESSED_LIGHT = "#00000010";
+var PRESSED_DARK = "#ffffff0d";
+var DIALOG_FOOTER_BG_LIGHT = "#00000007";
+var DIALOG_FOOTER_BG_DARK = "#ffffff07";
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
+var chosenColor = (background, selected, light) => {
+  if (selected.toLowerCase() !== background.toLowerCase())
+    return selected;
+  return light ? "#0000000f" : "#ffffff14";
+};
+var destructiveColor = (t) => isLight(t) ? DESTRUCTIVE_LIGHT : DESTRUCTIVE_DARK;
+var pressedColor = (t) => isLight(t) ? PRESSED_LIGHT : PRESSED_DARK;
+var dialogFooterBg = (t) => isLight(t) ? DIALOG_FOOTER_BG_LIGHT : DIALOG_FOOTER_BG_DARK;
+
+// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
+var THEME_COLORS = [
+  "background",
+  "surface",
+  "canvas",
+  "chrome",
+  "popover",
+  "raised",
+  "hover",
+  "selected",
+  "border",
+  "input",
+  "foreground",
+  "muted",
+  "dim",
+  "accent",
+  "accent_foreground",
+  "solid",
+  "solid_foreground",
+  "selection",
+  "working",
+  "blocked",
+  "done",
+  "idle",
+  "unknown",
+  "ansi0",
+  "ansi1",
+  "ansi2",
+  "ansi3",
+  "ansi4",
+  "ansi5",
+  "ansi6",
+  "ansi7",
+  "ansi8",
+  "ansi9",
+  "ansi10",
+  "ansi11",
+  "ansi12",
+  "ansi13",
+  "ansi14",
+  "ansi15"
+];
+var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
+var isColor = (value) => value.startsWith("#");
+var themeColors = () => {
+  const colors = {};
+  for (const [key, value] of Object.entries(theme())) {
+    if (isColor(value))
+      colors[key] = value;
+  }
+  for (const key of THEME_COLORS)
+    colors[key] ??= colors["foreground"] ?? "#808080";
+  if (!isTheme(colors))
+    throw new Error("unreachable: every theme color was filled");
+  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
+};
+
+// apps/vibest-herdr-app-layout/src/shared/metrics.ts
+var EDGE = 6;
+var CARD_BORDER = 1;
+var BAR_TOP = EDGE + CARD_BORDER + EDGE;
+var PANE_INSET = 4;
+var ROW_X = 8;
+var ROW_Y = 4;
+var PANE_TEXT_X = PANE_INSET + ROW_X;
+var PANE_TEXT_Y = PANE_INSET + ROW_Y;
+var LIGHTS_INSET = 76 - EDGE;
+
+// apps/vibest-herdr-app-layout/src/shared/tokens.ts
+var RADIUS = 8;
+var RADIUS_SMALL = 4;
+var MENU_ITEM_RADIUS = 6;
+var CARD_RADIUS = 10;
+var CLEAR = "#00000000";
+var CONTROL_INSET_X = 8;
+var BUTTON_SM_PAD_X = 10;
+var INLINE_GAP = 8;
+var INLINE_GAP_TIGHT = 4;
+var ROW_HEIGHT = 24;
+var BUTTON_SM_HEIGHT = 28;
+var BUTTON_HEIGHT = 32;
+var BUTTON_ICON_SM = 28;
+var MENU_ROW_H = 28;
+var MENU_PAD = 4;
+var DIALOG_PAD = 24;
+var DIALOG_HEADER_PAD_B = 12;
+var DIALOG_FOOTER_PAD_X = DIALOG_PAD;
+var DIALOG_FOOTER_PAD_Y = 16;
+var DIALOG_FOOTER_GAP = INLINE_GAP;
+var DIALOG_FOOTER_RADIUS = RADIUS - 1;
+var DISABLED_OPACITY = 0.64;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
+var hoverFill = (t) => t.border.length === 7 ? `${t.border}80` : t.border;
 
 // apps/vibest-herdr-app-layout/src/shared/session-ui.ts
 var RECENT_KEEP = 8;
@@ -4098,73 +4443,144 @@ var openSessionOrStart = (group, { session, environmentId, fresh }, cx) => {
 };
 var openProjectOn = (group, environmentId, cx) => openSessionOrStart(group, projectTargetOn(group, lastActiveProjectTab(readProjectTabs(), group.key, environmentId), environmentId), cx);
 
-// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
-import { theme } from "herdr";
+// apps/vibest-herdr-app-layout/src/mods/vibest-add-project/host-menu.ts
+import { ScrollHandle } from "gpui-base";
 
-// apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
-var chosenColor = (background, selected, isLight) => {
-  if (selected.toLowerCase() !== background.toLowerCase())
-    return selected;
-  return isLight ? "#0000000f" : "#ffffff14";
+// apps/vibest-herdr-app-layout/src/mods/vibest-add-project/hosts.ts
+var hostRank = (host) => host.isLocal ? 0 : host.offline === null ? 1 : 2;
+var compareName = (a, b) => {
+  const lower = a.toLowerCase().localeCompare(b.toLowerCase());
+  return lower !== 0 ? lower : a.localeCompare(b);
 };
-
-// apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
-var THEME_COLORS = [
-  "background",
-  "surface",
-  "canvas",
-  "chrome",
-  "popover",
-  "raised",
-  "hover",
-  "selected",
-  "border",
-  "input",
-  "foreground",
-  "muted",
-  "dim",
-  "accent",
-  "accent_foreground",
-  "solid",
-  "solid_foreground",
-  "selection",
-  "working",
-  "blocked",
-  "done",
-  "idle",
-  "unknown",
-  "ansi0",
-  "ansi1",
-  "ansi2",
-  "ansi3",
-  "ansi4",
-  "ansi5",
-  "ansi6",
-  "ansi7",
-  "ansi8",
-  "ansi9",
-  "ansi10",
-  "ansi11",
-  "ansi12",
-  "ansi13",
-  "ansi14",
-  "ansi15"
-];
-var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
-var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
-var isColor = (value) => value.startsWith("#");
-var themeColors = () => {
-  const colors = {};
-  for (const [key, value] of Object.entries(theme())) {
-    if (isColor(value))
-      colors[key] = value;
+var orderHosts = (hosts) => [...hosts].sort((a, b) => hostRank(a) - hostRank(b) || compareName(a.label, b.label));
+var reachableHostIds = (hosts) => hosts.flatMap((host) => host.offline === null ? [host.environmentId] : []);
+var initialHostMark = (hosts, selectedHostId) => {
+  const reachable = hosts.filter((host) => host.offline === null);
+  if (reachable.some((host) => host.environmentId === selectedHostId))
+    return selectedHostId;
+  return reachable[0]?.environmentId ?? null;
+};
+var stepHostMark = (hosts, current, direction) => nextMenuHover(reachableHostIds(hosts), current, direction);
+var edgeHostMark = (hosts, first) => {
+  const ids = reachableHostIds(hosts);
+  if (ids.length === 0)
+    return null;
+  return first ? ids[0] ?? null : ids.at(-1) ?? null;
+};
+var hostIndex = (hosts, hostId) => hostId === null ? -1 : hosts.findIndex((host) => host.environmentId === hostId);
+var hostMenuKeyAction = (hosts, currentMark, event) => {
+  if (event.key === "escape")
+    return { kind: "close", focusTrigger: true };
+  if (event.modifiers.control || event.modifiers.platform || event.modifiers.alt)
+    return { kind: "ignore" };
+  if (event.key === "down" || event.key === "up") {
+    const next = stepHostMark(hosts, currentMark, event.key);
+    return next === null ? { kind: "consume" } : { kind: "mark", hostId: next };
   }
-  for (const key of THEME_COLORS)
-    colors[key] ??= colors["foreground"] ?? "#808080";
-  if (!isTheme(colors))
-    throw new Error("unreachable: every theme color was filled");
-  return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
+  if (event.key === "home" || event.key === "end") {
+    const next = edgeHostMark(hosts, event.key === "home");
+    return next === null ? { kind: "consume" } : { kind: "mark", hostId: next };
+  }
+  if (event.key === "enter" || event.key === "space") {
+    const host = hosts.find((entry) => entry.environmentId === currentMark && entry.offline === null);
+    return host ? { kind: "pick", host } : { kind: "close", focusTrigger: false };
+  }
+  return { kind: "consume" };
 };
+
+// apps/vibest-herdr-app-layout/src/mods/vibest-add-project/host-menu.ts
+var HOST_MENU_CONTEXT = "VibestHostMenu";
+var HOST_MENU_CLOSE_ACTION = "vibest-add-project.close-host-menu";
+
+class HostMenu {
+  buttonHandle;
+  menuHandle;
+  scroll;
+  open = false;
+  mark = null;
+  pendingScroll = null;
+  constructor(cx) {
+    this.buttonHandle = cx.focus_handle();
+    this.menuHandle = cx.focus_handle();
+    this.scroll = ScrollHandle.new();
+  }
+  bindKeys(cx) {
+    cx.bind_keys([
+      { keystroke: "tab", action: HOST_MENU_CLOSE_ACTION, context: HOST_MENU_CONTEXT },
+      { keystroke: "shift-tab", action: HOST_MENU_CLOSE_ACTION, context: HOST_MENU_CONTEXT }
+    ]);
+  }
+  release() {
+    this.buttonHandle.release();
+    this.menuHandle.release();
+    this.scroll.release();
+  }
+  reset() {
+    this.open = false;
+    this.mark = null;
+    this.pendingScroll = null;
+  }
+  openWith(hosts, selectedHostId, disabled, cx) {
+    if (disabled || hosts.length <= 1)
+      return;
+    this.open = true;
+    this.mark = initialHostMark(hosts, selectedHostId);
+    this.pendingScroll = this.mark;
+    cx.notify();
+  }
+  close(cx) {
+    if (!this.open && this.mark === null)
+      return;
+    this.reset();
+    cx.notify();
+  }
+  hover(hostId, cx) {
+    if (!this.open || hostId === null || this.mark === hostId)
+      return;
+    this.mark = hostId;
+    cx.notify();
+  }
+  onButtonKeyDown(event, hosts, selectedHostId, disabled, cx) {
+    if (disabled)
+      return;
+    if (event.key === "down" || event.key === "up") {
+      cx.stop_propagation();
+      this.openWith(hosts, selectedHostId, disabled, cx);
+    }
+  }
+  onMenuKeyDown(event, hosts, onPick, cx) {
+    if (!this.open)
+      return;
+    const action = hostMenuKeyAction(hosts, this.mark, event);
+    if (action.kind === "ignore")
+      return;
+    cx.stop_propagation();
+    if (action.kind === "close") {
+      this.close(cx);
+      if (action.focusTrigger)
+        this.buttonHandle.focus();
+      return;
+    }
+    if (action.kind === "mark") {
+      this.mark = action.hostId;
+      this.pendingScroll = action.hostId;
+      cx.notify();
+      return;
+    }
+    if (action.kind === "pick")
+      onPick(action.host, cx);
+  }
+  sync(hosts) {
+    if (hosts.length <= 1 && this.open)
+      this.reset();
+    if (this.pendingScroll !== null) {
+      const idx = hostIndex(hosts, this.pendingScroll);
+      if (idx >= 0)
+        this.scroll.scroll_to_item(idx);
+      this.pendingScroll = null;
+    }
+  }
+}
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-add-project/keys.ts
 var PAGE_STEP = 10;
@@ -4273,56 +4689,37 @@ var typeaheadKey = (listed, currentMark, query) => {
 };
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-add-project/view.ts
-import { h_flex as h_flex4, Input, v_flex as v_flex2 } from "gpui-base";
-import { div as div5, svg as svg4 } from "gpui-kit";
+import { h_flex as h_flex6, Input, Popover as Popover2, v_flex as v_flex3 } from "gpui-base";
+import { div as div7, svg as svg4 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
-import { h_flex as h_flex3, v_flex } from "gpui-base";
+import { h_flex as h_flex4, v_flex } from "gpui-base";
 import { div as div4, svg as svg3 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+import { h_flex as h_flex3 } from "gpui-base";
 import { svg as svg2 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/metrics.ts
-var EDGE = 6;
-var CARD_BORDER = 1;
-var BAR_TOP = EDGE + CARD_BORDER + EDGE;
-var PANE_INSET = 4;
-var ROW_X = 8;
-var ROW_Y = 4;
-var PANE_TEXT_X = PANE_INSET + ROW_X;
-var PANE_TEXT_Y = PANE_INSET + ROW_Y;
-var LIGHTS_INSET = 76 - EDGE;
-
-// apps/vibest-herdr-app-layout/src/shared/tokens.ts
-var RADIUS = 8;
-var RADIUS_SMALL = 4;
-var CLEAR = "#00000000";
-var CONTROL_INSET_X = 8;
-var INLINE_GAP = 8;
-var INLINE_GAP_TIGHT = 4;
-var ROW_HEIGHT = 24;
-var HEADING_HEIGHT = 28;
-var PANE_GAP = 6;
-var PANE_DIVIDER = 2;
-var PANE_SPLIT = {
-  gap: PANE_GAP - PANE_DIVIDER,
-  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
-};
-var hoverFill = (t) => t.border.length === 7 ? `${t.border}80` : t.border;
-
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-var HIT_BOX = 24;
 var CHROME_ICON = 16;
 var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
-var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+var icon = (name) => `mods/vibest-sidebar/${name}.svg`;
+var makeIconButton = (t, id, name, label, action, size, radius, glyph, on) => button(id, label).size(size).flex_none().flex().items_center().justify_center().rounded(radius).when(on, (el) => el.bg(pressedColor(t))).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
   cx.stop_propagation();
   action(cx);
-}).child(svg2(icon(name)).size(CHROME_ICON));
+}).child(svg2(icon(name)).size(glyph));
+var iconButton = (t, id, name, label, action, { on = false } = {}) => makeIconButton(t, id, name, label, action, BUTTON_ICON_SM, CARD_RADIUS, CHROME_ICON, on);
 
 // apps/vibest-herdr-app-layout/src/shared/card.ts
+var iconPlace = (sign) => h_flex4().w(CHROME_ICON).flex_none().items_center().justify_center().child(sign);
 var chevron = (shown) => svg3(icon(shown ? "chevron-down" : "chevron-right")).size(INLINE_ICON).flex_none();
+
+// apps/vibest-herdr-app-layout/src/shared/dialog-footer.ts
+import { h_flex as h_flex5 } from "gpui-base";
+import { div as div5 } from "gpui-kit";
+var dialogFooter = (t, { leading = [], trailing }) => h_flex5().flex_none().w_full().px(DIALOG_FOOTER_PAD_X).py(DIALOG_FOOTER_PAD_Y).gap(DIALOG_FOOTER_GAP).items_center().border_t(1).border_color(t.border).bg(dialogFooterBg(t)).rounded_b(DIALOG_FOOTER_RADIUS).when(leading.length === 0, (el) => el.justify_end().children(trailing)).when(leading.length > 0, (el) => el.children(leading).child(div5().flex_1().min_w(0)).children(trailing));
+var dialogButton = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(BUTTON_HEIGHT).px(12).gap(INLINE_GAP).items_center().justify_center().rounded(CARD_RADIUS).flex_none().text_size(BODY).line_height(BODY_LINE).font_medium().when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground)).when(!primary, (el) => el.text_color(t.muted)).when(disabled, (el) => el.opacity(DISABLED_OPACITY)).when(!disabled, (el) => el.cursor_pointer().when(primary, (s) => s.hover((h) => h.opacity(0.9))).when(!primary, (s) => s.hover((h) => h.bg(t.hover).text_color(t.foreground))).on_click((_e, cx) => {
+  cx.stop_propagation();
+  onClick(cx);
+})).child(label);
 
 // apps/vibest-herdr-app-layout/src/shared/machine-icons.ts
 var LOCAL = "local";
@@ -4344,44 +4741,64 @@ var detectedKind = (machine) => {
 };
 var machineIcon = (machine) => kindIcon(chosenKinds()[machine ?? LOCAL] ?? detectedKind(machine));
 
+// apps/vibest-herdr-app-layout/src/shared/menu.ts
+import { Popover, v_flex as v_flex2 } from "gpui-base";
+import { div as div6 } from "gpui-kit";
+var menuSurface = (t, el) => el.role("menu").bg(t.popover).p(MENU_PAD).text_size(BODY);
+var menuBox = (t, el) => menuSurface(t, el).rounded(CARD_RADIUS).border(1).border_color(t.border).shadow_lg();
+var menuItem = (el) => el.h(MENU_ROW_H).px(CONTROL_INSET_X).gap(INLINE_GAP).rounded(MENU_ITEM_RADIUS).items_center();
+var menuLabel = (text) => div6().flex_1().min_w(0).truncate().child(text);
+
 // apps/vibest-herdr-app-layout/src/mods/vibest-add-project/view.ts
-var DIALOG_PAD = 16;
 var TREE_INDENT = 16;
 var CHEVRON_BOX = 16;
 var ROW_PAD_X = 8;
-var TILE_SIZE = 16;
-var INPUT_HEIGHT = 36;
-var BUTTON_HEIGHT = 32;
+var MARK_SLOT = 16;
+var INPUT_HEIGHT = BUTTON_HEIGHT;
 var HOST_MAX_W = 240;
+var HOST_MENU_WIDTH = 280;
+var HOST_MENU_MAX_H = 260;
 var GO_MAX_W = 300;
 var NOTE_PAD_L = ROW_PAD_X + CHEVRON_BOX + INLINE_GAP_TIGHT;
 var noteLeft = (depth) => NOTE_PAD_L + depth * TREE_INDENT;
+var hostChooser = (t, ui) => {
+  if (ui.hosts.length <= 1)
+    return null;
+  const activeHost = ui.hosts.find((host) => host.environmentId === ui.hostId) ?? ui.hosts[0];
+  const disabled = ui.cloning !== null;
+  const trigger = button("chooser-host-trigger", controlName("Computer", activeHost.label)).disabled(disabled).h(BUTTON_SM_HEIGHT).px(BUTTON_SM_PAD_X).gap(INLINE_GAP_TIGHT).flex_none().items_center().rounded(CARD_RADIUS).max_w(HOST_MAX_W).text_size(BODY).font_medium().text_color(ui.hostMenuOpen ? t.foreground : t.muted).when(disabled, (el) => el.tab_stop(false).opacity(DISABLED_OPACITY)).when(!disabled, (el) => el.track_focus(ui.hostButtonHandle).cursor_pointer().when(ui.hostMenuOpen, (s) => s.bg(t.hover)).hover((s) => s.bg(t.hover).text_color(t.foreground)).focus((s) => s.bg(t.hover).text_color(t.foreground)).on_key_down((event, cx) => ui.onHostButtonKeyDown(event, cx))).child(svg4(machineIcon(activeHost.iconMachine)).size(INLINE_ICON).flex_none()).child(oneLine(activeHost.label).flex_initial().min_w(0)).child(svg4(icon("chevron-down")).size(INLINE_ICON).flex_none());
+  if (disabled)
+    return trigger;
+  return Popover2.new("chooser-host-picker").anchor("top_right").open(ui.hostMenuOpen).track_focus(ui.hostMenuHandle).on_open_change((open, cx) => ui.onHostMenuOpenChange(open, cx)).trigger(trigger).when(ui.hostMenuOpen, (el) => el.content(hostMenu(t, ui)));
+};
+var hostMenu = (t, ui) => menuBox(t, v_flex3().id("chooser-host-menu").w(HOST_MENU_WIDTH).max_h(HOST_MENU_MAX_H).overflow_y_scroll().track_scroll(ui.hostMenuScroll)).track_focus(ui.hostMenuHandle).key_context(HOST_MENU_CONTEXT).on_action(HOST_MENU_CLOSE_ACTION, (_event, cx) => ui.onHostMenuClose(cx)).on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_key_down((event, cx) => ui.onHostMenuKeyDown(event, cx)).children(ui.hosts.map((host) => {
+  const selected = host.environmentId === ui.hostId;
+  const enabled = host.offline === null;
+  const active = enabled && ui.hostMenuMark === host.environmentId;
+  return menuItem(h_flex6().id(`chooser-host-${host.environmentId}`)).w_full().role("menu_item").flex_none().text_color(enabled ? t.foreground : t.dim).when(active, (el) => el.bg(t.hover).aria_active_descendant()).when(selected && enabled, (el) => el.aria_selected(true)).when(enabled, (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_hover((on, cx) => ui.onHoverHost(on ? host.environmentId : null, cx)).on_click((_e, cx) => {
+    cx.stop_propagation();
+    ui.onSelectHost(host, cx);
+  })).child(svg4(machineIcon(host.iconMachine)).size(INLINE_ICON).flex_none().text_color(enabled ? t.muted : t.dim)).child(menuLabel(host.label)).when(host.offline !== null, (el) => el.child(div7().flex_none().text_size(META).text_color(t.dim).child(host.offline))).when(selected && enabled, (el) => el.child(iconPlace(svg4(icon("check")).size(INLINE_ICON).flex_none().text_color(t.foreground))));
+}));
 var header = (t, ui) => {
-  const pills = ui.hosts.length > 1 ? h_flex4().flex_wrap().justify_end().gap(4).min_w(0).children(ui.hosts.map((host) => {
-    const selected = ui.hostId === host.environmentId;
-    const disabled = host.offline !== null || ui.cloning !== null;
-    const tone = selected ? t.foreground : t.muted;
-    const label = host.offline ? `${host.label}, ${host.offline}` : host.label;
-    const base = disabled ? h_flex4().id(`chooser-host-${host.environmentId}`).opacity(0.45) : button(`chooser-host-${host.environmentId}`, label).selected(selected).cursor_pointer().when(selected, (el) => el.bg(hoverFill(t))).when(!selected, (el) => el.hover((s) => s.bg(t.hover))).on_click((_e, cx) => ui.onSelectHost(host, cx));
-    return base.h(ROW_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).max_w(HOST_MAX_W).child(svg4(machineIcon(host.iconMachine)).size(INLINE_ICON).flex_none().text_color(tone)).child(oneLine(host.label).flex_initial().min_w(0).text_size(BODY).font_medium().text_color(tone)).when(host.offline !== null, (el) => el.child(oneLine(host.offline).flex_initial().min_w(0).text_size(META).text_color(t.muted)));
-  })) : null;
-  return h_flex4().flex_none().w_full().px(DIALOG_PAD).pb(12).gap(DIALOG_PAD).items_start().justify_between().child(h_flex4().h(ROW_HEIGHT).flex_none().items_center().child(div5().text_size(TITLE).font_semibold().text_color(t.foreground).child("Add project"))).when(pills !== null, (el) => el.child(pills));
+  const picker = hostChooser(t, ui);
+  return h_flex6().flex_none().w_full().px(DIALOG_PAD).pt(DIALOG_PAD).pb(DIALOG_HEADER_PAD_B).gap(DIALOG_PAD).items_center().justify_between().child(h_flex6().h(BUTTON_SM_HEIGHT).flex_none().items_center().child(div7().text_size(TITLE).font_semibold().text_color(t.foreground).child("Add project"))).when(picker !== null, (el) => el.child(picker));
 };
 var inputLine = (t, ui) => {
   const showBack = ui.forceUrl && ui.cloning === null;
-  return h_flex4().flex_none().w_full().px(DIALOG_PAD).gap(INLINE_GAP_TIGHT).items_center().when(showBack, (el) => el.child(iconButton(t, "folder-chooser-back", "chevron-left", "Back", (cx) => ui.onLeaveUrl(cx)).size(INPUT_HEIGHT).tooltip("Back"))).child(div5().flex_1().min_w(0).when(ui.cloning !== null, (el) => el.opacity(0.5)).child(Input.new(ui.field).accessibility_label("Repository, path or Git URL").w_full().h(INPUT_HEIGHT).px(CONTROL_INSET_X).rounded(RADIUS).border(1).border_color(t.input).text_size(BODY).text_color(t.foreground)));
+  return h_flex6().flex_none().w_full().px(DIALOG_PAD).gap(INLINE_GAP_TIGHT).items_center().when(showBack, (el) => el.child(iconButton(t, "folder-chooser-back", "chevron-left", "Back", (cx) => ui.onLeaveUrl(cx)).size(INPUT_HEIGHT).tooltip("Back"))).child(div7().flex_1().min_w(0).when(ui.cloning !== null, (el) => el.opacity(0.5)).child(Input.new(ui.field).accessibility_label("Repository, path or Git URL").w_full().h(INPUT_HEIGHT).px(12).rounded(CARD_RADIUS).border(1).border_color(t.input).text_size(BODY).text_color(t.foreground)));
 };
-var captionRow = (t, id, words) => h_flex4().id(id).w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(4).child(div5().min_w(0).truncate().text_size(META).text_color(t.muted).child(words));
-var quietRow = (t, id, words, danger = false) => div5().id(id).w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(8).whitespace_normal().text_size(BODY).line_height(BODY_LINE).text_color(danger ? t.ansi1 : t.muted).child(words);
-var dividerRow = (t, id) => div5().id(id).w_full().flex_none().py(6).child(div5().w_full().h(1).bg(t.border));
+var captionRow = (t, id, words) => h_flex6().id(id).w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(4).child(div7().min_w(0).truncate().text_size(META).text_color(t.muted).child(words));
+var quietRow = (t, id, words, danger = false) => div7().id(id).w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(8).whitespace_normal().text_size(BODY).line_height(BODY_LINE).text_color(danger ? destructiveColor(t) : t.muted).child(words);
+var dividerRow = (t, id) => div7().id(id).w_full().flex_none().py(6).child(div7().w_full().h(1).bg(t.border));
 var trailingMark = (t, ui, row) => {
   if (row.mark === "repository") {
-    return h_flex4().size(TILE_SIZE).flex_none().items_center().justify_center().tooltip("Git repository").child(svg4(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.muted));
+    return h_flex6().size(MARK_SLOT).flex_none().items_center().justify_center().tooltip("Git repository").child(svg4(icon("git-branch")).size(INLINE_ICON).flex_none().text_color(t.muted));
   }
   if (row.mark === "project") {
     const group = ui.projectGroupAt(row.path);
-    const badge = group ? ui.tiles.tile(group, null, t.background, undefined, TILE_SIZE) : appTile(chosenMark(row.name, undefined), null, null, t.background, undefined, TILE_SIZE);
-    return h_flex4().size(TILE_SIZE).flex_none().items_center().justify_center().tooltip("Already a project").child(badge);
+    const badge = group ? ui.tiles.tile(group, null, t.background, undefined, TILE_SM) : appTile(chosenMark(row.name, undefined), null, null, t.background, undefined, TILE_SM);
+    return h_flex6().size(MARK_SLOT).flex_none().items_center().justify_center().tooltip("Already a project").child(badge);
   }
   return null;
 };
@@ -4389,11 +4806,11 @@ var chooserRow = (t, ui, row) => {
   const selected = ui.mark === row.key;
   const mark = trailingMark(t, ui, row);
   const help = displayPath(row.path, ui.home);
-  const lead = row.expanded !== null ? h_flex4().size(CHEVRON_BOX).flex_none().items_center().justify_center().child(chevron(row.expanded).text_color(t.muted)) : div5().size(CHEVRON_BOX).flex_none();
-  return button(`chooser-row-${row.key}`, row.name).selected(selected).w_full().h(ROW_HEIGHT).flex_none().pl(ROW_PAD_X + row.depth * TREE_INDENT).pr(ROW_PAD_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).cursor_pointer().when(selected, (el) => el.bg(hoverFill(t))).hover((el) => el.bg(selected ? hoverFill(t) : t.hover)).tooltip(help).on_click((event, cx) => ui.onPressRow(row, event.click_count >= 2, cx)).child(lead).child(h_flex4().flex_1().min_w(0).items_center().gap(INLINE_GAP).child(oneLine(row.name).flex_initial().min_w(0).text_size(BODY).text_color(t.foreground)).when(row.sub !== null && row.sub !== "", (el) => el.child(oneLine(row.sub).flex_1().min_w(0).text_size(META).text_color(t.muted)))).when(mark !== null, (el) => el.child(mark));
+  const lead = row.expanded !== null ? h_flex6().size(CHEVRON_BOX).flex_none().items_center().justify_center().child(chevron(row.expanded).text_color(t.muted)) : div7().size(CHEVRON_BOX).flex_none();
+  return button(`chooser-row-${row.key}`, row.name).selected(selected).w_full().h(ROW_HEIGHT).flex_none().pl(ROW_PAD_X + row.depth * TREE_INDENT).pr(ROW_PAD_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).cursor_pointer().when(selected, (el) => el.bg(hoverFill(t))).hover((el) => el.bg(selected ? hoverFill(t) : t.hover)).tooltip(help).on_click((event, cx) => ui.onPressRow(row, event.click_count >= 2, cx)).child(lead).child(h_flex6().flex_1().min_w(0).items_center().gap(INLINE_GAP).child(oneLine(row.name).flex_initial().min_w(0).text_size(BODY).text_color(t.foreground)).when(row.sub !== null && row.sub !== "", (el) => el.child(oneLine(row.sub).flex_1().min_w(0).text_size(META).text_color(t.muted)))).when(mark !== null, (el) => el.child(mark));
 };
 var folderNoteRow = (t, ui, key, depth, note) => {
-  const box = div5().id(`chooser-note-${key}`).w_full().flex_none().pl(noteLeft(depth)).pr(ROW_PAD_X).py(6);
+  const box = div7().id(`chooser-note-${key}`).w_full().flex_none().pl(noteLeft(depth)).pr(ROW_PAD_X).py(6);
   if (note.kind === "empty") {
     return box.whitespace_normal().text_size(META).text_color(t.muted).child("No folders in it");
   }
@@ -4404,11 +4821,11 @@ var folderNoteRow = (t, ui, key, depth, note) => {
   if (note.kind === "unreadable") {
     const lead = "Vibest may not read this folder.";
     if (!ui.isLocalMac) {
-      return box.whitespace_normal().text_size(META).font_medium().text_color(t.ansi1).child(lead);
+      return box.whitespace_normal().text_size(META).font_medium().text_color(destructiveColor(t)).child(lead);
     }
-    return box.child(v_flex2().w_full().gap(2).child(div5().w_full().whitespace_normal().text_size(META).font_medium().text_color(t.ansi1).child(lead)).child(div5().w_full().whitespace_normal().text_size(META).text_color(t.muted).child("Allow it in System Settings, Privacy & Security, Files and Folders.")));
+    return box.child(v_flex3().w_full().gap(2).child(div7().w_full().whitespace_normal().text_size(META).font_medium().text_color(destructiveColor(t)).child(lead)).child(div7().w_full().whitespace_normal().text_size(META).text_color(t.muted).child("Allow it in System Settings, Privacy & Security, Files and Folders.")));
   }
-  return box.whitespace_normal().text_size(META).text_color(t.ansi1).child(note.message);
+  return box.whitespace_normal().text_size(META).text_color(destructiveColor(t)).child(note.message);
 };
 var buildBody = (t, ui) => {
   const children = [];
@@ -4423,7 +4840,7 @@ var buildBody = (t, ui) => {
       const name = repoNameFromUrl(ui.cloning.url);
       return name !== null ? `Cloning ${name}…` : "Cloning…";
     })();
-    push(v_flex2().id("chooser-cloning").w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(8).gap(4).child(div5().w_full().whitespace_normal().text_size(BODY).font_medium().text_color(t.foreground).child(headline)).child(div5().w_full().whitespace_normal().text_size(META).text_color(t.muted).child(ui.cloning.progress)));
+    push(v_flex3().id("chooser-cloning").w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(8).gap(4).child(div7().w_full().whitespace_normal().text_size(BODY).font_medium().text_color(t.foreground).child(headline)).child(div7().w_full().whitespace_normal().text_size(META).text_color(t.muted).child(ui.cloning.progress)));
     return { children, childIndex };
   }
   if (ui.homeError !== null) {
@@ -4447,9 +4864,7 @@ var buildBody = (t, ui) => {
           push(chooserRow(t, ui, row), row.key);
       }
     } else {
-      const loading = ui.suggestions === null || ui.suggestions.kind === "loading";
-      const cap = listed.near.length > 0 || loading ? "Repositories next to your projects, last used first" : `No other repository next to your projects on ${ui.there}.`;
-      push(captionRow(t, "chooser-near-cap", cap));
+      push(captionRow(t, "chooser-near-cap", "Repositories next to your projects, last used first"));
       for (const row of listed.near)
         push(chooserRow(t, ui, row), row.key);
     }
@@ -4467,7 +4882,7 @@ var buildBody = (t, ui) => {
         push(chooserRow(t, ui, row), row.key);
     }
     push(dividerRow(t, "chooser-find-divider"));
-    push(div5().id("chooser-find-explain").w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(6).whitespace_normal().text_size(META).text_color(t.muted).child("Searched: repositories next to your projects, and folders shown in the tree. Enter a path to reach any other folder."));
+    push(div7().id("chooser-find-explain").w_full().flex_none().pl(noteLeft(0)).pr(ROW_PAD_X).py(6).whitespace_normal().text_size(META).text_color(t.muted).child("Searched: repositories next to your projects, and folders shown in the tree. Enter a path to reach any other folder."));
     return { children, childIndex };
   }
   for (const line of listed.tree) {
@@ -4480,18 +4895,22 @@ var buildBody = (t, ui) => {
 };
 var statusLine = (t, ui, action) => {
   if (ui.cloning !== null)
-    return div5().flex_none().w_full().h(HEADING_HEIGHT);
+    return null;
   if (ui.cloneError !== null) {
-    return v_flex2().flex_none().w_full().px(DIALOG_PAD + 4).pt(8).gap(2).when(action !== null && action.path !== "", (el) => el.child(div5().w_full().truncate().text_size(META).text_color(t.foreground).child(displayPath(action.path, ui.home)))).child(div5().w_full().whitespace_normal().text_size(META).text_color(t.ansi1).child(ui.cloneError));
+    return v_flex3().flex_none().w_full().px(DIALOG_PAD).pt(8).pb(12).gap(2).when(action !== null && action.path !== "", (el) => el.child(div7().w_full().truncate().text_size(META).text_color(t.foreground).child(displayPath(action.path, ui.home)))).child(div7().w_full().whitespace_normal().text_size(META).text_color(destructiveColor(t)).child(ui.cloneError));
   }
   if (action === null) {
-    return h_flex4().flex_none().w_full().min_h(HEADING_HEIGHT).px(DIALOG_PAD + 4).pt(8).items_center().child(div5().min_w(0).truncate().text_size(META).text_color(ui.say !== null ? t.ansi1 : t.muted).child(ui.say ?? ""));
+    if (ui.say === null)
+      return null;
+    return h_flex6().flex_none().w_full().px(DIALOG_PAD).pt(8).pb(12).items_center().child(div7().min_w(0).truncate().text_size(META).text_color(destructiveColor(t)).child(ui.say));
   }
   const note = ui.say ?? action.note;
-  const tone = action.refused || ui.say !== null ? t.ansi1 : t.muted;
-  return h_flex4().flex_none().w_full().min_h(HEADING_HEIGHT).px(DIALOG_PAD + 4).pt(8).gap(12).items_center().when(action.path !== "", (el) => el.child(div5().flex_initial().min_w(0).truncate().text_size(META).text_color(t.foreground).child(displayPath(action.path, ui.home)))).when(note !== null, (el) => el.child(div5().flex_1().min_w(0).truncate().text_size(META).text_color(tone).child(note)));
+  if (action.path === "" && note === null)
+    return null;
+  const tone = action.refused || ui.say !== null ? destructiveColor(t) : t.muted;
+  return h_flex6().flex_none().w_full().px(DIALOG_PAD).pt(8).pb(12).gap(12).items_center().when(action.path !== "", (el) => el.child(div7().flex_initial().min_w(0).truncate().text_size(META).text_color(t.foreground).child(displayPath(action.path, ui.home)))).when(note !== null, (el) => el.child(div7().flex_1().min_w(0).truncate().text_size(META).text_color(tone).child(note)));
 };
-var keycapBadge = (t, keys, solid) => h_flex4().flex_none().h(18).px(5).rounded(RADIUS_SMALL).items_center().justify_center().bg(solid ? "#ffffff24" : t.hover).child(div5().text_size(META).text_color(solid ? t.solid_foreground : t.muted).child(keys));
+var keycapBadge = (t, keys, solid) => h_flex6().flex_none().h(18).px(5).rounded(RADIUS_SMALL).items_center().justify_center().bg(solid ? "#ffffff24" : t.hover).child(div7().text_size(META).text_color(solid ? t.solid_foreground : t.muted).child(keys));
 var goButtonConfig = (ui, kind, action) => {
   if (ui.cloning !== null)
     return { label: "Cloning…", enabled: false, solid: true, cap: null };
@@ -4508,12 +4927,18 @@ var goButtonConfig = (ui, kind, action) => {
 var footer = (t, ui, kind, action) => {
   const showCloneBtn = kind !== "url" && ui.cloning === null;
   const go = goButtonConfig(ui, kind, action);
-  const goEl = button("folder-chooser-go", go.label).h(BUTTON_HEIGHT).px(12).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).max_w(GO_MAX_W).when(go.solid, (el) => el.bg(t.solid).text_color(t.solid_foreground)).when(!go.solid, (el) => el.border(1).border_color(t.border).text_color(t.foreground)).when(!go.enabled, (el) => el.opacity(0.45)).when(go.enabled, (el) => el.cursor_pointer().hover((s) => go.solid ? s.opacity(0.9) : s.bg(t.hover)).on_click((_e, cx) => ui.onSubmit(cx))).child(oneLine(go.label).flex_initial().min_w(0).text_size(BODY).font_medium()).when(go.cap !== null, (el) => el.child(keycapBadge(t, go.cap, go.solid)));
-  return h_flex4().flex_none().w_full().px(DIALOG_PAD).pt(12).gap(INLINE_GAP_TIGHT).items_center().when(showCloneBtn, (el) => el.child(button("folder-chooser-clone-url", "Clone from a URL").h(BUTTON_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(RADIUS).text_size(BODY).font_medium().text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => ui.onEnterUrl(cx)).child(svg4(icon("link")).size(CHROME_ICON).flex_none()).child("Clone from a URL"))).child(div5().flex_1().min_w(0)).child(button("folder-chooser-cancel", "Cancel").h(BUTTON_HEIGHT).px(12).items_center().rounded(RADIUS).text_size(BODY).font_medium().text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => ui.onClose(cx)).child("Cancel")).child(goEl);
+  const goEl = button("folder-chooser-go", go.label).disabled(!go.enabled).h(BUTTON_HEIGHT).px(12).gap(INLINE_GAP_TIGHT).items_center().rounded(CARD_RADIUS).max_w(GO_MAX_W).when(go.solid, (el) => el.bg(t.solid).text_color(t.solid_foreground)).when(!go.solid, (el) => el.border(1).border_color(t.border).text_color(t.foreground)).when(!go.enabled, (el) => el.opacity(DISABLED_OPACITY)).when(go.enabled, (el) => el.cursor_pointer().hover((s) => go.solid ? s.opacity(0.9) : s.bg(t.hover)).on_click((_e, cx) => ui.onSubmit(cx))).child(oneLine(go.label).flex_initial().min_w(0).text_size(BODY).font_medium()).when(go.cap !== null, (el) => el.child(keycapBadge(t, go.cap, go.solid)));
+  const cloneBtn = button("folder-chooser-clone-url", "Clone from a URL").ml(-CONTROL_INSET_X).h(BUTTON_HEIGHT).px(CONTROL_INSET_X).gap(INLINE_GAP_TIGHT).items_center().rounded(CARD_RADIUS).text_size(BODY).font_medium().text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => ui.onEnterUrl(cx)).child(svg4(icon("link")).size(CHROME_ICON).flex_none()).child("Clone from a URL");
+  const cancelEl = dialogButton(t, "folder-chooser-cancel", "Cancel", "Cancel", false, false, (cx) => ui.onClose(cx));
+  return dialogFooter(t, {
+    leading: showCloneBtn ? [cloneBtn] : [],
+    trailing: [cancelEl, goEl]
+  });
 };
 var addProjectView = (t, ui, body) => {
   const { kind, action } = ui.listed;
-  return v_flex2().id("add-project-dialog").size_full().py(DIALOG_PAD).bg(t.popover).text_color(t.foreground).on_key_down((event, cx) => ui.onKeyDown(event, cx)).child(header(t, ui)).child(inputLine(t, ui)).child(v_flex2().id("folder-chooser-list").role("tree").accessibility_label("Folders").track_focus(ui.listHandle).tab_index(0).flex_1().min_h(0).w_full().px(8).pt(8).overflow_y_scrollbar().track_scroll(ui.scroll).children(body.children)).child(statusLine(t, ui, action)).child(footer(t, ui, kind, action));
+  const status = statusLine(t, ui, action);
+  return v_flex3().id("add-project-dialog").size_full().text_color(t.foreground).on_key_down((event, cx) => ui.onKeyDown(event, cx)).child(header(t, ui)).child(inputLine(t, ui)).child(v_flex3().id("folder-chooser-list").role("tree").accessibility_label("Folders").track_focus(ui.listHandle).tab_index(0).flex_1().min_h(0).w_full().px(8).pt(8).overflow_y_scrollbar().track_scroll(ui.scroll).children(body.children)).when(status !== null, (el) => el.child(status)).child(footer(t, ui, kind, action));
 };
 var SLOW_DIR_MS = 300;
 
@@ -4543,6 +4968,7 @@ class AddProject extends View {
   inputFocused = true;
   listHandle;
   scroll;
+  hostMenu;
   cx;
   closed = false;
   homeInFlight = new Set;
@@ -4562,7 +4988,10 @@ class AddProject extends View {
     this.feed = new SharedVibestState;
     this.tiles = new ProjectTiles(cx);
     this.listHandle = cx.focus_handle();
-    this.scroll = ScrollHandle.new();
+    this.scroll = ScrollHandle2.new();
+    this.hostMenu = new HostMenu(cx);
+    if (!checking3())
+      this.hostMenu.bindKeys(cx);
     this.field = this.makeField(DEFAULT_PLACEHOLDER, "");
     if (!checking3()) {
       this.pickInitialHost();
@@ -4574,6 +5003,7 @@ class AddProject extends View {
     this.field.release();
     this.listHandle.release();
     this.scroll.release();
+    this.hostMenu.release();
   }
   makeField(placeholder, value) {
     const input = InputState.new({ placeholder, value });
@@ -4613,7 +5043,7 @@ class AddProject extends View {
       closeOverlay(overlay);
   }
   hosts() {
-    return chooserHosts(this.feed.state, this.isMac);
+    return orderHosts(chooserHosts(this.feed.state, this.isMac));
   }
   hostProjects(hostId, activeGroup) {
     const { state } = this.feed;
@@ -4811,9 +5241,13 @@ class AddProject extends View {
     }
   }
   selectHost(host, cx) {
-    if (host.offline !== null || this.chooser.hostId === host.environmentId || this.cloning !== null)
+    this.hostMenu.reset();
+    if (host.offline !== null || this.cloning !== null) {
+      cx.notify();
       return;
-    this.beginHost(host);
+    }
+    if (this.chooser.hostId !== host.environmentId)
+      this.beginHost(host);
     cx.notify();
   }
   onFieldChange(cx) {
@@ -4932,11 +5366,21 @@ class AddProject extends View {
     return true;
   }
   onKeyDown(event, cx) {
+    if (this.hostMenu.open) {
+      if (event.key === "escape") {
+        cx.stop_propagation();
+        this.hostMenu.close(cx);
+        this.hostMenu.buttonHandle.focus();
+      }
+      return;
+    }
     if (event.key === "escape") {
       cx.stop_propagation();
       this.dismiss();
       return;
     }
+    if (this.hostMenu.buttonHandle.is_focused())
+      return;
     if (this.cloning !== null || this.adding)
       return;
     const inField = this.inputFocused;
@@ -5095,6 +5539,7 @@ class AddProject extends View {
     });
   }
   startProjectClone(hostId, url, targetDir, cx) {
+    this.hostMenu.reset();
     this.cloneError = null;
     this.cloning = { hostId, url, targetDir, progress: "Starting git clone…" };
     cx.notify();
@@ -5130,13 +5575,18 @@ class AddProject extends View {
     if (!checking3())
       this.tiles.find(groups);
     const { hostId, listed } = this.currentList(chosen?.group);
-    const cache = this.chooser.cache();
+    const hosts = this.hosts();
     const byDir = this.groupsByDir(groups, hostId);
+    this.hostMenu.sync(hosts);
     const ui = {
       isMac: this.isMac,
-      hosts: this.hosts(),
+      hosts,
       hostId,
-      there: this.chooser.there(),
+      hostMenuOpen: this.hostMenu.open,
+      hostMenuMark: this.hostMenu.mark,
+      hostButtonHandle: this.hostMenu.buttonHandle,
+      hostMenuHandle: this.hostMenu.menuHandle,
+      hostMenuScroll: this.hostMenu.scroll,
       isLocalMac: this.chooser.isLocalMac(),
       home: this.chooser.home(),
       forceUrl: this.chooser.forceUrl,
@@ -5146,7 +5596,6 @@ class AddProject extends View {
       listed,
       mark: this.chooser.mark,
       say: this.chooser.say,
-      suggestions: cache?.suggestions ?? null,
       browseUnsupportedNote: this.chooser.browseUnsupportedNote(),
       homeError: this.homeError,
       cloning: this.cloning,
@@ -5156,6 +5605,16 @@ class AddProject extends View {
       scroll: this.scroll,
       tiles: this.tiles,
       projectGroupAt: (path) => byDir.get(normalizePath(path)) ?? null,
+      onHostMenuOpenChange: (open, cx) => {
+        if (open)
+          this.hostMenu.openWith(hosts, hostId, this.cloning !== null, cx);
+        else
+          this.hostMenu.close(cx);
+      },
+      onHostMenuClose: (cx) => this.hostMenu.close(cx),
+      onHostButtonKeyDown: (event, cx) => this.hostMenu.onButtonKeyDown(event, hosts, hostId, this.cloning !== null, cx),
+      onHostMenuKeyDown: (event, cx) => this.hostMenu.onMenuKeyDown(event, hosts, (host, nextCx) => this.selectHost(host, nextCx), cx),
+      onHoverHost: (hovered, cx) => this.hostMenu.hover(hovered, cx),
       onSelectHost: (host, cx) => this.selectHost(host, cx),
       onLeaveUrl: (cx) => this.leaveUrlMode(cx),
       onEnterUrl: (cx) => this.enterUrlMode(cx),

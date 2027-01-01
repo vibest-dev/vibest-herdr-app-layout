@@ -1311,64 +1311,6 @@ var libraryRoots = [
   ProjectFolder.memory
 ];
 var IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg"]);
-var SHELL_NAMES = new Set([".zshrc", ".zprofile", ".zshenv", ".bashrc", ".bash_profile", ".profile"]);
-var CONFIG_NAMES = new Set(["dockerfile", "makefile", ".env"]);
-var EXT_VISUALS = new Map([
-  ["ts", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["tsx", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["mts", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["cts", { kind: "badge", badge: "TS", color: "ansi4" }],
-  ["js", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["jsx", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["mjs", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["cjs", { kind: "badge", badge: "JS", color: "ansi3" }],
-  ["py", { kind: "badge", badge: "PY", color: "ansi4" }],
-  ["pyi", { kind: "badge", badge: "PY", color: "ansi4" }],
-  ["rs", { kind: "badge", badge: "RS", color: "ansi1" }],
-  ["go", { kind: "badge", badge: "GO", color: "ansi6" }],
-  ["json", { kind: "badge", badge: "{}", color: "ansi3" }],
-  ["jsonc", { kind: "badge", badge: "{}", color: "ansi3" }],
-  ["json5", { kind: "badge", badge: "{}", color: "ansi3" }],
-  ["md", { kind: "badge", badge: "MD", color: "ansi5" }],
-  ["markdown", { kind: "badge", badge: "MD", color: "ansi5" }],
-  ["mdx", { kind: "badge", badge: "MD", color: "ansi5" }],
-  ["sh", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["zsh", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["bash", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["fish", { kind: "badge", badge: "$_", color: "ansi2" }],
-  ["toml", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["yaml", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["yml", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["ini", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["conf", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["env", { kind: "badge", badge: "CFG", color: "ansi6" }],
-  ["css", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["scss", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["sass", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["less", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["html", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["htm", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["vue", { kind: "badge", badge: "UI", color: "ansi5" }],
-  ["svelte", { kind: "badge", badge: "UI", color: "ansi5" }]
-]);
-var IMAGE_VISUAL = { kind: "image", badge: null, color: "ansi5" };
-var FALLBACK_VISUAL = { kind: "file", badge: null, color: "muted" };
-var extensionOf = (nameOrPath) => {
-  const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
-  const dot = base.lastIndexOf(".");
-  return dot > 0 ? base.slice(dot + 1) : "";
-};
-var fileVisual = (nameOrPath) => {
-  const base = (nameOrPath.split("/").pop() ?? nameOrPath).toLowerCase();
-  if (SHELL_NAMES.has(base))
-    return { kind: "badge", badge: "$_", color: "ansi2" };
-  if (CONFIG_NAMES.has(base) || base.startsWith(".env."))
-    return { kind: "badge", badge: "CFG", color: "ansi6" };
-  const ext = extensionOf(base);
-  if (IMAGE_EXTS.has(ext))
-    return IMAGE_VISUAL;
-  return EXT_VISUALS.get(ext) ?? FALLBACK_VISUAL;
-};
 var relativeFilePath = (file, cwd) => {
   const directory = file.project?.directory ?? cwd;
   if (!directory)
@@ -1383,9 +1325,6 @@ var MARK_PRIORITY = new Map([
   ["A", 1]
 ]);
 var MUTED_ENTRIES = new Set(["node_modules", "dist", "build", "target", ".turbo", ".next", ".cache", ".DS_Store"]);
-
-// packages/state/src/github-pull.ts
-var pullColor = (t, state) => ({ open: t.ansi2, draft: t.muted, merged: t.ansi5, closed: t.ansi1 })[state];
 
 // packages/state/src/panel-file.ts
 var listTabOf = (file) => {
@@ -1550,11 +1489,13 @@ var openItem = (state, item, keep = false) => {
   const listTab = listTabOf(item);
   if (listTab !== null) {
     if (!keep) {
-      const lists = { open: { ...state.lists?.open, [listTab]: item }, hidden: state.lists?.hidden ?? [] };
-      return openItem({ ...state, lists }, listTab, true);
-    }
-    if (sameFile(listOpen(state, listTab), item))
+      if (!state.files.some((file) => sameFile(file, item))) {
+        const lists = { open: { ...state.lists?.open, [listTab]: item }, hidden: state.lists?.hidden ?? [] };
+        return openItem({ ...state, lists }, listTab, true);
+      }
+    } else if (sameFile(listOpen(state, listTab), item)) {
       state = listBack(state, listTab);
+    }
   }
   const { files, preview } = state;
   const existing = files.find((file) => sameFile(file, item));
@@ -1562,7 +1503,7 @@ var openItem = (state, item, keep = false) => {
     return {
       ...state,
       active: item,
-      files: item.project || item.issue ? files.map((file) => file === existing ? item : file) : files,
+      files: item.project || item.issue || item.pull ? files.map((file) => file === existing ? item : file) : files,
       preview: keep && sameFile(item, preview) ? null : preview
     };
   return {
@@ -1767,8 +1708,149 @@ var groupAgents = (group, top) => top ? agentTree(group.sessions, top.session) :
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-tabs/index.ts
 import { h_flex as h_flex3, Popup, ScrollHandle, Tabs } from "gpui-base";
-import { div as div3, svg as svg4, View } from "gpui-kit";
+import { div as div3, svg as svg3, View } from "gpui-kit";
 import { checking as checking3, run as run5, settings as settings2 } from "herdr";
+// packages/state/src/project-space.ts
+var TAB_PREFIX = "vibest-";
+var local = (id) => id.slice(id.indexOf("/") + 1);
+var projectSpace = (projectId) => `${TAB_PREFIX}${projectId}`;
+var isProjectTab = (tab) => local(tab ?? "").startsWith(TAB_PREFIX);
+var placeOfSpace = (groups, space) => {
+  for (const group of groups) {
+    const member = group.members.find((m) => m.machine === space.machine && projectSpace(m.project.project.projectId) === local(space.id));
+    if (member)
+      return { group, member };
+  }
+  return null;
+};
+
+// packages/state/src/project-mark.ts
+var PROJECT_COLORS = [
+  { name: "Teal", color: "#22a99a" },
+  { name: "Orange", color: "#e3814f" },
+  { name: "Blue", color: "#5b8def" },
+  { name: "Violet", color: "#8b7cf6" },
+  { name: "Green", color: "#3fae6a" },
+  { name: "Pink", color: "#d9649a" }
+];
+var COLORS = PROJECT_COLORS.map((entry) => entry.color);
+
+// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
+import { exec, notify as notify2, openOverlay as openOverlay3, panes as panes3, run as run3, setShared as setShared8, shared as shared10, spaces as spaces5, terminals as terminals2, window as window3 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/metrics.ts
+var EDGE = 6;
+var CARD_BORDER = 1;
+var BAR_TOP = EDGE + CARD_BORDER + EDGE;
+var PANE_INSET = 4;
+var ROW_X = 8;
+var ROW_Y = 4;
+var PANE_TEXT_X = PANE_INSET + ROW_X;
+var PANE_TEXT_Y = PANE_INSET + ROW_Y;
+var LIGHTS_INSET = 76 - EDGE;
+
+// apps/vibest-herdr-app-layout/src/shared/tokens.ts
+var RADIUS = 8;
+var RADIUS_SMALL = 4;
+var CARD_RADIUS = 10;
+var CLEAR = "#00000000";
+var INLINE_GAP_TIGHT = 4;
+var BUTTON_ICON_SM = 28;
+var TAB_HEIGHT = 28;
+var TAB_CLOSE_SIZE = 20;
+var MENU_ROW_H = 28;
+var MENU_PAD = 4;
+var DIALOG_FOOTER_RADIUS = RADIUS - 1;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
+var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
+
+// apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
+var CONTEXT_MENU_WIDTH = 210;
+var CONTEXT_ROW_H = MENU_ROW_H;
+var SEPARATOR_H = 9;
+var MENU_PAD_Y = 2 * MENU_PAD + 2;
+var joinGroups = (groups) => {
+  const out = [];
+  for (const group of groups) {
+    if (group.length === 0)
+      continue;
+    if (out.length > 0)
+      out.push({ kind: "separator" });
+    out.push(...group);
+  }
+  return out;
+};
+var contextMenuHeight = (items) => {
+  let height = MENU_PAD_Y;
+  for (const item of items) {
+    height += item.kind === "separator" ? SEPARATOR_H : CONTEXT_ROW_H;
+  }
+  return Math.max(MENU_PAD_Y + CONTEXT_ROW_H, height);
+};
+var panelTabContextItems = (input) => {
+  const { target, totalOpenCount, canCloseSelf } = input;
+  const top = [];
+  if (target.kind === "tab") {
+    if (canCloseSelf) {
+      top.push({
+        kind: "action",
+        id: "panel-close-tab",
+        label: "Close tab",
+        icon: "x",
+        action: { kind: "close-panel-tab", tab: target.tab }
+      });
+    }
+    if (totalOpenCount > 1) {
+      top.push({
+        kind: "action",
+        id: "panel-close-others",
+        label: "Close other tabs",
+        icon: "circle-x",
+        action: { kind: "close-other-panel-tabs", keepTab: target.tab }
+      });
+    }
+  } else {
+    top.push({
+      kind: "action",
+      id: "panel-close-file",
+      label: "Close tab",
+      icon: "x",
+      action: { kind: "close-panel-file", file: target.file }
+    });
+    if (totalOpenCount > 1) {
+      top.push({
+        kind: "action",
+        id: "panel-close-other-files",
+        label: "Close other tabs",
+        icon: "circle-x",
+        action: { kind: "close-other-panel-files", keepFile: target.file }
+      });
+    }
+  }
+  const hide = {
+    kind: "action",
+    id: "panel-hide",
+    label: "Hide panel",
+    icon: "panel-right",
+    action: { kind: "hide-right-panel" }
+  };
+  return joinGroups([top, [hide]]);
+};
+
+// apps/vibest-herdr-app-layout/src/shared/control-name.ts
+var controlName = (action, target, environment) => {
+  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
+  return environment ? `${name} on ${environment}` : name;
+};
+
+// apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
+import { openOverlay, setShared, shared } from "herdr";
+
 // packages/state/src/project-tabs.ts
 var PROJECT_TABS_MAX = 12;
 var EMPTY_PROJECT_TAB_LIST = { entries: [], activeKey: null, mru: [] };
@@ -1815,6 +1897,10 @@ var orderTopsFirst = (entries) => [
   ...entries.filter(isTopLevelSession),
   ...entries.filter((entry) => !isTopLevelSession(entry))
 ];
+var withOptionalName = (entry, name) => {
+  const clean = name?.trim() ?? "";
+  return clean === "" ? entry : { ...entry, name: clean };
+};
 var normalizeList = (raw, max) => {
   if (!raw || !Array.isArray(raw.entries))
     return null;
@@ -1824,14 +1910,14 @@ var normalizeList = (raw, max) => {
     if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
       continue;
     }
-    const entry = {
+    const entry = withOptionalName({
       kind: "session",
       environmentId: String(item.environmentId),
       sessionId: String(item.sessionId),
       title: String(item.title ?? ""),
       topLevel: item.topLevel,
       running: item.running
-    };
+    }, item.name === undefined ? undefined : String(item.name));
     const key = entryTabKey(entry);
     if (seen.has(key))
       continue;
@@ -1875,106 +1961,6 @@ var parseProjectTabs = (raw, max = PROJECT_TABS_MAX) => {
   return { byProject };
 };
 var serializeProjectTabs = (state) => JSON.stringify(state);
-
-// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-import { exec, notify as notify2, openOverlay as openOverlay3, run as run3, setShared as setShared8, shared as shared10, spaces as spaces5, terminals as terminals2, window as window3 } from "herdr";
-
-// apps/vibest-herdr-app-layout/src/shared/metrics.ts
-var EDGE = 6;
-var CARD_BORDER = 1;
-var BAR_TOP = EDGE + CARD_BORDER + EDGE;
-var PANE_INSET = 4;
-var ROW_X = 8;
-var ROW_Y = 4;
-var PANE_TEXT_X = PANE_INSET + ROW_X;
-var PANE_TEXT_Y = PANE_INSET + ROW_Y;
-var LIGHTS_INSET = 76 - EDGE;
-
-// apps/vibest-herdr-app-layout/src/shared/tokens.ts
-var RADIUS = 8;
-var RADIUS_SMALL = 4;
-var CLEAR = "#00000000";
-var INLINE_GAP_TIGHT = 4;
-var TAB_HEIGHT = 28;
-var MENU_ROW_H = 28;
-var MENU_PAD = 4;
-var PANE_GAP = 6;
-var PANE_DIVIDER = 2;
-var PANE_SPLIT = {
-  gap: PANE_GAP - PANE_DIVIDER,
-  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
-};
-var cardTab = (t, el, on) => el.rounded(RADIUS).when(on, (s) => s.bg(t.selected).text_color(t.foreground)).when(!on, (s) => s.text_color(t.muted).hover((h) => h.bg(t.hover).text_color(t.foreground)));
-
-// apps/vibest-herdr-app-layout/src/shared/context-menu-items.ts
-var CONTEXT_ROW_H = MENU_ROW_H;
-var SEPARATOR_H = 9;
-var MENU_PAD_Y = 2 * MENU_PAD + 2;
-var contextMenuHeight = (items) => {
-  let height = MENU_PAD_Y;
-  for (const item of items) {
-    height += item.kind === "separator" ? SEPARATOR_H : CONTEXT_ROW_H;
-  }
-  return Math.max(MENU_PAD_Y + CONTEXT_ROW_H, height);
-};
-var panelTabContextItems = (input) => {
-  const { target, totalOpenCount, canCloseSelf } = input;
-  const top = [];
-  if (target.kind === "tab") {
-    if (canCloseSelf) {
-      top.push({
-        kind: "action",
-        id: "panel-close-tab",
-        label: "Close tab",
-        icon: "x",
-        action: { kind: "close-panel-tab", tab: target.tab }
-      });
-    }
-    if (totalOpenCount > 1) {
-      top.push({
-        kind: "action",
-        id: "panel-close-others",
-        label: "Close other tabs",
-        icon: "x",
-        action: { kind: "close-other-panel-tabs", keepTab: target.tab }
-      });
-    }
-  } else {
-    top.push({
-      kind: "action",
-      id: "panel-close-file",
-      label: "Close tab",
-      icon: "x",
-      action: { kind: "close-panel-file", file: target.file }
-    });
-    if (totalOpenCount > 1) {
-      top.push({
-        kind: "action",
-        id: "panel-close-other-files",
-        label: "Close other tabs",
-        icon: "x",
-        action: { kind: "close-other-panel-files", keepFile: target.file }
-      });
-    }
-  }
-  const hide = {
-    kind: "action",
-    id: "panel-hide",
-    label: "Hide panel",
-    icon: "panel-right",
-    action: { kind: "hide-right-panel" }
-  };
-  return top.length > 0 ? [...top, { kind: "separator" }, hide] : [hide];
-};
-
-// apps/vibest-herdr-app-layout/src/shared/control-name.ts
-var controlName = (action, target, environment) => {
-  const name = target ? `${action.replace(/…$/u, "")} ${target}` : action;
-  return environment ? `${name} on ${environment}` : name;
-};
-
-// apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
-import { openOverlay, setShared, shared } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/view-state-slots.ts
 var text = (stored) => String(stored ?? "");
@@ -2061,7 +2047,9 @@ var SIGNAL = {
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
   shownTab: "vibest.environment.shown-tab",
-  addedProject: "vibest.environment.added-project"
+  addedProject: "vibest.environment.added-project",
+  refreshProjects: "vibest.environment.refresh-projects",
+  renameSession: "vibest.rename-session"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/menu-overlay.ts
@@ -2072,8 +2060,8 @@ var openMenu = (spec) => {
   openOverlay({ ...spec, props: { ...spec.props, menu } });
 };
 
-// apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
-import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
+// apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
+import { setShared as setShared2, shared as shared2 } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/layout-tree.ts
 var MAIN = "main";
@@ -2102,19 +2090,6 @@ var panelVisibility = (mode) => ({
   "chat-tabs": mode === "chat",
   [RIGHT_PANEL]: mode === "split" || mode === "panel"
 });
-
-// apps/vibest-herdr-app-layout/src/shared/live-layout.ts
-import { layout, window } from "herdr";
-var liveLayout = () => {
-  const raw = layout();
-  if (!raw)
-    return;
-  return JSON.parse(JSON.stringify(raw));
-};
-var lightsShown = () => {
-  const w = window();
-  return w?.platform === "macos" && !w.fullscreen;
-};
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus-state.ts
 var parsePanelFocus = (raw) => {
@@ -2153,7 +2128,6 @@ var keepsPanelFocus = (mode) => panelVisibility(mode)[RIGHT_PANEL];
 var anyPanelFocused = (map) => Object.values(map).some(Boolean);
 
 // apps/vibest-herdr-app-layout/src/shared/panel-focus.ts
-import { setShared as setShared2, shared as shared2 } from "herdr";
 var FOCUS_KEY = SIGNAL.panelFocus;
 var CLOSED_AT_KEY = SIGNAL.panelClosedAt;
 var readFocusMap = () => parsePanelFocus(String(shared2(FOCUS_KEY) ?? ""));
@@ -2174,18 +2148,20 @@ var markPanelClosedNow = () => {
   setShared2(CLOSED_AT_KEY, String(Date.now()));
 };
 
-// packages/state/src/project-space.ts
-var TAB_PREFIX = "vibest-";
-var local = (id) => id.slice(id.indexOf("/") + 1);
-var projectSpace = (projectId) => `${TAB_PREFIX}${projectId}`;
-var isProjectTab = (tab) => local(tab ?? "").startsWith(TAB_PREFIX);
-var placeOfSpace = (groups, space) => {
-  for (const group of groups) {
-    const member = group.members.find((m) => m.machine === space.machine && projectSpace(m.project.project.projectId) === local(space.id));
-    if (member)
-      return { group, member };
-  }
-  return null;
+// apps/vibest-herdr-app-layout/src/shared/panel-tabs.ts
+import { run, setShared as setShared6, shared as shared7, window as window2 } from "herdr";
+
+// apps/vibest-herdr-app-layout/src/shared/live-layout.ts
+import { layout, window } from "herdr";
+var liveLayout = () => {
+  const raw = layout();
+  if (!raw)
+    return;
+  return JSON.parse(JSON.stringify(raw));
+};
+var lightsShown = () => {
+  const w = window();
+  return w?.platform === "macos" && !w.fullscreen;
 };
 
 // apps/vibest-herdr-app-layout/src/shared/project-selection.ts
@@ -2286,6 +2262,16 @@ var leadingInHc = (state) => {
 };
 var projectGroups2 = (state) => projectGroups(state).map((group) => ({ ...group, tops: group.tops.filter(runningInHc) }));
 
+// packages/schema/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
 // packages/state/src/automations.ts
 var import_cronstrue = __toESM(require_cronstrue(), 1);
 var UNITS = new Map([
@@ -2298,7 +2284,7 @@ var UNITS = new Map([
 var STATUS_TEXT = new Map([
   ["active", "Active"],
   ["paused", "Paused"],
-  ["done", "Done"]
+  ["done", "Finished"]
 ]);
 
 // packages/state/src/turn-replies.ts
@@ -2329,16 +2315,6 @@ var viewOf = (raw, note) => raw === "" ? emptyState(note) : JSON.parse(raw);
 var harnessListsOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var issuesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
 var repliesOf = (raw) => raw === "" ? [] : JSON.parse(raw);
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
-]);
 
 // apps/vibest-herdr-app-layout/src/shared/project-tabs-store.ts
 import { focused, setShared as setShared4, shared as shared4, spaces } from "herdr";
@@ -2739,152 +2715,277 @@ var readable = (id, text, name = text) => button(id, name).role("label").tab_sto
 // apps/vibest-herdr-app-layout/src/shared/first-start-now.ts
 import { machines, shared as shared8, spaces as spaces3 } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
-var STATIC_HARNESS_ICONS = new Map([
-  ["agy", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["antigravity", { icon: "icons/antigravity.svg", tint: false, label: "Antigravity" }],
-  ["claude", { icon: "icons/claude.svg", tint: false, label: "Claude Code" }],
-  ["codex", { icon: "icons/codex.svg", tint: true, label: "Codex" }],
-  ["grok", { icon: "icons/grok.svg", tint: true, label: "Grok" }],
-  ["pi", { icon: "icons/pi.svg", tint: true, label: "Pi" }],
-  ["opencode", { icon: "icons/opencode.svg", tint: true, label: "OpenCode" }],
-  ["gemini", { icon: "icons/gemini.svg", tint: false, label: "Gemini" }],
-  ["amp", { icon: "icons/amp.svg", tint: false, label: "Amp" }],
-  ["goose", { icon: "icons/goose.svg", tint: true, label: "Goose" }],
-  ["kimi", { icon: "icons/kimi.svg", tint: true, label: "Kimi" }]
+// apps/vibest-herdr-app-layout/src/shared/icons.ts
+var THINGS = {
+  vibest: { label: "Vibest", mark: "marks/vibest.svg", tile: "#000000", ink: "#ffffff", full: true },
+  issue: { label: "Issue", mark: "marks/issue.svg", tile: "#2563eb", ink: "#ffffff" },
+  attention: { label: "Attention", mark: "marks/attention.svg", tile: "#ea580c", ink: "#ffffff" },
+  automation: { label: "Automation", mark: "marks/automation.svg", tile: "#4f46e5", ink: "#ffffff" },
+  notes: { label: "Notes", mark: "marks/notes.svg", tile: "#b7791f", ink: "#ffffff" },
+  memory: { label: "Memory", mark: "marks/memory.svg", tile: "#db2777", ink: "#ffffff" },
+  artifact: { label: "Artifact", mark: "marks/artifact.svg", tile: "#0d9488", ink: "#ffffff" },
+  changes: { label: "Changes", mark: "marks/changes.svg", tile: "#16a34a", ink: "#ffffff" },
+  page: { label: "Page", mark: "marks/page.svg", tile: "#0284c7", ink: "#ffffff" },
+  picture: { label: "Picture", mark: "marks/picture.svg", tile: "#9333ea", ink: "#ffffff" },
+  folder: { label: "Folder", mark: "marks/folder.svg", tile: "#64748b", ink: "#ffffff" },
+  file: { label: "File", mark: "marks/file.svg", tile: "#64748b", ink: "#ffffff" },
+  machine: { label: "Computer", mark: "marks/machine.svg", tile: "#334155", ink: "#ffffff" },
+  chat: { label: "Session", mark: "marks/chat.svg", tile: "#0f766e", ink: "#ffffff" },
+  terminal: { label: "Terminal", mark: "marks/terminal.svg", tile: "#1f1f1f", ink: "#ffffff" },
+  claude: {
+    label: "Claude Code",
+    mark: "marks/claude.svg",
+    tile: "#d97757",
+    ink: "#ffffff",
+    commands: ["claude-code", "claude-code/cli.js"]
+  },
+  codex: { label: "Codex", mark: "marks/codex.svg", tile: "#000000", ink: "#ffffff" },
+  grok: { label: "Grok Build", mark: "marks/grok.svg", tile: "#000000", ink: "#ffffff", commands: ["grok-build"] },
+  pi: { label: "Pi", mark: "marks/pi.svg", tile: "#000000", ink: "#ffffff", commands: ["pi-coding-agent/dist/cli.js"] },
+  opencode: { label: "OpenCode", mark: "marks/opencode.svg", tile: "#000000", ink: "#ffffff" },
+  antigravity: {
+    label: "Antigravity",
+    mark: "marks/antigravity.svg",
+    tile: "#3186ff",
+    ink: "#ffffff",
+    commands: ["agy"]
+  },
+  gemini: { label: "Gemini CLI", mark: "marks/gemini.svg", tile: "#4893fc", ink: "#ffffff" },
+  amp: { label: "Amp", mark: "marks/amp.svg", tile: "#f34e3f", ink: "#ffffff" },
+  goose: { label: "Goose", mark: "marks/goose.svg", tile: "#000000", ink: "#ffffff" },
+  kimi: {
+    label: "Kimi",
+    mark: "marks/kimi.svg",
+    tile: "#1783ff",
+    ink: "#ffffff",
+    commands: ["kimi-code", "kimicodecli"]
+  },
+  copilot: {
+    label: "Copilot",
+    mark: "marks/copilot.svg",
+    tile: "#000000",
+    ink: "#ffffff",
+    commands: ["github-copilot"]
+  },
+  cursor: {
+    label: "Cursor",
+    mark: "marks/cursor.svg",
+    tile: "#000000",
+    ink: "#ffffff",
+    commands: ["agent", "cursor-agent"]
+  },
+  kiro: { label: "Kiro", mark: "marks/kiro.svg", tile: "#9046ff", ink: "#ffffff", commands: ["kiro-cli"] },
+  qoder: { label: "Qoder", mark: "marks/qoder.svg", tile: "#000000", ink: "#ffffff", commands: ["qodercli"] },
+  crush: { label: "Crush", mark: "marks/crush.svg", tile: "#ff388b", ink: "#ffffff" },
+  shell: {
+    label: "Shell",
+    mark: "marks/shell.svg",
+    tile: "#1f1f1f",
+    ink: "#4ade80",
+    commands: [
+      "zsh",
+      "bash",
+      "fish",
+      "sh",
+      "dash",
+      "nu",
+      "pwsh",
+      "powershell",
+      "cmd",
+      "elvish",
+      "xonsh",
+      "tcsh",
+      "csh",
+      "ksh",
+      "ion"
+    ]
+  },
+  agent: { label: "Agent", mark: "marks/agent.svg", tile: "#64748b", ink: "#ffffff" },
+  markdown: { label: "Markdown", mark: "marks/markdown.svg", tile: "#000000", ink: "#ffffff" },
+  html: { label: "HTML", mark: "marks/html.svg", tile: "#e34f26", ink: "#ffffff" },
+  css: { label: "CSS", mark: "marks/css.svg", tile: "#ffffff", ink: "#663399", full: true },
+  typescript: { label: "TypeScript", mark: "programs/tsc.svg", tile: "#ffffff", ink: "#3178c6", full: true },
+  javascript: { label: "JavaScript", mark: "marks/javascript.svg", tile: "#000000", ink: "#f7df1e", full: true },
+  json: { label: "JSON", mark: "marks/json.svg", tile: "#000000", ink: "#ffffff" },
+  python: { label: "Python", mark: "programs/python.svg", tile: "#3776ab", ink: "#ffffff" },
+  rust: { label: "Rust", mark: "programs/cargo.svg", tile: "#000000", ink: "#ffffff" },
+  go: { label: "Go", mark: "programs/go.svg", tile: "#00add8", ink: "#ffffff" },
+  swift: { label: "Swift", mark: "programs/swift.svg", tile: "#f05138", ink: "#ffffff" },
+  bash: { label: "Shell script", mark: "marks/bash.svg", tile: "#293137", ink: "#ffffff" },
+  docker: { label: "Docker", mark: "programs/docker.svg", tile: "#2496ed", ink: "#ffffff" },
+  ruby: { label: "Ruby", mark: "programs/ruby.svg", tile: "#cc342d", ink: "#ffffff" },
+  zig: { label: "Zig", mark: "programs/zig.svg", tile: "#f7a41d", ink: "#ffffff" },
+  java: { label: "Java", mark: "programs/java.svg", tile: "#1c1d21", ink: "#ffffff" },
+  kotlin: { label: "Kotlin", mark: "programs/kotlin.svg", tile: "#7f52ff", ink: "#ffffff" },
+  dart: { label: "Dart", mark: "programs/dart.svg", tile: "#0175c2", ink: "#ffffff" },
+  php: { label: "PHP", mark: "programs/php.svg", tile: "#777bb4", ink: "#ffffff" },
+  lua: { label: "Lua", mark: "programs/lua.svg", tile: "#1c1d21", ink: "#ffffff" },
+  perl: { label: "Perl", mark: "programs/perl.svg", tile: "#0073a1", ink: "#ffffff" },
+  scala: { label: "Scala", mark: "programs/scala.svg", tile: "#dc322f", ink: "#ffffff" },
+  julia: { label: "Julia", mark: "programs/julia.svg", tile: "#9558b2", ink: "#ffffff" },
+  ocaml: { label: "OCaml", mark: "programs/ocaml.svg", tile: "#ec6813", ink: "#ffffff" },
+  elixir: { label: "Elixir", mark: "programs/iex.svg", tile: "#4b275f", ink: "#ffffff" },
+  erlang: { label: "Erlang", mark: "programs/erl.svg", tile: "#a90533", ink: "#ffffff" },
+  haskell: { label: "Haskell", mark: "programs/ghci.svg", tile: "#5d4f85", ink: "#ffffff" },
+  r: { label: "R", mark: "programs/r.svg", tile: "#276dc3", ink: "#ffffff" },
+  nix: { label: "Nix", mark: "programs/nix.svg", tile: "#5277c3", ink: "#ffffff" },
+  astro: { label: "Astro", mark: "programs/astro.svg", tile: "#bc52ee", ink: "#ffffff" },
+  "pull-request-open": { label: "Pull request", mark: "marks/pull-request-open.svg", tile: "#1f883d", ink: "#ffffff" },
+  "pull-request-draft": {
+    label: "Draft pull request",
+    mark: "marks/pull-request-draft.svg",
+    tile: "#59636e",
+    ink: "#ffffff"
+  },
+  "pull-request-merged": {
+    label: "Merged pull request",
+    mark: "marks/pull-request-merged.svg",
+    tile: "#8250df",
+    ink: "#ffffff"
+  },
+  "pull-request-closed": {
+    label: "Closed pull request",
+    mark: "marks/pull-request-closed.svg",
+    tile: "#cf222e",
+    ink: "#ffffff"
+  },
+  "github-issue-open": { label: "GitHub issue", mark: "marks/github-issue-open.svg", tile: "#1f883d", ink: "#ffffff" },
+  "github-issue-closed": {
+    label: "Closed GitHub issue",
+    mark: "marks/github-issue-closed.svg",
+    tile: "#8250df",
+    ink: "#ffffff"
+  }
+};
+var HARNESSES2 = [
+  "claude",
+  "codex",
+  "grok",
+  "pi",
+  "opencode",
+  "antigravity",
+  "gemini",
+  "amp",
+  "goose",
+  "kimi",
+  "copilot",
+  "cursor",
+  "kiro",
+  "qoder",
+  "crush",
+  "shell"
+];
+var markPath = (id) => `mods/vibest-sidebar/${THINGS[id].mark}`;
+var FILE_NAMES = new Map([
+  [".zshrc", "bash"],
+  [".zprofile", "bash"],
+  [".zshenv", "bash"],
+  [".bashrc", "bash"],
+  [".bash_profile", "bash"],
+  [".profile", "bash"],
+  ["dockerfile", "docker"]
 ]);
+var FILE_EXTENSIONS = new Map([
+  ["png", "picture"],
+  ["jpg", "picture"],
+  ["jpeg", "picture"],
+  ["gif", "picture"],
+  ["webp", "picture"],
+  ["svg", "picture"],
+  ["md", "markdown"],
+  ["markdown", "markdown"],
+  ["mdx", "markdown"],
+  ["html", "html"],
+  ["htm", "html"],
+  ["css", "css"],
+  ["scss", "css"],
+  ["sass", "css"],
+  ["less", "css"],
+  ["ts", "typescript"],
+  ["tsx", "typescript"],
+  ["mts", "typescript"],
+  ["cts", "typescript"],
+  ["js", "javascript"],
+  ["jsx", "javascript"],
+  ["mjs", "javascript"],
+  ["cjs", "javascript"],
+  ["json", "json"],
+  ["jsonc", "json"],
+  ["json5", "json"],
+  ["py", "python"],
+  ["pyi", "python"],
+  ["rs", "rust"],
+  ["go", "go"],
+  ["swift", "swift"],
+  ["sh", "bash"],
+  ["zsh", "bash"],
+  ["bash", "bash"],
+  ["fish", "bash"],
+  ["rb", "ruby"],
+  ["zig", "zig"],
+  ["java", "java"],
+  ["kt", "kotlin"],
+  ["kts", "kotlin"],
+  ["dart", "dart"],
+  ["php", "php"],
+  ["lua", "lua"],
+  ["pl", "perl"],
+  ["pm", "perl"],
+  ["scala", "scala"],
+  ["jl", "julia"],
+  ["ml", "ocaml"],
+  ["mli", "ocaml"],
+  ["ex", "elixir"],
+  ["exs", "elixir"],
+  ["erl", "erlang"],
+  ["hrl", "erlang"],
+  ["hs", "haskell"],
+  ["r", "r"],
+  ["nix", "nix"],
+  ["astro", "astro"]
+]);
+var thingForFile = (filePath) => {
+  const slash = filePath.lastIndexOf("/");
+  const base = (slash >= 0 ? filePath.slice(slash + 1) : filePath).toLowerCase();
+  const byName = FILE_NAMES.get(base);
+  if (byName !== undefined)
+    return byName;
+  const dot = base.lastIndexOf(".");
+  if (dot > 0) {
+    const byExt = FILE_EXTENSIONS.get(base.slice(dot + 1));
+    if (byExt !== undefined)
+      return byExt;
+  }
+  return "file";
+};
+
+// apps/vibest-herdr-app-layout/src/shared/harness-visual.ts
+var HARNESS_INDEX = new Map;
+for (const id of HARNESSES2) {
+  const entry = THINGS[id];
+  HARNESS_INDEX.set(id.toLowerCase(), id);
+  for (const command of entry.commands ?? [])
+    HARNESS_INDEX.set(command.toLowerCase(), id);
+}
 
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
 var BODY = 14;
 var META = 12;
 
-// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
-var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
-var START = SIGNAL.starting;
-var VIEW_CHILD = new Map([
-  ["project", "project-view"],
-  ["space", "space-view"],
-  ["hub", "hub-view"],
-  ["first", "first-view"]
-]);
-var showOverviewAttention = () => {
-  setShared7(SIGNAL.hubItem, "section");
-  showPanelTab("overview");
-  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
-    setPanelMode("split");
-};
-
-// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
-var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
-var FILES_ACTION_KEY = SIGNAL.filesAction;
-var STOP_PENDING_KEY = SIGNAL.stopPending;
-var ARCHIVE_PENDING_KEY = SIGNAL.archivePending;
-var MENU_WIDTH = 210;
-var openContextMenu = (items, subject) => {
-  if (items.length === 0)
-    return;
-  openMenu({
-    mod: "vibest-context-menu",
-    kind: "popup",
-    width: MENU_WIDTH,
-    height: contextMenuHeight(items),
-    at: "pointer",
-    props: { items, subject }
-  });
-};
-var openPanelTabContextMenu = (target) => {
-  const { open: openTabs, files } = readPanel();
-  const totalOpenCount = openTabs.length + files.length;
-  const canCloseSelf = target.kind === "file" || !isPinnedTab(target.tab);
-  openContextMenu(panelTabContextItems({ target, totalOpenCount, canCloseSelf }), target.kind === "tab" ? PANEL_LABELS[target.tab] : controlName(target.file.path, undefined, target.file.on));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/file-badge.ts
-import { h_flex as h_flex2 } from "gpui-base";
-import { svg as svg3 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { svg as svg2 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
-import { h_flex } from "gpui-base";
-import { div as div2, image, svg } from "gpui-kit";
-var FILLS = new Map([
-  ["claude", "#d97757"],
-  ["codex", "#000000"],
-  ["grok", "#000000"],
-  ["pi", "#000000"],
-  ["opencode", "#000000"],
-  ["antigravity", "#3186ff"],
-  ["gemini", "#4893fc"],
-  ["amp", "#f34e3f"],
-  ["goose", "#000000"],
-  ["kimi", "#1783ff"],
-  ["copilot", "#000000"],
-  ["cursor", "#000000"],
-  ["kiro", "#9046ff"],
-  ["qoder", "#000000"],
-  ["crush", "#ff388b"],
-  ["shell", "#1f1f1f"]
-]);
-var GLYPHS = new Map([["shell", "#4ade80"]]);
-
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-var HIT_BOX = 24;
-var CHROME_ICON = 16;
-var INLINE_ICON = 14;
-var icon = (name) => name.endsWith(".svg") ? name : `mods/vibest-sidebar/${name}.svg`;
-var iconButton = (t, id, name, label, action, { on = false } = {}) => button(id, label).size(HIT_BOX).flex_none().flex().items_center().justify_center().rounded(RADIUS).when(on, (el) => el.bg(t.border)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
-  cx.stop_propagation();
-  action(cx);
-}).child(svg2(icon(name)).size(CHROME_ICON));
-
-// apps/vibest-herdr-app-layout/src/shared/file-badge.ts
-var tint = (hex, alpha) => hex.length === 7 ? `${hex}${alpha}` : hex;
-var fileBadge = (t, nameOrPath, compact = false) => {
-  const visual = fileVisual(nameOrPath);
-  const color = t[visual.color] ?? t.muted;
-  if (visual.kind === "badge" && visual.badge !== null) {
-    return h_flex2().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child(visual.badge);
-  }
-  if (visual.kind === "image") {
-    return h_flex2().min_w(compact ? 26 : 28).h(compact ? 18 : 20).px(3).flex_none().items_center().justify_center().rounded(RADIUS_SMALL).bg(tint(color, "1f")).text_color(color).text_size(META).font_bold().child("IMG");
-  }
-  return h_flex2().w(compact ? 26 : 28).h(compact ? 18 : 20).flex_none().items_center().justify_center().child(svg3(icon("file")).size(INLINE_ICON).flex_none().text_color(color));
-};
-
-// apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
-var PULL_ICONS = {
-  open: "pull-request",
-  draft: "pull-request-draft",
-  merged: "git-merge",
-  closed: "pull-request-closed"
-};
-var PANEL_ICONS = {
-  overview: "overview",
-  agents: "layers",
-  issues: "circle-check",
-  notes: "file-text",
-  library: "files",
-  files: "folder",
-  changes: "git-compare",
-  prs: "pull-request"
-};
-
-// apps/vibest-herdr-app-layout/src/shared/sidebar-toggle.ts
-import { run as run4 } from "herdr";
-var BAR_PAD = BAR_TOP - EDGE - CARD_BORDER;
-
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
 
 // apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
-var chosenColor = (background, selected, isLight) => {
+var PRESSED_LIGHT = "#00000010";
+var PRESSED_DARK = "#ffffff0d";
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
+var chosenColor = (background, selected, light) => {
   if (selected.toLowerCase() !== background.toLowerCase())
     return selected;
-  return isLight ? "#0000000f" : "#ffffff14";
+  return light ? "#0000000f" : "#ffffff14";
 };
+var pressedColor = (t) => isLight(t) ? PRESSED_LIGHT : PRESSED_DARK;
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
@@ -2929,7 +3030,6 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
-var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -2943,6 +3043,114 @@ var themeColors = () => {
     throw new Error("unreachable: every theme color was filled");
   return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
+
+// apps/vibest-herdr-app-layout/src/shared/session-ui.ts
+var PENDING_LAUNCH_KEY = SIGNAL.pendingLaunch;
+var START = SIGNAL.starting;
+var VIEW_CHILD = new Map([
+  ["project", "project-view"],
+  ["space", "space-view"],
+  ["hub", "hub-view"],
+  ["first", "first-view"]
+]);
+var showOverviewAttention = () => {
+  setShared7(SIGNAL.hubItem, "section");
+  showPanelTab("overview");
+  if (findNode(liveLayout(), RIGHT_PANEL)?.hidden)
+    setPanelMode("split");
+};
+
+// apps/vibest-herdr-app-layout/src/shared/context-menu.ts
+var CONTEXT_ACTION_KEY = SIGNAL.contextAction;
+var FILES_ACTION_KEY = SIGNAL.filesAction;
+var STOP_PENDING_KEY = SIGNAL.stopPending;
+var ARCHIVE_PENDING_KEY = SIGNAL.archivePending;
+var openContextMenu = (items, subject) => {
+  if (items.length === 0)
+    return;
+  openMenu({
+    mod: "vibest-context-menu",
+    kind: "popup",
+    width: CONTEXT_MENU_WIDTH,
+    height: contextMenuHeight(items),
+    at: "pointer",
+    props: { items, subject }
+  });
+};
+var openPanelTabContextMenu = (target) => {
+  const { open: openTabs, files } = readPanel();
+  const totalOpenCount = openTabs.length + files.length;
+  const canCloseSelf = target.kind === "file" || !isPinnedTab(target.tab);
+  openContextMenu(panelTabContextItems({ target, totalOpenCount, canCloseSelf }), target.kind === "tab" ? PANEL_LABELS[target.tab] : controlName(target.file.path, undefined, target.file.on));
+};
+
+// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+import { h_flex as h_flex2 } from "gpui-base";
+import { svg as svg2 } from "gpui-kit";
+
+// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
+import { h_flex } from "gpui-base";
+import { div as div2, image, svg } from "gpui-kit";
+var RADIUS_RATIO = 0.28;
+var GLYPH_RATIO = 0.6;
+var TILE_SM = 18;
+var PULL_THINGS = {
+  open: "pull-request-open",
+  draft: "pull-request-draft",
+  merged: "pull-request-merged",
+  closed: "pull-request-closed"
+};
+var tileRadius = (size) => Math.round(size * RADIUS_RATIO);
+var tile = (size, fill, content) => {
+  const radius = tileRadius(size);
+  return h_flex().relative().size(size).flex_none().items_center().justify_center().rounded(radius).bg(fill).border(1).border_color("#0000001f").shadow_xs().child(content).child(div2().absolute().top(0).left(0).right(0).h(size / 2).rounded_t(radius - 1).bg("#ffffff2e"));
+};
+var renderThing = (thing, path, size) => {
+  if (thing.full) {
+    const inner = Math.max(1, size - 2);
+    const radius = Math.max(0, tileRadius(size) - 1);
+    return tile(size, thing.tile, div2().size(inner).rounded(radius).overflow_hidden().child(svg(path).size(inner).text_color(thing.ink)));
+  }
+  const glyph = Math.round(size * GLYPH_RATIO);
+  return tile(size, thing.tile, svg(path).size(glyph).text_color(thing.ink));
+};
+var thingTile = (id, size, picture) => {
+  if (picture === undefined)
+    return renderThing(THINGS[id], markPath(id), size);
+  const glyph = Math.round(size * GLYPH_RATIO);
+  if (!picture.endsWith(".svg"))
+    return tile(size, "#ffffff", image(picture).size(glyph));
+  return tile(size, THINGS[id].tile, svg(picture).size(glyph).text_color(THINGS[id].ink));
+};
+var fileTile = (path, size) => thingTile(thingForFile(path), size);
+var pullTile = (state, size) => thingTile(PULL_THINGS[state], size);
+
+// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
+var CHROME_ICON = 16;
+var INLINE_ICON = 14;
+var BADGE_ICON = 12;
+var icon = (name) => `mods/vibest-sidebar/${name}.svg`;
+var makeIconButton = (t, id, name, label, action, size, radius, glyph, on) => button(id, label).size(size).flex_none().flex().items_center().justify_center().rounded(radius).when(on, (el) => el.bg(pressedColor(t))).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+  cx.stop_propagation();
+  action(cx);
+}).child(svg2(icon(name)).size(glyph));
+var iconButton = (t, id, name, label, action, { on = false } = {}) => makeIconButton(t, id, name, label, action, BUTTON_ICON_SM, CARD_RADIUS, CHROME_ICON, on);
+
+// apps/vibest-herdr-app-layout/src/shared/panel-icons.ts
+var PANEL_ICONS = {
+  overview: "overview",
+  agents: "layers",
+  issues: "circle-check",
+  notes: "file-text",
+  library: "files",
+  files: "folder",
+  changes: "git-compare",
+  prs: "pull-request"
+};
+
+// apps/vibest-herdr-app-layout/src/shared/sidebar-toggle.ts
+import { run as run4 } from "herdr";
+var BAR_PAD = BAR_TOP - EDGE - CARD_BORDER;
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-panel-tabs/index.ts
 var TAB_MAX_WIDTH = 200;
@@ -3026,7 +3234,10 @@ class PanelTabs extends View {
     const preview = !builtIn && sameFile(item, state.preview);
     const showsClose = this.hovered === id && this.dragged === null;
     const tooltip = builtIn ? label : issue ? title : item.path + (preview ? " · Double-click to keep" : "");
-    const close = () => iconButton(t, `${id}-x`, "x", controlName(builtIn ? "Close tab" : "Close file", name), () => closePanelItem(item));
+    const close = () => button(`${id}-x`, controlName(builtIn ? "Close tab" : "Close file", name)).size(TAB_CLOSE_SIZE).flex_none().flex().items_center().justify_center().rounded(RADIUS_SMALL).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => {
+      cx.stop_propagation();
+      closePanelItem(item);
+    }).child(svg3(icon("x")).size(BADGE_ICON));
     return tabBody(t, on, this.stripWidth).id(`${id}-body`).on_hover((over, cx) => this.hover(id, over, cx)).when(this.dragged === item, (el) => el.opacity(0.6)).on_mouse_down("left", (_e, cx) => {
       this.delay?.cancel();
       this.tip = false;
@@ -3042,16 +3253,16 @@ class PanelTabs extends View {
     }).when(builtIn, (el) => el.on_mouse_move((_e, cx) => {
       if (builtIn)
         this.dragOver(item, cx);
-    }).on_mouse_up("left", (_e, cx) => this.drop(cx))).child(builtIn ? svg4(icon(PANEL_ICONS[item])).size(CHROME_ICON).flex_none() : pull ? svg4(icon(PULL_ICONS[pull.state])).size(CHROME_ICON).flex_none().text_color(pullColor(t, pull.state)) : issue ? svg4(icon(PANEL_ICONS.issues)).size(CHROME_ICON).flex_none() : fileBadge(t, item.path, true)).child(h_flex3().flex_initial().min_w(0).gap(6).items_center().child(div3().min_w(0).truncate().when(preview, (el) => el.italic()).child(title)).when(badge > 0, (el) => el.child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.muted)))).when(closable && on, (el) => el.child(close())).when(!on, (el) => el.pr(8)).when(closable && !on && showsClose, (el) => el.relative().child(div3().absolute().top(2).right(2).rounded(RADIUS).bg(t.background).child(close().bg(t.hover)))).map((body) => tabItem(id, preview ? name + ", preview" : name, on).flex_none().on_click((event) => builtIn ? clickPanelTab(item, panelVisible) : event.click_count === 2 ? showPanelFile(item, true) : selectPanelFile(item)).child(body)).map((tab) => this.hint(t, id, tab, tooltip));
+    }).on_mouse_up("left", (_e, cx) => this.drop(cx))).child(builtIn ? svg3(icon(PANEL_ICONS[item])).size(CHROME_ICON).flex_none() : pull ? pullTile(pull.state, TILE_SM) : issue ? thingTile("issue", TILE_SM) : fileTile(item.path, TILE_SM)).child(h_flex3().flex_initial().min_w(0).gap(6).items_center().child(div3().min_w(0).truncate().when(preview, (el) => el.italic()).child(title)).when(badge > 0, (el) => el.child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.muted)))).when(closable && on, (el) => el.child(close())).when(!on, (el) => el.pr(8)).when(closable && !on && showsClose, (el) => el.relative().child(div3().absolute().top(2).right(2).rounded(RADIUS).bg(t.background).child(close().bg(t.hover)))).map((body) => tabItem(id, preview ? name + ", preview" : name, on).flex_none().on_click((event) => builtIn ? clickPanelTab(item, panelVisible) : event.click_count === 2 ? showPanelFile(item, true) : selectPanelFile(item)).child(body)).map((tab) => this.hint(t, id, tab, tooltip));
   }
   pinnedTab(t, tab, on, badge) {
     const title = PANEL_LABELS[tab];
     const label = badge > 0 ? `${title} ${badge}` : title;
     const tip = badge > 0 ? `${title} · ${badge} waiting for you` : title;
-    return tabItem(`panel-tab-${tab}`, label, on).flex_none().on_click(() => badge > 0 ? showOverviewAttention() : showPanelTab(tab)).on_mouse_down("right", (_e, cx) => {
+    return tabItem(`panel-tab-${tab}`, label, on).flex_none().on_click(() => on ? showOverviewAttention() : showPanelTab(tab)).on_mouse_down("right", (_e, cx) => {
       cx.stop_propagation();
       openPanelTabContextMenu({ kind: "tab", tab });
-    }).child(h_flex3().h(TAB_HEIGHT).min_w(TAB_HEIGHT).justify_center().items_center().map((el) => cardTab(t, el, on)).cursor_pointer().child(svg4(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none()).when(badge > 0, (el) => el.px(INLINE_GAP_TIGHT).gap(3).child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.blocked)))).map((el) => h_flex3().id(`panel-tab-wrap-${tab}`).flex_none().tooltip(tip).child(el));
+    }).child(h_flex3().h(TAB_HEIGHT).min_w(TAB_HEIGHT).justify_center().items_center().map((el) => cardTab(t, el, on)).cursor_pointer().child(svg3(icon(PANEL_ICONS[tab])).size(CHROME_ICON).flex_none()).when(badge > 0, (el) => el.px(INLINE_GAP_TIGHT).gap(3).child(readable("badge", String(badge)).flex_none().text_size(META).text_color(t.blocked)))).map((el) => h_flex3().id(`panel-tab-wrap-${tab}`).flex_none().tooltip(tip).child(el));
   }
   strip(tabs) {
     return h_flex3().id("panel-tab-space").on_scroll_wheel(() => {
@@ -3105,7 +3316,7 @@ class PanelTabs extends View {
     const fullLabel = full ? "Exit full screen" : "Enter full screen";
     const tabs = open.map((tab) => this.tab(t, state, tab, !chat && state.active === tab, counts.get(tab) ?? 0, undefined, !chat));
     if (full) {
-      tabs.unshift(tabItem("panel-chat", controlName("Chat:", project), chat).flex_none().on_click(() => setPanelMode("chat")).child(tabBody(t, chat, this.stripWidth).id("panel-chat-body").on_hover((over, cx) => this.hover("panel-chat", over, cx)).child(svg4(icon("terminal")).size(INLINE_ICON).flex_none()).child(div3().flex_initial().min_w(0).truncate().child(project))).map((tab) => this.hint(t, "panel-chat", tab, project)));
+      tabs.unshift(tabItem("panel-chat", controlName("Chat:", project), chat).flex_none().on_click(() => setPanelMode("chat")).child(tabBody(t, chat, this.stripWidth).id("panel-chat-body").on_hover((over, cx) => this.hover("panel-chat", over, cx)).child(svg3(icon("terminal")).size(INLINE_ICON).flex_none()).child(div3().flex_initial().min_w(0).truncate().child(project))).map((tab) => this.hint(t, "panel-chat", tab, project)));
     }
     for (const file of files) {
       const path = relativeFilePath(file, member?.project.project.directory) ?? relativeFilePath(file, chosen?.top?.session.directory);

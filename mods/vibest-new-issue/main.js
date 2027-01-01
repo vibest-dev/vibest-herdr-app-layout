@@ -1292,13 +1292,13 @@ var require_cronstrue = __commonJS(function(exports, module) {
 });
 
 // apps/vibest-herdr-app-layout/src/mods/vibest-new-issue/index.ts
-import { h_flex as h_flex3, Input, InputState, v_flex as v_flex2 } from "gpui-base";
-import { div as div4, View } from "gpui-kit";
+import { Input, InputState, v_flex } from "gpui-base";
+import { div as div3, View } from "gpui-kit";
 import { closeOverlay, notify, props, setShared as setShared2 } from "herdr";
 
-// apps/vibest-herdr-app-layout/src/shared/card.ts
-import { h_flex as h_flex2, v_flex } from "gpui-base";
-import { div as div3, svg as svg3 } from "gpui-kit";
+// apps/vibest-herdr-app-layout/src/shared/dialog-footer.ts
+import { h_flex } from "gpui-base";
+import { div as div2 } from "gpui-kit";
 
 // apps/vibest-herdr-app-layout/src/shared/controls.ts
 import { Button, Tab } from "gpui-base";
@@ -1314,79 +1314,33 @@ var controlName = (action, target, environment) => {
 var GPUI_LINE_HEIGHT = (1 + Math.sqrt(5)) / 2;
 var button = (id, ...name) => Button.new(id).accessibility_label(controlName(...name)).justify_start().line_height(GPUI_LINE_HEIGHT);
 
-// apps/vibest-herdr-app-layout/src/shared/icon-button.ts
-import { svg as svg2 } from "gpui-kit";
-
-// apps/vibest-herdr-app-layout/src/shared/metrics.ts
-var EDGE = 6;
-var CARD_BORDER = 1;
-var BAR_TOP = EDGE + CARD_BORDER + EDGE;
-var PANE_INSET = 4;
-var ROW_X = 8;
-var ROW_Y = 4;
-var PANE_TEXT_X = PANE_INSET + ROW_X;
-var PANE_TEXT_Y = PANE_INSET + ROW_Y;
-var LIGHTS_INSET = 76 - EDGE;
-
-// apps/vibest-herdr-app-layout/src/shared/tokens.ts
-var RADIUS = 8;
-var CLEAR = "#00000000";
-var PANEL_INSET = 8;
-var CONTROL_INSET_X = 8;
-var INLINE_GAP = 8;
-var ROW_HEIGHT = 24;
-var HEADING_HEIGHT = 28;
-var PANE_GAP = 6;
-var PANE_DIVIDER = 2;
-var PANE_SPLIT = {
-  gap: PANE_GAP - PANE_DIVIDER,
-  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
-};
-
-// apps/vibest-herdr-app-layout/src/shared/tool-tile.ts
-import { h_flex } from "gpui-base";
-import { div as div2, image, svg } from "gpui-kit";
-var FILLS = new Map([
-  ["claude", "#d97757"],
-  ["codex", "#000000"],
-  ["grok", "#000000"],
-  ["pi", "#000000"],
-  ["opencode", "#000000"],
-  ["antigravity", "#3186ff"],
-  ["gemini", "#4893fc"],
-  ["amp", "#f34e3f"],
-  ["goose", "#000000"],
-  ["kimi", "#1783ff"],
-  ["copilot", "#000000"],
-  ["cursor", "#000000"],
-  ["kiro", "#9046ff"],
-  ["qoder", "#000000"],
-  ["crush", "#ff388b"],
-  ["shell", "#1f1f1f"]
-]);
-var GLYPHS = new Map([["shell", "#4ade80"]]);
-
 // apps/vibest-herdr-app-layout/src/shared/text-size.ts
 import { settings } from "herdr";
 var TITLE = 16;
 var BODY = 14;
 var BODY_LINE = "20px";
 
-// apps/vibest-herdr-app-layout/src/shared/card.ts
-var actionPill = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(ROW_HEIGHT).px(CONTROL_INSET_X).items_center().justify_center().rounded(RADIUS).flex_none().border(1).border_color(primary && !disabled ? t.solid : t.border).bg(primary && !disabled ? t.solid : t.background).text_size(BODY).line_height(BODY_LINE).font_medium().text_color(disabled ? t.dim : primary ? t.solid_foreground : t.foreground).when(!disabled, (el) => el.cursor_pointer().when(!primary, (s) => s.hover((h) => h.bg(t.hover))).on_click((_e, cx) => {
-  cx.stop_propagation();
-  onClick(cx);
-})).child(label);
-
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 import { theme } from "herdr";
 
+// packages/state/src/vibest-model.ts
+var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
+var NOT_CONNECTED = "Not connected to vibest";
+var LAYOUT_TOO_OLD = "This layout is too old";
+var VIBEST_TOO_OLD = "Vibest is too old";
+var REFUSED = "vibest refused the connection";
+var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
+
 // apps/vibest-herdr-app-layout/src/shared/chosen-color.ts
-var chosenColor = (background, selected, isLight) => {
+var DIALOG_FOOTER_BG_LIGHT = "#00000007";
+var DIALOG_FOOTER_BG_DARK = "#ffffff07";
+var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
+var chosenColor = (background, selected, light) => {
   if (selected.toLowerCase() !== background.toLowerCase())
     return selected;
-  return isLight ? "#0000000f" : "#ffffff14";
+  return light ? "#0000000f" : "#ffffff14";
 };
+var dialogFooterBg = (t) => isLight(t) ? DIALOG_FOOTER_BG_LIGHT : DIALOG_FOOTER_BG_DARK;
 
 // apps/vibest-herdr-app-layout/src/shared/theme-colors.ts
 var THEME_COLORS = [
@@ -1431,7 +1385,6 @@ var THEME_COLORS = [
   "ansi15"
 ];
 var isTheme = (colors) => THEME_COLORS.every((key) => colors[key] !== undefined);
-var isLight = (t) => Number.parseInt(t.background.slice(1, 3), 16) > 127;
 var isColor = (value) => value.startsWith("#");
 var themeColors = () => {
   const colors = {};
@@ -1446,16 +1399,47 @@ var themeColors = () => {
   return { ...colors, selected: chosenColor(colors.background, colors.selected, isLight(colors)) };
 };
 
+// apps/vibest-herdr-app-layout/src/shared/metrics.ts
+var EDGE = 6;
+var CARD_BORDER = 1;
+var BAR_TOP = EDGE + CARD_BORDER + EDGE;
+var PANE_INSET = 4;
+var ROW_X = 8;
+var ROW_Y = 4;
+var PANE_TEXT_X = PANE_INSET + ROW_X;
+var PANE_TEXT_Y = PANE_INSET + ROW_Y;
+var LIGHTS_INSET = 76 - EDGE;
+
+// apps/vibest-herdr-app-layout/src/shared/tokens.ts
+var RADIUS = 8;
+var CARD_RADIUS = 10;
+var CLEAR = "#00000000";
+var INLINE_GAP = 8;
+var BUTTON_HEIGHT = 32;
+var DIALOG_PAD = 24;
+var DIALOG_HEADER_PAD_B = 12;
+var DIALOG_PANEL_PAD_T = 4;
+var DIALOG_FOOTER_PAD_X = DIALOG_PAD;
+var DIALOG_FOOTER_PAD_Y = 16;
+var DIALOG_FOOTER_GAP = INLINE_GAP;
+var DIALOG_FOOTER_RADIUS = RADIUS - 1;
+var DISABLED_OPACITY = 0.64;
+var PANE_GAP = 6;
+var PANE_DIVIDER = 2;
+var PANE_SPLIT = {
+  gap: PANE_GAP - PANE_DIVIDER,
+  divider: { width: PANE_DIVIDER, color: CLEAR, hover: "muted" }
+};
+
+// apps/vibest-herdr-app-layout/src/shared/dialog-footer.ts
+var dialogFooter = (t, { leading = [], trailing }) => h_flex().flex_none().w_full().px(DIALOG_FOOTER_PAD_X).py(DIALOG_FOOTER_PAD_Y).gap(DIALOG_FOOTER_GAP).items_center().border_t(1).border_color(t.border).bg(dialogFooterBg(t)).rounded_b(DIALOG_FOOTER_RADIUS).when(leading.length === 0, (el) => el.justify_end().children(trailing)).when(leading.length > 0, (el) => el.children(leading).child(div2().flex_1().min_w(0)).children(trailing));
+var dialogButton = (t, id, name, label, primary, disabled, onClick) => button(id, name).disabled(disabled).h(BUTTON_HEIGHT).px(12).gap(INLINE_GAP).items_center().justify_center().rounded(CARD_RADIUS).flex_none().text_size(BODY).line_height(BODY_LINE).font_medium().when(primary, (el) => el.bg(t.solid).text_color(t.solid_foreground)).when(!primary, (el) => el.text_color(t.muted)).when(disabled, (el) => el.opacity(DISABLED_OPACITY)).when(!disabled, (el) => el.cursor_pointer().when(primary, (s) => s.hover((h) => h.opacity(0.9))).when(!primary, (s) => s.hover((h) => h.bg(t.hover).text_color(t.foreground))).on_click((_e, cx) => {
+  cx.stop_propagation();
+  onClick(cx);
+})).child(label);
+
 // apps/vibest-herdr-app-layout/src/shared/vibest-source.ts
 import net from "net";
-// packages/state/src/vibest-model.ts
-var sessionKey = ({ environmentId, sessionId }) => `${environmentId}:${sessionId}`;
-var NOT_CONNECTED = "Not connected to vibest";
-var LAYOUT_TOO_OLD = "This layout is too old";
-var VIBEST_TOO_OLD = "Vibest is too old";
-var REFUSED = "vibest refused the connection";
-var CANNOT_WATCH = new Set([NOT_CONNECTED, LAYOUT_TOO_OLD, VIBEST_TOO_OLD, REFUSED]);
-
 // packages/state/src/turn-replies.ts
 var TURN_ENDED = new Set([
   "session.execution.completed",
@@ -1539,6 +1523,16 @@ var httpClient = (connect) => {
   return { send, open };
 };
 
+// packages/schema/src/asked.ts
+var ACTIONS = new Map([
+  ["command", "Run a command"],
+  ["edit", "Edit a file"],
+  ["read", "Read a file"],
+  ["search", "Search"],
+  ["web", "Access the web"],
+  ["agent", "Start an agent"]
+]);
+
 // packages/state/src/automations.ts
 var import_cronstrue = __toESM(require_cronstrue(), 1);
 var UNITS = new Map([
@@ -1551,35 +1545,7 @@ var UNITS = new Map([
 var STATUS_TEXT = new Map([
   ["active", "Active"],
   ["paused", "Paused"],
-  ["done", "Done"]
-]);
-
-// packages/state/src/panel-file.ts
-var listTabOf = (file) => {
-  if (file.issue)
-    return "issues";
-  if (file.pull)
-    return "prs";
-  if (file.project)
-    return "library";
-  return null;
-};
-var sameFile = (a, b) => {
-  if (a === null || b === null)
-    return false;
-  if (a.issue || b.issue)
-    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
-  return a.path === b.path && a.on === b.on;
-};
-
-// packages/state/src/asked.ts
-var ACTIONS = new Map([
-  ["command", "Run a command"],
-  ["edit", "Edit a file"],
-  ["read", "Read a file"],
-  ["search", "Search"],
-  ["web", "Access the web"],
-  ["agent", "Start an agent"]
+  ["done", "Finished"]
 ]);
 
 // apps/vibest-herdr-app-layout/src/shared/refusal.ts
@@ -1771,6 +1737,24 @@ var requestFor = (auth, id, ...[request]) => {
 // packages/schema/src/version.ts
 var PROTOCOL = 75;
 
+// packages/state/src/panel-file.ts
+var listTabOf = (file) => {
+  if (file.issue)
+    return "issues";
+  if (file.pull)
+    return "prs";
+  if (file.project)
+    return "library";
+  return null;
+};
+var sameFile = (a, b) => {
+  if (a === null || b === null)
+    return false;
+  if (a.issue || b.issue)
+    return a.issue?.environmentId === b.issue?.environmentId && a.issue?.issueId === b.issue?.issueId;
+  return a.path === b.path && a.on === b.on;
+};
+
 // packages/state/src/panel-tabs.ts
 var PINNED_TAB = "overview";
 var isPinnedTab = (tab) => tab === PINNED_TAB;
@@ -1889,6 +1873,10 @@ var orderTopsFirst = (entries) => [
   ...entries.filter(isTopLevelSession),
   ...entries.filter((entry) => !isTopLevelSession(entry))
 ];
+var withOptionalName = (entry, name) => {
+  const clean = name?.trim() ?? "";
+  return clean === "" ? entry : { ...entry, name: clean };
+};
 var normalizeList = (raw, max) => {
   if (!raw || !Array.isArray(raw.entries))
     return null;
@@ -1898,14 +1886,14 @@ var normalizeList = (raw, max) => {
     if (!item || item.kind !== "session" || !item.environmentId || !item.sessionId || item.topLevel === undefined || item.running === undefined) {
       continue;
     }
-    const entry = {
+    const entry = withOptionalName({
       kind: "session",
       environmentId: String(item.environmentId),
       sessionId: String(item.sessionId),
       title: String(item.title ?? ""),
       topLevel: item.topLevel,
       running: item.running
-    };
+    }, item.name === undefined ? undefined : String(item.name));
     const key = entryTabKey(entry);
     if (seen.has(key))
       continue;
@@ -2035,7 +2023,9 @@ var SIGNAL = {
   homeEnvironment: "vibest.environment.home-environment",
   startAsked: "vibest.environment.start-asked",
   shownTab: "vibest.environment.shown-tab",
-  addedProject: "vibest.environment.added-project"
+  addedProject: "vibest.environment.added-project",
+  refreshProjects: "vibest.environment.refresh-projects",
+  renameSession: "vibest.rename-session"
 };
 
 // apps/vibest-herdr-app-layout/src/shared/vibest-feed.ts
@@ -2111,7 +2101,12 @@ class NewIssue extends View {
   }
   render(_cx) {
     const t = themeColors();
-    return v_flex2().size_full().p(PANEL_INSET).gap(INLINE_GAP).bg(t.background).text_color(t.foreground).child(div4().font_semibold().text_size(TITLE).child("New issue")).child(Input.new(this.title).accessibility_label("Title").h(HEADING_HEIGHT).flex_none().px(CONTROL_INSET_X).rounded(RADIUS).border(1).border_color(t.input).text_size(BODY)).child(h_flex3().justify_end().gap(INLINE_GAP).child(actionPill(t, "issue-cancel", "Cancel", "Cancel", false, false, () => this.dismiss())).child(actionPill(t, "issue-create", "Create", "Create", true, this.title.value().trim() === "", () => this.create())));
+    return v_flex().id("vibest-new-issue").w_full().min_h(0).text_color(t.foreground).child(div3().flex_none().px(DIALOG_PAD).pt(DIALOG_PAD).pb(DIALOG_HEADER_PAD_B).font_semibold().text_size(TITLE).child("New issue")).child(v_flex().id("new-issue-body").w_full().min_h(0).overflow_y_scroll().px(DIALOG_PAD).pt(DIALOG_PANEL_PAD_T).pb(DIALOG_PAD).child(Input.new(this.title).accessibility_label("Title").h(BUTTON_HEIGHT).flex_none().px(12).rounded(CARD_RADIUS).border(1).border_color(t.input).text_size(BODY))).child(dialogFooter(t, {
+      trailing: [
+        dialogButton(t, "issue-cancel", "Cancel", "Cancel", false, false, () => this.dismiss()),
+        dialogButton(t, "issue-create", "Create", "Create", true, this.creating || this.title.value().trim() === "", () => this.create())
+      ]
+    }));
   }
 }
 export {
